@@ -10,6 +10,8 @@ use MaxBeckers\OpenApiGenerator\Generator\Context\ApiGroupContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\OperationContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ParameterContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\SecuritySchemeContext;
+use MaxBeckers\OpenApiGenerator\Generator\Context\WebhookGroupContext;
+use MaxBeckers\OpenApiGenerator\Generator\Context\WebhookOperationContext;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
@@ -138,6 +140,77 @@ readonly class OperationContextBuilder
         }
 
         return $result;
+    }
+
+    /**
+     * Build the shared provider/handler contract context for top-level webhooks.
+     */
+    public function buildWebhooks(OpenApiSpec $spec): ?WebhookGroupContext
+    {
+        if ($spec->webhooks === []) {
+            return null;
+        }
+
+        $namespace = $this->resolveApiNamespace();
+        $imports = new ImportManager($namespace);
+        $operations = [];
+        $methodNames = [];
+
+        foreach ($spec->webhooks as $name => $pathItem) {
+            foreach ($pathItem->getOperations() as $httpMethod => $operation) {
+                $context = $this->buildOperationContext(
+                    '/' . ltrim((string) $name, '/'),
+                    $httpMethod,
+                    $operation,
+                    $spec->components,
+                );
+                $providerMethod = 'send' . ucfirst($context->operationId);
+                $handlerMethod = 'handle' . ucfirst($context->operationId);
+                $normalizedName = strtolower($context->operationId);
+                if (isset($methodNames[$normalizedName])) {
+                    throw new \InvalidArgumentException(sprintf(
+                        'Webhook operations "%s" and "%s" both normalize to PHP method "%s".',
+                        $methodNames[$normalizedName],
+                        $name,
+                        $context->operationId,
+                    ));
+                }
+                $methodNames[$normalizedName] = (string) $name;
+
+                if ($context->requestBodyType !== null) {
+                    foreach (explode('|', $context->requestBodyType) as $type) {
+                        if (str_ends_with($type, '[]')) {
+                            $type = substr($type, 0, -2);
+                        }
+                        if (str_contains($type, '\\')) {
+                            $imports->add($type);
+                        }
+                    }
+                }
+                foreach ($context->returnTypes as $type) {
+                    if (str_ends_with($type, '[]')) {
+                        $type = substr($type, 0, -2);
+                    }
+                    if (str_contains($type, '\\')) {
+                        $imports->add($type);
+                    }
+                }
+
+                $operations[] = new WebhookOperationContext($context, $providerMethod, $handlerMethod);
+            }
+        }
+
+        if ($operations === []) {
+            return null;
+        }
+
+        return new WebhookGroupContext(
+            namespace: $namespace,
+            providerInterfaceName: $this->naming->className('WebhookProvider') . 'Interface',
+            handlerInterfaceName: $this->naming->className('WebhookHandler') . 'Interface',
+            operations: $operations,
+            imports: $imports,
+        );
     }
 
     // -------------------------------------------------------------------------

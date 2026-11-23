@@ -1,0 +1,40 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ webhooks.namespace }};
+{% if useStatements is not empty %}
+
+{% for use in useStatements %}
+{{ use }}
+{% endfor %}
+{% endif %}
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+interface {{ webhooks.providerInterfaceName }}
+{
+{% for webhook in webhooks.operations %}
+{% set op = webhook.operation %}
+{% if config.generatePhpDoc %}
+    /**
+{% if op.summary is not null %}
+     * {{ op.summary|php_doc|raw }}
+{% endif %}
+{% if op.description is not null %}
+     *
+     * {{ op.description|php_doc|raw }}
+{% endif %}
+     * @param {{ webhook.payloadType() }} $payload Webhook payload.
+{% if op.returnType != 'void' and op.returnType != 'mixed' %}
+     * @return {% if op.returnsArray %}list<{{ op.shortReturnItemType() }}>{% else %}{{ op.signatureReturnType() }}{% endif %}
+{% endif %}
+{% if webhook.responseMapping() != '' %}
+     * Response mapping: {{ webhook.responseMapping()|php_doc|raw }}
+{% endif %}
+     */
+{% endif %}
+    public function {{ webhook.providerMethod }}({{ webhook.payloadType() }} $payload): {{ op.signatureReturnType() }};
+{% endfor %}
+}

@@ -24,7 +24,7 @@ final class SchemaIntersectionResolver
             $this->resolveSchema($schema, $spec->components, $spec->openapi);
         }
 
-        foreach ($spec->paths as $path) {
+        foreach ([...$spec->paths, ...$spec->webhooks] as $path) {
             foreach ($path->parameters as $parameter) {
                 if ($parameter->schema !== null) {
                     $this->resolveSchema($parameter->schema, $spec->components, $spec->openapi);
@@ -74,6 +74,11 @@ final class SchemaIntersectionResolver
         }
         foreach ([...$schema->allOf, ...$schema->oneOf, ...$schema->anyOf] as $member) {
             $this->resolveSchema($member, $components, $openapi);
+        }
+        foreach ([$schema->not, $schema->if, $schema->then, $schema->else] as $member) {
+            if ($member !== null) {
+                $this->resolveSchema($member, $components, $openapi);
+            }
         }
 
         if ($schema->allOf === []) {

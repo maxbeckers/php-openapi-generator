@@ -5,19 +5,27 @@ declare(strict_types=1);
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
+use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
+use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
+use MaxBeckers\OpenApiGenerator\Generator\OperationContextBuilder;
+use MaxBeckers\OpenApiGenerator\Generator\OperationFilter;
+use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
+use MaxBeckers\OpenApiGenerator\Generator\TemplateEngine;
+use MaxBeckers\OpenApiGenerator\Generator\WebhookGenerator;
 use MaxBeckers\OpenApiGenerator\Loader\LocalReferenceResolver;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Tests\Corpus\CorpusSupport;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
+use MaxBeckers\YamlParser\YamlParser;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $mode = $argv[1] ?? 'check';
 $selected = $argv[2] ?? 'all';
-if (!in_array($mode, ['download', 'check', 'record-diagnostics'], true) || count($argv) > 3) {
-    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|record-diagnostics] [github|openai|adyen|all]\n");
+if (!in_array($mode, ['download', 'check', 'check-webhooks', 'record-diagnostics'], true) || count($argv) > 3) {
+    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|check-webhooks|record-diagnostics] [github|openai|adyen|all]\n");
     exit(1);
 }
 
@@ -46,6 +54,10 @@ foreach ($manifest as $id => $entry) {
         fwrite(STDERR, "[input failure] {$label}: {$exception->getMessage()}\n");
         exit(2);
     }
+    if ($mode === 'check-webhooks') {
+        checkWebhookContracts($file, $id, $projectRoot, $root);
+        continue;
+    }
 
     // Inputs are immutable within a run. Reuse parsing, not resolved/filter state.
     $resolver = new class () extends LocalReferenceResolver {
@@ -62,7 +74,7 @@ foreach ($manifest as $id => $entry) {
     foreach (HttpClientAdapter::cases() as $adapter) {
         $cases['client-' . $adapter->value] = $adapter;
     }
-    $recorded = null;
+    $recorded = [];
     foreach ($cases as $case => $adapter) {
         $context = $label . ' / ' . $case;
         fwrite(STDOUT, "\n{$context}\n");
@@ -71,6 +83,7 @@ foreach ($manifest as $id => $entry) {
         $config = new GeneratorConfig();
         $config->specFile = $file;
         $config->strictSpecValidation = true;
+        $config->validationStrategy = ValidationStrategy::NativeMethod;
         $config->phpVersion = '8.2';
         $config->outputDir = $directory;
         $namespace = 'Generated\\Corpus\\' . ucfirst($id) . '\\'
@@ -104,12 +117,8 @@ foreach ($manifest as $id => $entry) {
                     throw new RuntimeException('Expected an explicit preflight rejection without output. Review the support status.');
                 }
                 if ($mode === 'record-diagnostics') {
-                    if ($recorded === null) {
-                        CorpusSupport::writeJson($expectedFile, $actual);
-                        $recorded = $actual;
-                    } else {
-                        CorpusSupport::assertSnapshot($recorded, $actual);
-                    }
+                    $recorded[$case] = $actual;
+                    CorpusSupport::writeJson($expectedFile, $recorded);
                     fwrite(STDOUT, 'Recorded ' . count($actual) . " diagnostics; review the baseline diff.\n");
                     continue;
                 }
@@ -117,7 +126,10 @@ foreach ($manifest as $id => $entry) {
                     throw new RuntimeException('Missing diagnostic expectations: ' . $expectedFile);
                 }
                 $expected = json_decode(file_get_contents($expectedFile), true, 512, JSON_THROW_ON_ERROR);
-                CorpusSupport::assertSnapshot($expected, $actual);
+                $expectedSnapshot = array_is_list($expected)
+                    ? $expected
+                    : ($expected[$case] ?? throw new RuntimeException('Missing diagnostic expectations for case: ' . $case));
+                CorpusSupport::assertSnapshot($expectedSnapshot, $actual);
                 fwrite(STDOUT, 'EXPECTED UNSUPPORTED: matched ' . count($actual) . " exact diagnostics; no code generated.\n");
                 continue;
             }
@@ -152,4 +164,67 @@ function checkGeneratedCorpus(string $directory, string $projectRoot): void
         'analyse', '--configuration=' . __DIR__ . '/phpstan.neon',
         '--memory-limit=2G', '--no-progress', $directory,
     ], 'PHPStan level 8: ' . $directory);
+}
+
+function checkWebhookContracts(string $file, string $id, string $projectRoot, string $corpusRoot): void
+{
+    $raw = (new YamlParser())->parsePlainArray(file_get_contents($file));
+    $spec = (new OpenApiLoader())->load($raw);
+    if ($spec->webhooks === []) {
+        throw new RuntimeException('Expected top-level webhook declarations in ' . $id . '.');
+    }
+
+    $webhookSpec = clone $spec;
+    $webhookSpec->paths = [];
+    $webhookSpec = (new OperationFilter())->filter($webhookSpec);
+    $tempDirectory = $corpusRoot . '/runs/webhooks-' . $id . '-' . bin2hex(random_bytes(6));
+    CorpusSupport::makeDirectory($tempDirectory);
+
+    foreach ([GenerationTarget::Server, GenerationTarget::Client] as $target) {
+        $config = new GeneratorConfig();
+        $config->phpVersion = '8.2';
+        $config->generationTarget = $target;
+        $config->modelNamespace = 'Generated\\Corpus\\' . ucfirst($id) . '\\Model';
+        $config->apiNamespace = 'Generated\\Corpus\\' . ucfirst($id) . '\\Api';
+        $targetSpec = clone $webhookSpec;
+        $targetSpec->components = clone $webhookSpec->components;
+        $naming = new NamingStrategy($config);
+        $resolver = new SchemaResolver($naming);
+        $resolver->resolve($targetSpec->components);
+        $group = (new OperationContextBuilder($config, $naming, $resolver))->buildWebhooks($targetSpec);
+        if ($group === null || $group->operations === []) {
+            throw new RuntimeException('No webhook contracts were built for ' . $id . '.');
+        }
+
+        $files = (new WebhookGenerator(
+            $config,
+            new TemplateEngine($projectRoot . '/templates', '8.2'),
+        ))->generate($group);
+        foreach ($group->operations as $operation) {
+            $method = $target === GenerationTarget::Server
+                ? $operation->providerMethod
+                : $operation->handlerMethod;
+            $signature = 'function ' . $method . '(' . $operation->payloadType() . ' $payload)';
+            if ($operation->payloadType() === 'mixed' || !str_contains(implode("\n", $files), $signature)) {
+                throw new RuntimeException('Webhook payload mapping is not typed for ' . $id . '/' . $method . '.');
+            }
+        }
+
+        foreach ($files as $relativePath => $contents) {
+            $path = $tempDirectory . '/' . $id . '-' . $target->value . '-' . basename($relativePath);
+            if (file_put_contents($path, $contents) === false) {
+                throw new RuntimeException('Unable to write webhook contract for syntax checking: ' . $path);
+            }
+            CorpusSupport::run([PHP_BINARY, '-l', $path], 'Webhook contract syntax: ' . $id . ' / ' . $target->value);
+            if (!unlink($path)) {
+                throw new RuntimeException('Unable to remove temporary webhook contract: ' . $path);
+            }
+        }
+        fwrite(STDOUT, $id . ' ' . $target->value . ': verified '
+            . count($group->operations) . " typed webhook contracts.\n");
+    }
+
+    if (!rmdir($tempDirectory)) {
+        throw new RuntimeException('Unable to remove temporary webhook output directory: ' . $tempDirectory);
+    }
 }

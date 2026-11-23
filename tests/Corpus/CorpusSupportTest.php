@@ -119,9 +119,13 @@ final class CorpusSupportTest extends TestCase
                 self::assertFileExists($expectedFile);
                 $rows = json_decode(file_get_contents($expectedFile), true, 512, JSON_THROW_ON_ERROR);
                 self::assertNotEmpty($rows);
-                $sorted = $rows;
-                sort($sorted, SORT_STRING);
-                self::assertSame($sorted, $rows);
+                $snapshots = array_is_list($rows) ? ['server-contracts' => $rows] : $rows;
+                foreach ($snapshots as $snapshot) {
+                    self::assertIsArray($snapshot);
+                    $sorted = $snapshot;
+                    sort($sorted, SORT_STRING);
+                    self::assertSame($sorted, $snapshot);
+                }
             }
         }
     }

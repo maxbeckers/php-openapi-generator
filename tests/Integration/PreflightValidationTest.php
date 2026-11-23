@@ -8,6 +8,8 @@ use MaxBeckers\OpenApiGenerator\Command\GenerateCommand;
 use MaxBeckers\OpenApiGenerator\Command\ValidateCommand;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
+use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
@@ -561,6 +563,43 @@ final class PreflightValidationTest extends TestCase
         self::assertTrue($this->service->validate($this->config, $this->directory)->hasErrors());
     }
 
+    public function testAdvancedSchemaDiagnosticsDependOnRuntimeValidationStrategy(): void
+    {
+        $spec = $this->spec();
+        $spec['components']['schemas']['Pet']['not'] = ['type' => 'string'];
+        $spec['components']['schemas']['Pet']['if'] = ['properties' => ['kind' => ['const' => 'strict']]];
+        $spec['components']['schemas']['Pet']['then'] = ['required' => ['kind']];
+        $spec['components']['schemas']['Pet']['else'] = ['required' => ['kind']];
+        $spec['components']['schemas']['Pet']['oneOf'] = [
+            ['$ref' => '#/components/schemas/AdvancedBranchA'],
+            ['$ref' => '#/components/schemas/AdvancedBranchB'],
+        ];
+        $spec['components']['schemas']['Pet']['anyOf'] = [
+            ['$ref' => '#/components/schemas/AdvancedBranchA'],
+            ['$ref' => '#/components/schemas/AdvancedBranchB'],
+        ];
+        $spec['components']['schemas']['AdvancedBranchA'] = ['type' => 'object', 'properties' => ['a' => ['type' => 'string']]];
+        $spec['components']['schemas']['AdvancedBranchB'] = ['type' => 'object', 'properties' => ['b' => ['type' => 'string']]];
+        $this->writeSpec($spec);
+
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $nativeDiagnostics = $this->service->validate($this->config, $this->directory);
+        $advancedDiagnostics = array_filter(
+            $nativeDiagnostics->all(),
+            static fn ($diagnostic): bool => str_contains($diagnostic->pointer, '/not')
+                || str_contains($diagnostic->pointer, '/if')
+                || str_contains($diagnostic->pointer, '/then')
+                || str_contains($diagnostic->pointer, '/else')
+                || str_contains($diagnostic->pointer, '/oneOf')
+                || str_contains($diagnostic->pointer, '/anyOf'),
+        );
+        self::assertSame([], array_values($advancedDiagnostics));
+
+        $this->config->validationStrategy = ValidationStrategy::SymfonyConstraints;
+        $otherStrategyDiagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains('feature.unsupported', array_column($otherStrategyDiagnostics->all(), 'code'));
+    }
+
     public function testCapabilityChecksRespectFiltersButStructureChecksDoNot(): void
     {
         $spec = $this->spec();
@@ -650,6 +689,31 @@ final class PreflightValidationTest extends TestCase
         $diagnostics = new DiagnosticBag();
         (new PreflightValidator())->validateConfig($config, $diagnostics);
         self::assertTrue($diagnostics->hasErrors());
+    }
+
+    public function testSentinelPresenceRequiresHydrationAndSerialization(): void
+    {
+        $config = new GeneratorConfig();
+        $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $config->generateToArray = false;
+        $diagnostics = new DiagnosticBag();
+
+        (new PreflightValidator())->validateConfig($config, $diagnostics);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertSame('config.property-presence-mapping', $diagnostics->all()[0]->code);
+    }
+
+    public function testSentinelPresenceRejectsSymfonyPropertyConstraints(): void
+    {
+        $config = new GeneratorConfig();
+        $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $config->validationStrategy = ValidationStrategy::SymfonyConstraints;
+        $diagnostics = new DiagnosticBag();
+
+        (new PreflightValidator())->validateConfig($config, $diagnostics);
+
+        self::assertSame('config.property-presence-validation', $diagnostics->all()[0]->code);
     }
 
     public function testBooleanSchemasAreReportedAsUnsupportedNotMalformed(): void

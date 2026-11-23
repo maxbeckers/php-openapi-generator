@@ -66,6 +66,9 @@ class GeneratorConfig
     /** Whether toArray() omits null values from the output. */
     public bool $omitNullsInToArray = true;
 
+    /** How optional DTO properties represent an absent value. */
+    public PropertyPresenceMode $propertyPresenceMode = PropertyPresenceMode::Null;
+
     /** Fully-qualified class to use for date-time properties (must implement DateTimeInterface). */
     public string $dateTimeClass = \DateTimeImmutable::class;
 
@@ -349,6 +352,13 @@ class GeneratorConfig
     public function setOmitNullsInToArray(bool $omitNullsInToArray): static
     {
         $this->omitNullsInToArray = $omitNullsInToArray;
+
+        return $this;
+    }
+
+    public function setPropertyPresenceMode(PropertyPresenceMode $propertyPresenceMode): static
+    {
+        $this->propertyPresenceMode = $propertyPresenceMode;
 
         return $this;
     }

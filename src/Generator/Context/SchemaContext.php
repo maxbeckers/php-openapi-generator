@@ -27,6 +27,9 @@ class SchemaContext
      * @param array<string, string> $discriminatorCases map of discriminator value => generated class short name
      * @param string[] $implementsInterfaces FQCNs of interfaces this class implements
      * @param string[] $unionTypes FQCNs for oneOf/anyOf without discriminator
+     * @param array<string, mixed> $validationSchema Serialized schema rules for runtime validation
+     * @param array<string, array<string, mixed>> $validationSchemas Referenced schemas for runtime validation
+     * @param bool $hasAdvancedValidationRules Whether runtime JSON Schema evaluation is needed
      * @param ImportManager $imports Manages use-statement deduplication
      */
     public function __construct(
@@ -43,6 +46,9 @@ class SchemaContext
         public array $discriminatorCases,
         public array $implementsInterfaces,
         public array $unionTypes,
+        public array $validationSchema,
+        public array $validationSchemas,
+        public bool $hasAdvancedValidationRules,
         public readonly ImportManager $imports,
     ) {
     }

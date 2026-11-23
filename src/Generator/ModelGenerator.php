@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Generator\Context\GenerationContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\PropertyContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\SchemaContext;
@@ -70,6 +71,16 @@ class ModelGenerator implements GeneratorInterface
         };
     }
 
+    /** @return array<string, string> */
+    public function generateUnsetValue(): array
+    {
+        $content = $this->templateEngine->render('model/unset-value.php.twig', [
+            'namespace' => $this->naming->modelNamespace(),
+        ]);
+
+        return [$this->config->modelOutputDir . DIRECTORY_SEPARATOR . 'UnsetValue.php' => $content];
+    }
+
     public function getOutputPath(GenerationContext $context, string $filename): string
     {
         return $context->config->modelOutputDir . DIRECTORY_SEPARATOR . $filename;
@@ -127,12 +138,11 @@ class ModelGenerator implements GeneratorInterface
             }
 
             if ($sc->kind === SchemaKind::Object
-                && $schema->discriminator !== null
                 && (!empty($schema->oneOf) || !empty($schema->anyOf))
             ) {
                 $baseFqcn = $sc->namespace . '\\' . $sc->className;
                 foreach ($this->getDiscriminatorChildSchemaNames($schema) as $childSchemaName) {
-                    $baseParentMap[$childSchemaName] = [
+                    $baseParentMap[$childSchemaName] ??= [
                         'fqcn' => $baseFqcn,
                         'props' => $sc->constructorProperties,
                     ];
@@ -173,7 +183,7 @@ class ModelGenerator implements GeneratorInterface
                 $neighbors[$name][] = $parent;
                 $neighbors[$parent][] = $name;
             }
-            if ($schema->discriminator !== null && ($schema->oneOf !== [] || $schema->anyOf !== [])) {
+            if ($schema->oneOf !== [] || $schema->anyOf !== []) {
                 foreach ($this->getDiscriminatorChildSchemaNames($schema) as $child) {
                     $neighbors[$name][] = $child;
                     $neighbors[$child][] = $name;
@@ -261,7 +271,8 @@ class ModelGenerator implements GeneratorInterface
         if (!empty($schema->oneOf) || !empty($schema->anyOf)) {
             if ($schema->discriminator !== null) {
             } else {
-                foreach (array_merge($schema->oneOf, $schema->anyOf) as $sub) {
+                $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+                foreach ($members as $sub) {
                     if ($sub->ref !== null) {
                         $refName = $this->extractRefName($sub->ref);
                         $fqcn = $namespace . '\\' . $this->generatedSchemaName($refName);
@@ -273,6 +284,8 @@ class ModelGenerator implements GeneratorInterface
 
         $discriminatorCases = $this->buildDiscriminatorCases($schemaName, $schema, $components, $imports);
 
+        $validationSchema = $this->buildValidationSchemaData($schema, $components);
+        $validationSchemas = $this->buildValidationSchemaRegistry($schema, $components);
         $ctx = new SchemaContext(
             schemaName: $schemaName,
             className: $className,
@@ -287,6 +300,9 @@ class ModelGenerator implements GeneratorInterface
             discriminatorCases: $discriminatorCases,
             implementsInterfaces: $implementsInterfaces,
             unionTypes: $unionTypes,
+            validationSchema: $validationSchema,
+            validationSchemas: $validationSchemas,
+            hasAdvancedValidationRules: $this->containsAdvancedValidationRules([$validationSchema, ...array_values($validationSchemas)]),
             imports: $imports,
         );
 
@@ -387,7 +403,8 @@ class ModelGenerator implements GeneratorInterface
             if ($nullable) {
                 $phpType = $this->makeNullablePhpType($phpType);
             }
-            if (!$required && !$propSchema->hasDefault && !$nullable
+            if ($this->config->propertyPresenceMode !== PropertyPresenceMode::Sentinel
+                && !$required && !$propSchema->hasDefault && !$nullable
                 && !str_contains($phpType, 'null') && $phpType !== 'mixed' && !$isCircular
             ) {
                 $phpType = $this->makeNullablePhpType($phpType);
@@ -401,6 +418,16 @@ class ModelGenerator implements GeneratorInterface
                 if (in_array($this->resolver->getKind($itemSchemaName), [SchemaKind::Object, SchemaKind::Enum], true)) {
                     $unionArrayItemType = $this->resolvePhpType($propSchema->items, $imports, $components);
                 }
+            }
+            $defaultSchema = $propSchema;
+            $visitedDefaultRefs = [];
+            while (!$defaultSchema->hasDefault && $defaultSchema->ref !== null) {
+                $refName = $this->extractRefName($defaultSchema->ref);
+                if (isset($visitedDefaultRefs[$refName]) || !isset($components->schemas[$refName])) {
+                    break;
+                }
+                $visitedDefaultRefs[$refName] = true;
+                $defaultSchema = $components->schemas[$refName];
             }
 
             $propCtx = new PropertyContext(
@@ -423,6 +450,8 @@ class ModelGenerator implements GeneratorInterface
                     ? $this->buildDiscriminatorCases($schemaName, $propSchema->items, $components, $imports)
                     : [],
                 unionArrayItemType: $unionArrayItemType,
+                hasFactoryDefault: $defaultSchema->hasDefault,
+                factoryDefault: $defaultSchema->default,
             );
 
             foreach ($this->propertyPlugins as $plugin) {
@@ -751,6 +780,155 @@ class ModelGenerator implements GeneratorInterface
             'string'        => $this->resolveStringType($propSchema),
             default         => 'mixed',
         };
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildValidationSchemaData(Schema $schema, Components $components): array
+    {
+        $references = [];
+
+        return $this->serializeValidationSchema($schema, $components, $references);
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function buildValidationSchemaRegistry(Schema $schema, Components $components): array
+    {
+        $pending = [];
+        $this->serializeValidationSchema($schema, $components, $pending);
+        $registry = [];
+
+        while ($pending !== []) {
+            $name = array_key_first($pending);
+            unset($pending[$name]);
+            if (isset($registry[$name]) || !isset($components->schemas[$name])) {
+                continue;
+            }
+
+            $schemaReferences = [];
+            $registry[$name] = $this->serializeValidationSchema($components->schemas[$name], $components, $schemaReferences);
+            foreach ($schemaReferences as $reference => $_) {
+                if (!isset($registry[$reference])) {
+                    $pending[$reference] = true;
+                }
+            }
+        }
+
+        return $registry;
+    }
+
+    /**
+     * @param array<string, bool> $references
+     *
+     * @return array<string, mixed>
+     */
+    private function serializeValidationSchema(Schema $schema, Components $components, array &$references): array
+    {
+        $definition = [];
+        if ($schema->ref !== null) {
+            $name = $this->extractRefName($schema->ref);
+            if (isset($components->schemas[$name])) {
+                $definition['$ref'] = $name;
+                $references[$name] = true;
+            }
+        }
+        $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+        if ($schema->nullable && !in_array('null', $types, true)) {
+            $types[] = 'null';
+        }
+        if ($types !== []) {
+            $definition['type'] = count($types) === 1 ? $types[0] : array_values(array_unique($types));
+        }
+        if ($schema->enum !== null) {
+            $definition['enum'] = $schema->enum;
+        }
+        if ($schema->patterns !== []) {
+            $definition['patterns'] = $schema->patterns;
+        }
+        if ($schema->hasConst) {
+            $definition['const'] = $schema->const;
+        }
+        if ($schema->properties !== []) {
+            $definition['properties'] = [];
+            foreach ($schema->properties as $name => $property) {
+                $definition['properties'][$name] = $this->serializeValidationSchema($property, $components, $references);
+            }
+        }
+        if ($schema->required !== []) {
+            $definition['required'] = $schema->required;
+        }
+        if ($schema->additionalProperties instanceof Schema) {
+            $definition['additionalProperties'] = $this->serializeValidationSchema($schema->additionalProperties, $components, $references);
+        } elseif ($schema->additionalProperties !== null) {
+            $definition['additionalProperties'] = $schema->additionalProperties;
+        }
+        if ($schema->items !== null) {
+            $definition['items'] = $this->serializeValidationSchema($schema->items, $components, $references);
+        }
+        foreach ([
+            'minLength' => $schema->minLength,
+            'maxLength' => $schema->maxLength,
+            'pattern' => $schema->pattern,
+            'format' => $schema->format,
+            'minimum' => $schema->minimum,
+            'maximum' => $schema->maximum,
+            'multipleOf' => $schema->multipleOf,
+            'minItems' => $schema->minItems,
+            'maxItems' => $schema->maxItems,
+            'minProperties' => $schema->minProperties,
+            'maxProperties' => $schema->maxProperties,
+        ] as $keyword => $value) {
+            if ($value !== null) {
+                $definition[$keyword] = $value;
+            }
+        }
+        foreach ([
+            'exclusiveMinimum' => $schema->exclusiveMinimum,
+            'exclusiveMaximum' => $schema->exclusiveMaximum,
+            'uniqueItems' => $schema->uniqueItems,
+            'readOnly' => $schema->readOnly,
+            'writeOnly' => $schema->writeOnly,
+        ] as $keyword => $value) {
+            if ($value) {
+                $definition[$keyword] = true;
+            }
+        }
+        foreach (['allOf', 'oneOf', 'anyOf'] as $keyword) {
+            if ($schema->$keyword !== []) {
+                $definition[$keyword] = [];
+                foreach ($schema->$keyword as $member) {
+                    $definition[$keyword][] = $this->serializeValidationSchema($member, $components, $references);
+                }
+            }
+        }
+        foreach (['not', 'if', 'then', 'else'] as $keyword) {
+            $member = $schema->$keyword ?? null;
+            if ($member instanceof Schema) {
+                $definition[$keyword] = $this->serializeValidationSchema($member, $components, $references);
+            }
+        }
+
+        return $definition;
+    }
+
+    /**
+     * @param array<mixed> $definitions
+     */
+    private function containsAdvancedValidationRules(array $definitions): bool
+    {
+        foreach ($definitions as $key => $value) {
+            if (in_array($key, ['not', 'if', 'then', 'else', 'oneOf', 'anyOf'], true)) {
+                return true;
+            }
+            if (is_array($value) && $this->containsAdvancedValidationRules($value)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function resolveSinglePhpType(

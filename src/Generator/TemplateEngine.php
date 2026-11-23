@@ -96,9 +96,34 @@ class TemplateEngine
             return var_export($value, true);
         }));
 
+        $this->twig->addFilter(new TwigFilter('php_export_array', function (mixed $value): string {
+            return is_array($value) ? $this->exportPhpArray($value) : var_export($value, true);
+        }));
+
         $this->twig->addFilter(new TwigFilter('php_fqcn', static function (string $className): string {
             return '\\' . ltrim($className, '\\');
         }));
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     */
+    private function exportPhpArray(array $value, int $depth = 0): string
+    {
+        if ($value === []) {
+            return '[]';
+        }
+
+        $lines = [];
+        foreach ($value as $key => $item) {
+            $exportedKey = is_int($key) ? (string) $key : var_export($key, true);
+            $exportedValue = is_array($item)
+                ? $this->exportPhpArray($item, $depth + 1)
+                : var_export($item, true);
+            $lines[] = str_repeat(' ', 8 + $depth * 4) . $exportedKey . ' => ' . $exportedValue . ',';
+        }
+
+        return "[\n" . implode("\n", $lines) . "\n" . str_repeat(' ', 4 + $depth * 4) . ']';
     }
 
     private function resolveTemplateDir(string $templateBasePath, string $phpVersion): ?string

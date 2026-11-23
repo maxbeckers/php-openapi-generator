@@ -7,7 +7,7 @@
         "license": "MIT",
         "licenseUrl": "https://github.com/github/rest-api-description/blob/bd6df26d2a0104874fe5025a25ebcde356413364/LICENSE.md",
         "support": "unsupported",
-        "reason": "Nullable enums, generated property/model name collisions, and supported schema type unions are implemented. Webhooks and some request/response representations remain unsupported. Exact diagnostic codes, severities and pointers are pinned separately."
+        "reason": "Nullable enums, generated property/model name collisions, supported schema type unions, advanced native validation rules, and typed webhook contracts are implemented. Some composition shapes and request/response representations remain unsupported. Exact diagnostic codes, severities and pointers are pinned separately."
     },
     "openai": {
         "repository": "https://github.com/openai/openai-openapi",
@@ -17,7 +17,7 @@
         "license": "MIT",
         "licenseUrl": "https://github.com/openai/openai-openapi/blob/995168c133dfc4f430a66fce08bdc3f4cd58cb82/LICENSE",
         "support": "unsupported",
-        "reason": "Schema reference annotations are supported. Exact remaining generation-capability diagnostics are pinned separately; these are generator support gaps, not invalid vendor specifications."
+        "reason": "Schema reference annotations, advanced native validation rules, and typed webhook contracts are supported. Some composition shapes and request/response representations remain unsupported. Exact remaining generation-capability diagnostics are pinned separately; these are generator support gaps, not invalid vendor specifications."
     },
     "adyen": {
         "repository": "https://github.com/Adyen/adyen-openapi",

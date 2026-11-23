@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Integration;
 use MaxBeckers\OpenApiGenerator\Config\EnumUnknownDefault;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\TestCase;
@@ -64,6 +65,177 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame('1990-02-03', $model->birthDate->format('Y-m-d'));
         self::assertCount(2, $model->addresses);
         self::assertSame('London', $model->addresses[0]->city);
+    }
+
+    public function testSentinelPresencePreservesAbsentAndExplicitNullValues(): void
+    {
+        $namespace = $this->generateModels('property-presence.yaml', static function (GeneratorConfig $config): void {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+
+        $class = $namespace . '\\PatchPayload';
+        $unset = $namespace . '\\UnsetValue';
+        $payload = $class::fromArray([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalNullable' => null,
+            'optionalNullDefault' => null,
+            'optionalArray' => [],
+        ]);
+
+        self::assertSame($unset::Value, $payload->optionalValue);
+        self::assertSame($unset::Value, $payload->optionalDefault);
+        self::assertNull($payload->optionalNullable);
+        self::assertNull($payload->optionalNullDefault);
+        self::assertSame([], $payload->optionalArray);
+        self::assertSame([], $payload->validate());
+        self::assertSame([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalNullable' => null,
+            'optionalNullDefault' => null,
+            'optionalArray' => [],
+        ], $payload->toArray());
+        self::assertSame($payload->toArray(), $class::fromArray($payload->toArray())->toArray());
+        $constructed = new $class(requiredValue: 'required', requiredNullable: null);
+        self::assertSame($unset::Value, $constructed->optionalValue);
+        self::assertSame($unset::Value, $constructed->optionalNullable);
+        self::assertSame($unset::Value, $constructed->optionalDefault);
+        self::assertSame($unset::Value, $constructed->optionalNullDefault);
+
+        $explicitDefault = $class::fromArray([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalDefault' => 'server',
+        ]);
+        self::assertSame('server', $explicitDefault->toArray()['optionalDefault']);
+        self::assertContains(
+            'optionalValue must have length >= 2.',
+            $class::fromArray([
+                'requiredValue' => 'required',
+                'requiredNullable' => null,
+                'optionalValue' => 'x',
+            ])->validate(),
+        );
+
+        try {
+            $class::fromArray(['requiredNullable' => null]);
+            self::fail('A missing required property must be rejected.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('requiredValue', $exception->getMessage());
+        }
+
+        try {
+            $class::fromArray([
+                'requiredValue' => 'required',
+                'requiredNullable' => null,
+                'optionalValue' => null,
+            ]);
+            self::fail('Null must not be accepted for an optional non-nullable property.');
+        } catch (\TypeError) {
+            self::assertTrue(true);
+        }
+    }
+
+    public function testSentinelFactoryAppliesDefaultsOnlyToMissingOptionalProperties(): void
+    {
+        $namespace = $this->generateModels('property-presence.yaml', static function (GeneratorConfig $config): void {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+
+        $class = $namespace . '\\PatchPayload';
+        $unset = $namespace . '\\UnsetValue';
+        $input = ['requiredValue' => 'required', 'requiredNullable' => null, 'optionalNullableWithDefault' => null];
+        $ordinary = $class::fromArray($input);
+        self::assertSame($unset::Value, $ordinary->optionalDefault);
+        self::assertSame($unset::Value, $ordinary->optionalState);
+
+        $payload = $class::fromArrayWithDefaults($input);
+        self::assertSame($unset::Value, $payload->optionalValue);
+        self::assertSame($unset::Value, $payload->optionalArray);
+        self::assertNull($payload->optionalNullableWithDefault);
+        self::assertSame('queued', $payload->optionalState->value);
+        self::assertSame('sent', $payload->optionalStateOverride->value);
+        self::assertSame('2026-01-02', $payload->optionalDate->format('Y-m-d'));
+        self::assertSame($unset::Value, $payload->optionalChild->childDefault);
+        self::assertSame([], $payload->validate());
+        self::assertSame([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalDefault' => 'server',
+            'optionalNullDefault' => null,
+            'optionalNullableWithDefault' => null,
+            'optionalBoolean' => false,
+            'optionalDate' => '2026-01-02',
+            'optionalState' => 'queued',
+            'optionalStateOverride' => 'sent',
+            'optionalDefaultArray' => ['one', 'two'],
+            'optionalChild' => ['label' => 'example'],
+        ], $payload->toArray());
+        self::assertSame($payload->toArray(), $class::fromArray($payload->toArray())->toArray());
+
+        $overridden = $class::fromArrayWithDefaults([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalDefault' => 'custom',
+            'optionalNullableWithDefault' => 'custom',
+            'optionalBoolean' => true,
+        ]);
+        self::assertSame('custom', $overridden->optionalDefault);
+        self::assertSame('custom', $overridden->optionalNullableWithDefault);
+        self::assertTrue($overridden->optionalBoolean);
+        self::assertSame('inner', ($namespace . '\\Child')::fromArrayWithDefaults(['label' => 'nested'])->childDefault);
+        $optionalOnly = ($namespace . '\\OptionalOnly')::fromArrayWithDefaults();
+        self::assertSame(['enabled' => false], $optionalOnly->toArray());
+        self::assertSame($unset::Value, $optionalOnly->note);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Missing required property requiredValue.');
+        $class::fromArrayWithDefaults(['requiredNullable' => null]);
+    }
+
+    public function testSentinelFactoryAppliesInheritedAndDiscriminatorChildDefaults(): void
+    {
+        $namespace = $this->generateModels('presence-inheritance.yaml', static function (GeneratorConfig $config): void {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        });
+        $this->registerModelAutoloader($namespace);
+        $base = $namespace . '\\Base';
+        $child = $namespace . '\\Child';
+        $unset = $namespace . '\\UnsetValue';
+
+        $payload = $base::fromArrayWithDefaults(['kind' => 'child']);
+        self::assertInstanceOf($child, $payload);
+        self::assertSame($unset::Value, $payload->noDefault);
+        self::assertSame(['kind' => 'child', 'baseDefault' => 'base', 'childDefault' => 10], $payload->toArray());
+        self::assertSame(
+            ['kind' => 'child', 'baseDefault' => 'override', 'childDefault' => 0],
+            $child::fromArrayWithDefaults(['kind' => 'child', 'baseDefault' => 'override', 'childDefault' => 0])->toArray(),
+        );
+    }
+
+    public function testSentinelFactoryAppliesDefaultsAfterUnionBranchSelection(): void
+    {
+        $namespace = $this->generateModels('presence-union.yaml', static function (GeneratorConfig $config): void {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $union = $namespace . '\\Message';
+
+        $payload = $union::fromArrayWithDefaults(['text' => 'hello']);
+        self::assertInstanceOf($namespace . '\\TextMessage', $payload);
+        self::assertSame(['text' => 'hello', 'language' => 'en'], $payload->toArray());
+        self::assertSame(
+            ['number' => 3, 'unit' => 'kg'],
+            $union::fromArrayWithDefaults(['number' => 3, 'unit' => 'kg'])->toArray(),
+        );
+        $this->expectException(\InvalidArgumentException::class);
+        $union::fromArrayWithDefaults(['text' => 'hello', 'number' => 3]);
     }
 
     public function testNullableValuesAreOmittedOrIncludedAccordingToConfiguration(): void

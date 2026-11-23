@@ -80,6 +80,78 @@ final class GeneratedValidationRuntimeTest extends TestCase
         self::assertInstanceOf(\DateTimeInterface::class, $dateTimeModel->occurredAt);
     }
 
+    public function testNativeValidationEnforcesNegationConditionalsAndCompositionCardinality(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::NativeMethod, 'advanced-schema-validation.yaml');
+        $payloadClass = $this->namespace . '\\AdvancedValidationPayload';
+        $valid = $payloadClass::fromArray([
+            'choice' => 'BC',
+            'accepted' => 'ok',
+            'excluded' => 'available',
+            'conditional' => ['mode' => 'strict', 'value' => 5],
+        ]);
+        self::assertSame([], $valid->validate());
+        self::assertSame([], $payloadClass::fromArray([
+            'choice' => 'BC',
+            'accepted' => 'AB',
+            'excluded' => 'available',
+            'conditional' => ['mode' => 'strict', 'value' => 5],
+        ])->validate());
+
+        $invalidCases = [
+            [
+                'choice' => 'x',
+                'accepted' => 7,
+                'excluded' => 'blocked',
+                'conditional' => ['mode' => 'strict', 'value' => 4],
+            ],
+            [
+                'choice' => 'AB',
+                'accepted' => 'ok',
+                'excluded' => 'available',
+                'conditional' => ['mode' => 'relaxed', 'value' => 5],
+            ],
+        ];
+        foreach ($invalidCases as $invalid) {
+            self::assertNotEmpty($payloadClass::fromArray($invalid)->validate());
+        }
+    }
+
+    public function testUndiscriminatedReferenceCompositionsHydrateMatchingBranches(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::NativeMethod, 'advanced-schema-validation.yaml');
+        $unionClass = $this->namespace . '\\MessageUnion';
+        $anyOfClass = $this->namespace . '\\MessageAnyOf';
+
+        $textMessage = $unionClass::fromArray(['text' => 'hello']);
+        self::assertInstanceOf($this->namespace . '\\TextMessage', $textMessage);
+        self::assertSame([], $textMessage->validate());
+        self::assertInstanceOf($this->namespace . '\\NumberMessage', $unionClass::fromArray(['count' => 12]));
+        self::assertInstanceOf($this->namespace . '\\AnyTextMessage', $anyOfClass::fromArray(['text' => 'hello', 'count' => 12]));
+
+        try {
+            $unionClass::fromArray(['text' => 'hello', 'count' => 12]);
+            self::fail('oneOf must reject payloads matching multiple branches.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('exactly one', $exception->getMessage());
+        }
+
+        try {
+            $anyOfClass::fromArray(['unknown' => true]);
+            self::fail('anyOf must reject payloads matching no branches.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('at least one', $exception->getMessage());
+        }
+    }
+
+    public function testUndiscriminatedCompositionsHydrateWhenStandaloneValidationIsDisabled(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::None, 'advanced-schema-validation.yaml');
+        $unionClass = $this->namespace . '\\MessageUnion';
+
+        self::assertInstanceOf($this->namespace . '\\TextMessage', $unionClass::fromArray(['text' => 'hello']));
+    }
+
     #[DataProvider('invalidDateValues')]
     public function testInvalidDateAndDateTimeInputsAreRejectedDuringHydration(
         ValidationStrategy $strategy,
@@ -237,11 +309,11 @@ final class GeneratedValidationRuntimeTest extends TestCase
         return $payload;
     }
 
-    private function generateValidationModels(ValidationStrategy $strategy): void
+    private function generateValidationModels(ValidationStrategy $strategy, string $specFile = 'validation-runtime.yaml'): void
     {
         $this->namespace = 'Generated\\Validation' . bin2hex(random_bytes(6));
         $config = new GeneratorConfig();
-        $config->specFile = 'validation-runtime.yaml';
+        $config->specFile = $specFile;
         $config->modelNamespace = $this->namespace;
         $config->modelOutputDir = 'Model';
         $config->apiNamespace = '';

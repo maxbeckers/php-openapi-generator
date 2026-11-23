@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Validation;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentation;
@@ -100,6 +101,30 @@ final class PreflightValidator
                 '(configuration)',
             ));
         }
+        if ($config->propertyPresenceMode === PropertyPresenceMode::Sentinel
+            && (!$config->generateConstructor || !$config->generateFromArray || !$config->generateToArray)
+        ) {
+            $diagnostics->add(new Diagnostic(
+                'config.property-presence-mapping',
+                'error',
+                '/propertyPresenceMode',
+                'Sentinel property presence requires generated constructors, hydration and serialization helpers.',
+                'Enable generateConstructor, generateFromArray and generateToArray, or use PropertyPresenceMode::Null.',
+                '(configuration)',
+            ));
+        }
+        if ($config->propertyPresenceMode === PropertyPresenceMode::Sentinel
+            && $config->validationStrategy === ValidationStrategy::SymfonyConstraints
+        ) {
+            $diagnostics->add(new Diagnostic(
+                'config.property-presence-validation',
+                'error',
+                '/propertyPresenceMode',
+                'Sentinel property presence is not supported with Symfony property constraints.',
+                'Use NativeMethod validation or disable generated Symfony constraints.',
+                '(configuration)',
+            ));
+        }
     }
 
     /**
@@ -120,17 +145,77 @@ final class PreflightValidator
                 $report('openapi.required', '/info/' . $field, 'Required OpenAPI metadata is missing.', 'Provide a non-empty ' . $field . '.');
             }
         }
-        foreach (['webhooks', 'callbacks'] as $keyword) {
-            if (!empty($raw[$keyword])) {
-                $report('feature.unsupported', '/' . $keyword, 'This generator does not generate ' . $keyword . '.', 'Remove it from the generation input or implement it separately.');
-            }
+        if (!empty($raw['callbacks'])) {
+            $report('feature.unsupported', '/callbacks', 'This generator does not generate callbacks.', 'Remove them from the generation input or implement them separately.');
         }
         $naming = new NamingStrategy($config);
         foreach ($spec->components->schemas as $name => $schema) {
             $pointer = Diagnostic::append('/components/schemas', (string) $name);
             $this->checkSchemaNames((string) $name, $schema, $pointer, $naming, $report);
             if (isset($raw['components']['schemas'][$name]) && is_array($raw['components']['schemas'][$name])) {
-                $this->checkFeatures($raw['components']['schemas'][$name], $pointer, $report, true, $raw['components']['schemas'] ?? []);
+                $this->checkFeatures(
+                    $raw['components']['schemas'][$name],
+                    $pointer,
+                    $report,
+                    true,
+                    $raw['components']['schemas'] ?? [],
+                    $config->validationStrategy === ValidationStrategy::NativeMethod,
+                );
+            }
+        }
+        $this->checkUndiscriminatedUnionHydration($raw['components']['schemas'] ?? [], $report);
+        foreach ($raw['webhooks'] ?? [] as $name => $webhook) {
+            if (is_array($webhook)) {
+                $this->checkFeatures(
+                    $webhook,
+                    Diagnostic::append('/webhooks', (string) $name),
+                    $report,
+                    false,
+                    $raw['components']['schemas'] ?? [],
+                    $config->validationStrategy === ValidationStrategy::NativeMethod,
+                );
+                foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as $method) {
+                    $operation = $webhook[$method] ?? null;
+                    if (!is_array($operation)) {
+                        continue;
+                    }
+                    $operationPointer = Diagnostic::append(Diagnostic::append('/webhooks', (string) $name), $method);
+                    $requestBody = $operation['requestBody'] ?? null;
+                    $body = is_array($requestBody)
+                        ? $this->nodeAt($raw, $this->referencePointer($requestBody, $operationPointer . '/requestBody'))
+                        : [];
+                    $hasPayload = false;
+                    $hasInlineObjectPayload = false;
+                    $content = $body['content'] ?? [];
+                    if (!is_array($content)) {
+                        $content = [];
+                    }
+                    foreach ($content as $mediaType) {
+                        $schema = is_array($mediaType) ? ($mediaType['schema'] ?? null) : null;
+                        if (!is_array($schema)) {
+                            continue;
+                        }
+                        $hasPayload = true;
+                        if (!isset($schema['$ref']) && (($schema['type'] ?? null) === 'object' || isset($schema['properties']))) {
+                            $hasInlineObjectPayload = true;
+                        }
+                    }
+                    if (!$hasPayload) {
+                        $report(
+                            'feature.webhook-payload',
+                            $operationPointer . '/requestBody',
+                            'Webhook operations without a typed request-body schema cannot generate a payload contract.',
+                            'Add a request body that references a component schema or uses a supported scalar/array schema.',
+                        );
+                    } elseif ($hasInlineObjectPayload) {
+                        $report(
+                            'feature.webhook-payload',
+                            $operationPointer . '/requestBody',
+                            'Inline object webhook payloads are not hoisted into generated model classes.',
+                            'Extract the payload schema into components/schemas and reference it.',
+                        );
+                    }
+                }
             }
         }
         if ($config->generationTarget === GenerationTarget::Server && $config->apiNamespace === '' && $config->apiOutputDir === '') {
@@ -183,7 +268,7 @@ final class PreflightValidator
                             }
                         }
                     }
-                    $this->checkFeatures($this->nodeAt($raw, $parameterPointer), $parameterPointer, $report, false, $raw['components']['schemas'] ?? []);
+                    $this->checkFeatures($this->nodeAt($raw, $parameterPointer), $parameterPointer, $report, false, $raw['components']['schemas'] ?? [], $config->validationStrategy === ValidationStrategy::NativeMethod);
                     $parameterSchema = $this->nodeAt($raw, $parameterPointer . '/schema');
                     $parameterTypes = $parameterSchema['type'] ?? null;
                     if (is_array($parameterTypes)) {
@@ -378,14 +463,14 @@ final class PreflightValidator
                         }
                         $responseSchema ??= $schemaKey;
                     }
-                    $this->checkFeatures($this->nodeAt($raw, $responsePointer), $responsePointer, $report, false, $raw['components']['schemas'] ?? []);
+                    $this->checkFeatures($this->nodeAt($raw, $responsePointer), $responsePointer, $report, false, $raw['components']['schemas'] ?? [], $config->validationStrategy === ValidationStrategy::NativeMethod);
                 }
                 if ($operation->requestBody !== null) {
                     $bodyPointer = $this->referencePointer($operationRaw['requestBody'] ?? [], $pointer . '/requestBody');
-                    $this->checkFeatures($this->nodeAt($raw, $bodyPointer), $bodyPointer, $report, false, $raw['components']['schemas'] ?? []);
+                    $this->checkFeatures($this->nodeAt($raw, $bodyPointer), $bodyPointer, $report, false, $raw['components']['schemas'] ?? [], $config->validationStrategy === ValidationStrategy::NativeMethod);
                 }
                 if (is_array($operationRaw)) {
-                    $this->checkFeatures($operationRaw, $pointer, $report, false, $raw['components']['schemas'] ?? []);
+                    $this->checkFeatures($operationRaw, $pointer, $report, false, $raw['components']['schemas'] ?? [], $config->validationStrategy === ValidationStrategy::NativeMethod);
                 }
             }
         }
@@ -443,6 +528,7 @@ final class PreflightValidator
         callable $report,
         bool $schema = true,
         array $componentSchemas = [],
+        bool $advancedValidationEnabled = false,
     ): void {
         if ($schema) {
             $intersectionStatus = $this->scalarIntersectionStatus($node, $componentSchemas);
@@ -459,6 +545,7 @@ final class PreflightValidator
                     true,
                 );
             }
+
             if ($objectIntersectionStatus === 'unsupported') {
                 $hasRefAssertions = false;
                 if (isset($node['$ref'])) {
@@ -535,7 +622,11 @@ final class PreflightValidator
                     }
                 }
             }
-            foreach (['not', 'if', 'then', 'else', 'patternProperties', 'unevaluatedProperties', 'prefixItems', 'contains', 'dependentSchemas', 'dependentRequired'] as $keyword) {
+            $unsupportedKeywords = ['patternProperties', 'unevaluatedProperties', 'prefixItems', 'contains', 'dependentSchemas', 'dependentRequired'];
+            if (!$advancedValidationEnabled) {
+                array_unshift($unsupportedKeywords, 'not', 'if', 'then', 'else', 'oneOf', 'anyOf');
+            }
+            foreach ($unsupportedKeywords as $keyword) {
                 if (array_key_exists($keyword, $node)) {
                     $report('feature.unsupported', $pointer . '/' . $keyword, 'Schema keyword "' . $keyword . '" is not enforced by generated DTOs.', 'Enforce it outside generated DTOs or simplify the schema.');
                 }
@@ -588,20 +679,95 @@ final class PreflightValidator
                 continue;
             }
             $childPointer = Diagnostic::append($pointer, (string) $field);
-            if (in_array($field, ['schema', 'items', 'additionalProperties'], true)) {
-                $this->checkFeatures($value, $childPointer, $report, true, $componentSchemas);
+            if (in_array($field, ['schema', 'items', 'additionalProperties', 'not', 'if', 'then', 'else'], true)) {
+                $this->checkFeatures($value, $childPointer, $report, true, $componentSchemas, $advancedValidationEnabled);
             } elseif (in_array($field, ['properties', 'allOf', 'oneOf', 'anyOf', 'content', 'responses', 'parameters', 'requestBody'], true)) {
                 if ($field === 'requestBody') {
-                    $this->checkFeatures($value, $childPointer, $report, false, $componentSchemas);
+                    $this->checkFeatures($value, $childPointer, $report, false, $componentSchemas, $advancedValidationEnabled);
                     continue;
                 }
                 foreach ($value as $key => $child) {
                     if (is_array($child)) {
-                        $this->checkFeatures($child, Diagnostic::append($childPointer, (string) $key), $report, in_array($field, ['properties', 'allOf', 'oneOf', 'anyOf'], true), $componentSchemas);
+                        $this->checkFeatures($child, Diagnostic::append($childPointer, (string) $key), $report, in_array($field, ['properties', 'allOf', 'oneOf', 'anyOf'], true), $componentSchemas, $advancedValidationEnabled);
                     }
                 }
             } elseif (!$schema && $field === 'callbacks') {
                 $report('feature.unsupported', $childPointer, 'Callbacks are not generated.', 'Implement callbacks separately.');
+            }
+        }
+    }
+
+    /**
+     * Undiscriminated component unions hydrate to a generated base class, so their
+     * branches must be unique generated object subclasses.
+     *
+     * @param array<string, mixed> $schemas
+     * @param callable(string, string, string, string, bool=): void $report
+     */
+    private function checkUndiscriminatedUnionHydration(array $schemas, callable $report): void
+    {
+        $owners = [];
+        foreach ($schemas as $rootName => $schema) {
+            if (!is_array($schema)
+                || isset($schema['discriminator'])
+                || (($schema['type'] ?? null) !== 'object' && empty($schema['properties']))
+            ) {
+                continue;
+            }
+            $keyword = !empty($schema['oneOf']) ? 'oneOf' : (!empty($schema['anyOf']) ? 'anyOf' : null);
+            if ($keyword === null) {
+                continue;
+            }
+            foreach ($schema[$keyword] as $index => $branch) {
+                $pointer = Diagnostic::append(
+                    Diagnostic::append(
+                        Diagnostic::append('/components/schemas', (string) $rootName),
+                        $keyword,
+                    ),
+                    (string) $index,
+                );
+                if (!is_array($branch) || !isset($branch['$ref']) || !is_string($branch['$ref'])) {
+                    $report(
+                        'feature.composition-branch',
+                        $pointer,
+                        'Undiscriminated top-level composition hydration requires branches that reference generated object models.',
+                        'Extract each object branch into components/schemas and reference it.',
+                        true,
+                    );
+                    continue;
+                }
+                $parts = explode('/', $branch['$ref']);
+                $branchName = str_replace(['~1', '~0'], ['/', '~'], (string) end($parts));
+                $branchSchema = $schemas[$branchName] ?? null;
+                if (!is_array($branchSchema)
+                    || (($branchSchema['type'] ?? null) !== 'object' && empty($branchSchema['properties']))
+                    || !empty($branchSchema['allOf'])
+                ) {
+                    $report(
+                        'feature.composition-branch',
+                        $pointer,
+                        'Undiscriminated top-level composition branches must be standalone generated object models.',
+                        'Use a component object schema without another inheritance parent.',
+                        true,
+                    );
+                    continue;
+                }
+                $owners[$branchName][$rootName] = $pointer;
+            }
+        }
+
+        foreach ($owners as $branchName => $roots) {
+            if (count($roots) < 2) {
+                continue;
+            }
+            foreach ($roots as $pointer) {
+                $report(
+                    'feature.composition-branch',
+                    $pointer,
+                    'A generated object branch cannot extend multiple undiscriminated composition base models: ' . $branchName . '.',
+                    'Use distinct branch models for each top-level composition.',
+                    true,
+                );
             }
         }
     }

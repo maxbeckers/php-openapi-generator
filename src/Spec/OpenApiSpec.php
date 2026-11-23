@@ -12,6 +12,8 @@ class OpenApiSpec
     public array $servers = [];
     /** @var array<string, PathItem>  key = path pattern, e.g. '/pets/{id}' */
     public array $paths = [];
+    /** @var array<string, PathItem>  key = webhook name */
+    public array $webhooks = [];
     public Components $components;
     /** @var Tag[] */
     public array $tags = [];

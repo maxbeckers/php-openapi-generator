@@ -50,6 +50,8 @@ class PropertyContext
         /** @var array<string, string> discriminator value => resolved array item class name */
         public readonly array $itemDiscriminatorCases = [],
         public readonly ?string $unionArrayItemType = null,
+        public readonly bool $hasFactoryDefault = false,
+        public readonly mixed $factoryDefault = null,
     ) {
     }
 }

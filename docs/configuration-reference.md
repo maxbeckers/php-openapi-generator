@@ -49,7 +49,26 @@ the generator and the shipped templates require PHP 8.2 or newer.
 - `$config->generateFromArray` (default: `true`)
 - `$config->generateToArray` (default: `true`)
 - `$config->omitNullsInToArray` (default: `true`)
+- `$config->propertyPresenceMode = PropertyPresenceMode::Null|Sentinel` (default: `Null`)
 - `$config->splitReadWriteDtos` (default: `false`)
+
+`PropertyPresenceMode::Null` preserves the existing behavior: an omitted
+optional property hydrates as `null` (or its schema default). With
+`PropertyPresenceMode::Sentinel`, generated DTOs use the `UnsetValue::Value`
+case for omitted optional properties. Optional non-nullable properties have a
+`T|UnsetValue` type; optional nullable properties include `null` as well.
+Hydration distinguishes a missing key from an explicit `null`, and
+`toArray()` omits only `UnsetValue::Value`, retaining explicit nulls even when
+`omitNullsInToArray` is enabled. Missing optional properties remain unset in
+this mode even when the schema declares a default. To apply defaults explicitly,
+use `YourModel::fromArrayWithDefaults($data)`: it fills missing optional keys,
+including defaults declared on referenced schemas, without replacing supplied
+values or explicit nulls. Required properties must still be supplied. The
+factory applies defaults only to the current DTO; nested DTOs can use their
+own factory. Applied defaults are serialized as present values. This mode requires
+`generateConstructor`, `generateFromArray` and `generateToArray`; it is not
+compatible with `ValidationStrategy::SymfonyConstraints`. Use
+`ValidationStrategy::NativeMethod` when generated runtime validation is needed.
 
 ## Type and Naming Controls
 

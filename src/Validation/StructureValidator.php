@@ -70,7 +70,7 @@ final class StructureValidator
             case 'document':
                 $strings = ['openapi'];
                 $objects = ['info' => 'info', 'components' => 'components'];
-                $maps = ['paths' => 'path'];
+                $maps = ['paths' => 'path', 'webhooks' => 'path'];
                 $lists = ['servers' => 'server', 'tags' => 'tag', 'security' => 'security'];
                 break;
             case 'info':
@@ -129,7 +129,14 @@ final class StructureValidator
             case 'schema':
                 $strings = ['description', 'format', 'pattern'];
                 $booleans = ['nullable', 'deprecated', 'readOnly', 'writeOnly', 'uniqueItems'];
-                $objects = ['items' => 'schema', 'not' => 'schema', 'discriminator' => 'discriminator'];
+                $objects = [
+                    'items' => 'schema',
+                    'not' => 'schema',
+                    'if' => 'schema',
+                    'then' => 'schema',
+                    'else' => 'schema',
+                    'discriminator' => 'discriminator',
+                ];
                 $maps = ['properties' => 'schema'];
                 $lists = ['allOf' => 'schema', 'oneOf' => 'schema', 'anyOf' => 'schema'];
                 $stringLists = ['required'];
@@ -153,6 +160,13 @@ final class StructureValidator
                     $exclusive = str_starts_with($field, 'exclusive');
                     if (!is_int($value) && !is_float($value) && !($exclusive && is_bool($value))) {
                         $this->error($diagnostics, $pointer . '/' . $field, 'Expected a number' . ($exclusive ? ' or boolean.' : '.'), $document, $source);
+                    }
+                }
+                foreach (['minProperties', 'maxProperties'] as $field) {
+                    if (array_key_exists($field, $node)
+                        && (!is_int($node[$field]) || $node[$field] < 0)
+                    ) {
+                        $this->error($diagnostics, $pointer . '/' . $field, 'Expected a non-negative integer.', $document, $source);
                     }
                 }
                 if (array_key_exists('enum', $node) && (!is_array($node['enum']) || !array_is_list($node['enum']))) {

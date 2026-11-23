@@ -262,7 +262,7 @@
 {{ indent }}        $errors[] = '{{ prop.phpName }}.' . $index . ' must be a valid UUID.';
 {{ indent }}    }
 {% elseif itemSchema.format == 'date' %}
-{{ indent }}    if (\DateTimeImmutable::createFromFormat('!Y-m-d', $item)?->format('Y-m-d') !== $item) {
+{{ indent }}    if (($date = \DateTimeImmutable::createFromFormat('!Y-m-d', $item)) === false || $date->format('Y-m-d') !== $item) {
 {{ indent }}        $errors[] = '{{ prop.phpName }}.' . $index . ' must be a valid date.';
 {{ indent }}    }
 {% elseif itemSchema.format in ['date-time', 'date-time-only'] %}
@@ -324,7 +324,7 @@
 {{ indent }}    $errors[] = '{{ prop.phpName }} must be a valid UUID.';
 {{ indent }}}
 {% elseif isStringType and prop.phpType in ['string', '?string'] and prop.schema.format == 'date' %}
-{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}(\DateTimeImmutable::createFromFormat('!Y-m-d', $this->{{ prop.phpName }})?->format('Y-m-d') !== $this->{{ prop.phpName }})) {
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}(($date = \DateTimeImmutable::createFromFormat('!Y-m-d', $this->{{ prop.phpName }})) === false || $date->format('Y-m-d') !== $this->{{ prop.phpName }})) {
 {{ indent }}    $errors[] = '{{ prop.phpName }} must be a valid date.';
 {{ indent }}}
 {% elseif isStringType and prop.phpType in ['string', '?string'] and prop.schema.format in ['date-time', 'date-time-only'] %}

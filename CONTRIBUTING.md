@@ -46,7 +46,10 @@ If the project maintainer has any additional requirements, you will find them li
 
 - **Real-world specifications** - The opt-in `composer corpus:download` and
   `composer check-corpus` commands exercise pinned GitHub, OpenAI and Adyen YAML inputs.
-  They run in a separate manual-only workflow, not ordinary builds.
+  Run `php tests/Corpus/run.php check-webhooks github` and
+  `php tests/Corpus/run.php check-webhooks openai` to verify typed provider and
+  consumer webhook contracts from the pinned declarations. These checks require
+  the corpus downloads and run in a separate manual-only workflow, not ordinary builds.
 
 - **Add tests!** - Your patch won't be accepted if it doesn't have tests.
 

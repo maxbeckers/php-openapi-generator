@@ -13,6 +13,7 @@ use GuzzleHttp\Psr7\Response as PsrResponse;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -130,6 +131,60 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertSame('https://api.example.test/v1/widgets', $request['url']);
         self::assertStringStartsWith('application/json', $request['headers']['content-type'] ?? '');
         self::assertSame(['name' => 'Gizmo', 'color' => 'red'], json_decode($request['body'], true));
+    }
+
+    #[DataProvider('adapters')]
+    public function testPatchRequestBodyPreservesAbsentAndExplicitNullProperties(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'property-presence.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Presence');
+        $payload = ($this->model('PatchPayload'))::fromArray([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalNullable' => null,
+        ]);
+        $this->queueResponse(204, [], '');
+
+        $client->patchPayload($payload);
+
+        self::assertSame('PATCH', $this->requests[0]['method']);
+        self::assertSame(
+            [
+                'requiredValue' => 'required',
+                'requiredNullable' => null,
+                'optionalNullable' => null,
+            ],
+            json_decode($this->requests[0]['body'], true),
+        );
+    }
+
+    #[DataProvider('adapters')]
+    public function testPatchRequestBodyIncludesExplicitlyRequestedDefaults(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'property-presence.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Presence');
+        $payload = ($this->model('PatchPayload'))::fromArrayWithDefaults([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalNullableWithDefault' => null,
+        ]);
+        $this->queueResponse(204, [], '');
+
+        $client->patchPayload($payload);
+
+        self::assertSame([
+            'requiredValue' => 'required',
+            'requiredNullable' => null,
+            'optionalDefault' => 'server',
+            'optionalNullDefault' => null,
+            'optionalNullableWithDefault' => null,
+            'optionalBoolean' => false,
+            'optionalDate' => '2026-01-02',
+            'optionalState' => 'queued',
+            'optionalStateOverride' => 'sent',
+            'optionalDefaultArray' => ['one', 'two'],
+            'optionalChild' => ['label' => 'example'],
+        ], json_decode($this->requests[0]['body'], true));
     }
 
     #[DataProvider('adapters')]
@@ -682,7 +737,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         return match ($adapter) {
             HttpClientAdapter::SymfonyHttpClient => new $clientClass($this->symfonyClient(), self::BASE_URL, ...$extra),
             HttpClientAdapter::Guzzle => new $clientClass($this->guzzleClient(), self::BASE_URL, ...$extra),
-            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union'], true)
+            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union', 'Presence'], true)
                 ? new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), new HttpFactory(), ...$extra)
                 : new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), ...$extra),
         };
@@ -795,6 +850,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         bool $typedErrors = false,
         bool $generateSecuritySchemes = true,
         string $fixture = 'client-runtime.yaml',
+        bool $sentinel = false,
     ): void {
         $this->namespace = 'Generated\\ClientRuntime' . bin2hex(random_bytes(6));
         $validate = $strategy !== ValidationStrategy::None;
@@ -815,6 +871,9 @@ final class GeneratedClientRuntimeTest extends TestCase
         $config->phpVersion = '8.2';
         $config->typedErrorResponses = $typedErrors;
         $config->generateSecuritySchemes = $generateSecuritySchemes;
+        if ($sentinel) {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        }
 
         $outputDir = $this->generateCode($config, self::FIXTURES_DIR, false);
 

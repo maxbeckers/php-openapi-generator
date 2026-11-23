@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Tests\Unit\Config;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use PHPUnit\Framework\TestCase;
 
 class GeneratorConfigTest extends TestCase
@@ -28,5 +29,14 @@ class GeneratorConfigTest extends TestCase
 
         self::assertSame($config, $config->setPhpVersion('9.0'));
         self::assertSame('9.0', $config->phpVersion);
+    }
+
+    public function testPropertyPresenceModeDefaultsToNullAndCanBeSetFluently(): void
+    {
+        $config = new GeneratorConfig();
+
+        self::assertSame(PropertyPresenceMode::Null, $config->propertyPresenceMode);
+        self::assertSame($config, $config->setPropertyPresenceMode(PropertyPresenceMode::Sentinel));
+        self::assertSame(PropertyPresenceMode::Sentinel, $config->propertyPresenceMode);
     }
 }

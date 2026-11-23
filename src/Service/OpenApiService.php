@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Service;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Generator\ClientGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\ModelGenerator;
@@ -15,6 +16,7 @@ use MaxBeckers\OpenApiGenerator\Generator\OperationFilter;
 use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
 use MaxBeckers\OpenApiGenerator\Generator\ServerGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\TemplateEngine;
+use MaxBeckers\OpenApiGenerator\Generator\WebhookGenerator;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Plugin\Builtin\SensitivePlugin;
 use MaxBeckers\OpenApiGenerator\Plugin\Builtin\TrimPlugin;
@@ -148,10 +150,32 @@ readonly class OpenApiService
                 }
             }
         }
+        if ($config->propertyPresenceMode === PropertyPresenceMode::Sentinel) {
+            $hasOptionalProperties = false;
+            foreach ($contexts as $context) {
+                foreach ($context->schema->properties as $property) {
+                    if (!$property->required) {
+                        $hasOptionalProperties = true;
+                        break 2;
+                    }
+                }
+            }
+            if ($hasOptionalProperties) {
+                $this->addSymbol(
+                    $symbols,
+                    $naming->modelNamespace() . '\\UnsetValue',
+                    $diagnostics,
+                );
+                foreach ($modelGenerator->generateUnsetValue() as $path => $content) {
+                    $this->addFile($files, $filePaths, $path, $content, $diagnostics);
+                }
+            }
+        }
 
         if ($config->generationTarget !== GenerationTarget::Server
             || $config->apiOutputDir !== ''
             || $config->apiNamespace !== ''
+            || $spec->webhooks !== []
         ) {
             $opBuilder = new OperationContextBuilder($config, $naming, $resolver);
             $groups = $opBuilder->build($spec);
@@ -166,6 +190,13 @@ readonly class OpenApiService
                 foreach ($suffixes as $suffix) {
                     $this->addSymbol($symbols, $group->namespace . '\\' . $group->className . $suffix, $diagnostics);
                 }
+            }
+            $webhooks = $opBuilder->buildWebhooks($spec);
+            if ($webhooks !== null) {
+                $webhookInterface = $config->generationTarget === GenerationTarget::Server
+                    ? $webhooks->providerInterfaceName
+                    : $webhooks->handlerInterfaceName;
+                $this->addSymbol($symbols, $webhooks->namespace . '\\' . $webhookInterface, $diagnostics);
             }
             if ($config->generationTarget === GenerationTarget::Client && isset($groups[0])) {
                 if ($groups[0]->allSecuritySchemes !== []) {
@@ -193,6 +224,12 @@ readonly class OpenApiService
             } else {
                 $clientGen = new ClientGenerator($config, $templateEngine);
                 foreach ($clientGen->generate($groups) as $path => $content) {
+                    $this->addFile($files, $filePaths, $path, $content, $diagnostics);
+                }
+            }
+            if ($webhooks !== null) {
+                $webhookGen = new WebhookGenerator($config, $templateEngine);
+                foreach ($webhookGen->generate($webhooks) as $path => $content) {
                     $this->addFile($files, $filePaths, $path, $content, $diagnostics);
                 }
             }

@@ -111,6 +111,13 @@ class OpenApiLoader
             $spec->paths[(string) $path] = $this->loadPathItem($pathData, $spec->components);
         }
 
+        foreach ($data['webhooks'] ?? [] as $name => $pathData) {
+            if (!is_array($pathData)) {
+                continue;
+            }
+            $spec->webhooks[(string) $name] = $this->loadPathItem($pathData, $spec->components);
+        }
+
         (new SchemaIntersectionResolver())->resolve($spec);
 
         return $spec;
@@ -311,6 +318,8 @@ class OpenApiLoader
         if (isset($data['required']) && is_array($data['required'])) {
             $schema->required = array_map('strval', $data['required']);
         }
+        $schema->minProperties = isset($data['minProperties']) ? (int) $data['minProperties'] : null;
+        $schema->maxProperties = isset($data['maxProperties']) ? (int) $data['maxProperties'] : null;
 
         if (isset($data['additionalProperties'])) {
             if (is_bool($data['additionalProperties'])) {
@@ -344,6 +353,11 @@ class OpenApiLoader
         }
         if (isset($data['not']) && is_array($data['not'])) {
             $schema->not = $this->loadSchema($data['not']);
+        }
+        foreach (['if', 'then', 'else'] as $keyword) {
+            if (isset($data[$keyword]) && is_array($data[$keyword])) {
+                $schema->$keyword = $this->loadSchema($data[$keyword]);
+            }
         }
 
         if (isset($data['discriminator']) && is_array($data['discriminator'])) {

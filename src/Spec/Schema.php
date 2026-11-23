@@ -33,6 +33,8 @@ class Schema
     /** @var string[] */
     public array $required = [];
     public Schema|bool|null $additionalProperties = null;
+    public ?int $minProperties = null;
+    public ?int $maxProperties = null;
 
     // Array
     public ?Schema $items = null;
@@ -66,6 +68,9 @@ class Schema
     /** @var Schema[] */
     public array $anyOf = [];
     public ?Schema $not = null;
+    public ?Schema $if = null;
+    public ?Schema $then = null;
+    public ?Schema $else = null;
 
     // Discriminator
     public ?Discriminator $discriminator = null;
