@@ -33,6 +33,11 @@
         }
 {% endif %}
         $data = $this->decodeJsonResponse({{ responseContentType }}, {{ responseBody }}, '{{ op.operationId }}');
+{% if op.returnsNullable %}
+        if ($data === null) {
+            return null;
+        }
+{% endif %}
 {% if op.returnType == 'mixed' %}
 
         return $data;
@@ -64,7 +69,36 @@
             $result[] = {% if itemType == 'float' %}(float) {% endif %}$item;
         }
 {% endif %}
+{% elseif op.returnsEnum %}
+        $result = {{ op.shortReturnItemType() }}::fromArray($data);
+        if (!$result instanceof {{ op.shortReturnItemType() }}) {
+            throw new \UnexpectedValueException('Expected a valid enum response for {{ op.operationId }}.');
+        }
 {% elseif not op.returnsModel() %}
+{% if op.returnTypes|length == 1 and '|' in op.returnType %}
+{% set unionTypes = op.returnType|split('|') %}
+{% set unionTypeChecks = [] %}
+{% for type in unionTypes %}
+{% if type == 'string' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_string($data)']) %}
+{% elseif type == 'int' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_int($data)']) %}
+{% elseif type == 'float' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_int($data) || is_float($data)']) %}
+{% elseif type == 'bool' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_bool($data)']) %}
+{% elseif type == 'array' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_array($data)']) %}
+{% elseif type == 'null' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['$data === null']) %}
+{% endif %}
+{% endfor %}
+        if (!({{ unionTypeChecks|join(' || ') }})) {
+            throw new \UnexpectedValueException('Expected a JSON value matching the declared response type union for {{ op.operationId }}.');
+        }
+
+        return $data;
+{% else %}
 {% set scalarType = op.returnType %}
 {% if scalarType == 'float' %}
         if (!is_int($data) && !is_float($data)) {
@@ -75,6 +109,7 @@
         }
 
         return {% if scalarType == 'float' %}(float) {% endif %}$data;
+{% endif %}
 {% else %}
         if (!is_array($data)) {
             throw new \UnexpectedValueException('Expected a JSON object response for {{ op.operationId }}.');

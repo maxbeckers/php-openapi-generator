@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Integration;
 use MaxBeckers\OpenApiGenerator\Config\EnumUnknownDefault;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\TestCase;
 
@@ -149,6 +150,140 @@ final class GeneratedModelRuntimeTest extends TestCase
         ]);
     }
 
+    public function testNullableEnumsPreserveNullRequirednessDefaultsAndRoundTrips(): void
+    {
+        $namespace = $this->generateModels('nullable-enums.yaml', static function (GeneratorConfig $config): void {
+            $config->omitNullsInToArray = false;
+        });
+        $this->registerModelAutoloader($namespace);
+
+        $payloadClass = $namespace . '\\NullablePayload';
+        $payload = $payloadClass::fromArray([
+            'requiredString' => null,
+            'requiredInteger' => 2,
+            'requiredInlineInteger' => null,
+            'optionalString' => null,
+            'defaultNull' => null,
+            'defaultedInlineString' => null,
+        ]);
+
+        self::assertNull($payload->requiredString);
+        self::assertSame(2, $payload->requiredInteger->value);
+        self::assertNull($payload->requiredInlineInteger);
+        self::assertNull($payload->optionalString);
+        self::assertNull($payload->defaultNull);
+        self::assertNull($payload->defaultedInlineString);
+        self::assertSame([
+            'requiredString' => null,
+            'requiredInteger' => 2,
+            'requiredInlineInteger' => null,
+            'optionalString' => null,
+            'defaultNull' => null,
+            'defaultedInlineString' => null,
+        ], $payload->toArray());
+
+        $withoutOptional = $payloadClass::fromArray([
+            'requiredString' => 'queued',
+            'requiredInteger' => null,
+            'requiredInlineInteger' => 3,
+        ]);
+        self::assertNull($withoutOptional->optionalString);
+        self::assertNull($withoutOptional->defaultNull);
+        self::assertSame('queued', $withoutOptional->requiredString->value);
+        self::assertSame('present', $withoutOptional->defaultedInlineString);
+        self::assertSame([
+            'requiredString' => 'queued',
+            'requiredInteger' => null,
+            'requiredInlineInteger' => 3,
+            'optionalString' => null,
+            'defaultNull' => null,
+            'defaultedInlineString' => 'present',
+        ], $withoutOptional->toArray());
+
+        try {
+            $payloadClass::fromArray(['requiredInteger' => 1, 'requiredInlineInteger' => 3]);
+            self::fail('A missing required nullable enum must not be treated as an explicit null.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('requiredString', $exception->getMessage());
+        }
+
+        try {
+            $payloadClass::fromArray([
+                'requiredString' => 'unknown',
+                'requiredInteger' => 1,
+                'requiredInlineInteger' => 3,
+            ]);
+            self::fail('An unknown non-null value must not be accepted as an explicit null.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('Unknown value for requiredString', $exception->getMessage());
+        }
+    }
+
+    public function testMultipleSchemaTypesPreserveScalarAndContainerValues(): void
+    {
+        $namespace = $this->generateModels('type-unions.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->omitNullsInToArray = false;
+        });
+        $this->registerModelAutoloader($namespace);
+
+        $class = $namespace . '\\UnionPayload';
+        $input = [
+            'scalar' => 4.25,
+            'nullableScalar' => null,
+            'listOrString' => [1, 2],
+            'objectOrString' => ['kind' => 'custom'],
+            'modelsOrString' => [['label' => 'first']],
+        ];
+        $model = $class::fromArray($input);
+
+        self::assertSame($input, $model->toArray());
+        self::assertSame('first', $model->modelsOrString[0]->label);
+        self::assertSame([], $model->validate());
+
+        $model = $class::fromArray([
+            'scalar' => 'four',
+            'nullableScalar' => 7,
+            'listOrString' => 'items',
+            'objectOrString' => 'record',
+            'modelsOrString' => 'models',
+        ]);
+        self::assertSame([
+            'scalar' => 'four',
+            'nullableScalar' => 7,
+            'listOrString' => 'items',
+            'objectOrString' => 'record',
+            'modelsOrString' => 'models',
+        ], $model->toArray());
+
+        try {
+            $class::fromArray(['scalar' => []]);
+            self::fail('Values outside the declared type union must be rejected.');
+        } catch (\TypeError) {
+            self::assertTrue(true);
+        }
+    }
+
+    public function testNullOmissionDoesNotDropRequiredNullableEnumProperties(): void
+    {
+        $namespace = $this->generateModels('nullable-enums.yaml');
+        $this->registerModelAutoloader($namespace);
+
+        $payloadClass = $namespace . '\\NullablePayload';
+        $payload = $payloadClass::fromArray([
+            'requiredString' => null,
+            'requiredInteger' => null,
+            'requiredInlineInteger' => null,
+        ]);
+
+        self::assertArrayHasKey('requiredString', $payload->toArray());
+        self::assertNull($payload->toArray()['requiredString']);
+        self::assertArrayHasKey('requiredInteger', $payload->toArray());
+        self::assertNull($payload->toArray()['requiredInteger']);
+        self::assertArrayHasKey('requiredInlineInteger', $payload->toArray());
+        self::assertArrayNotHasKey('optionalString', $payload->toArray());
+    }
+
     public function testCompositionAndDiscriminatorModelsExecuteAndRoundTrip(): void
     {
         $namespace = $this->generateModels('composition-test.yaml');
@@ -174,6 +309,97 @@ final class GeneratedModelRuntimeTest extends TestCase
             ['street' => '1 Main Street', 'city' => 'London', 'label' => 'home'],
             $address->toArray(),
         );
+    }
+
+    public function testAllOfObjectIntersectionsCombineRequiredProperties(): void
+    {
+        $namespace = $this->generateModels('composition-test.yaml');
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\NamedAddress';
+        $constructor = (new \ReflectionClass($class))->getConstructor();
+        self::assertNotFalse($constructor);
+
+        $requiredParameters = array_map(
+            static fn (\ReflectionParameter $parameter): string => $parameter->getName(),
+            array_filter(
+                $constructor->getParameters(),
+                static fn (\ReflectionParameter $parameter): bool => !$parameter->isOptional(),
+            ),
+        );
+        self::assertContains('label', $requiredParameters);
+
+        $intersectionNamespace = $this->generateModels('ref-intersections.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($intersectionNamespace);
+        $nestedClass = $intersectionNamespace . '\\NestedConstrained';
+        $validNested = $nestedClass::fromArray(['nested' => ['first' => 'ok', 'second' => 'yes']]);
+        self::assertSame(['nested' => ['second' => 'yes', 'first' => 'ok']], $validNested->toArray());
+        self::assertContains(
+            'nested.first must have length >= 2.',
+            $nestedClass::fromArray(['nested' => ['first' => 'x', 'second' => 'yes']])->validate(),
+        );
+        self::assertContains(
+            'nested.second must have length >= 3.',
+            $nestedClass::fromArray(['nested' => ['first' => 'ok', 'second' => 'no']])->validate(),
+        );
+    }
+
+    public function testReferenceIntersectionValidationEnforcesEveryConjunctiveConstraint(): void
+    {
+        $namespace = $this->generateModels('ref-intersections.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+
+        $class = $namespace . '\\Payload';
+        $valid = ['name' => 'abcde', 'count' => 20, 'labels' => ['ok'], 'records' => [['first' => 'ok', 'second' => 'yes']]];
+        self::assertSame([], $class::fromArray($valid)->validate());
+        self::assertSame('yes', $class::fromArray($valid)->records[0]->second);
+        $tooShort = $class::fromArray(['name' => 'abc', 'count' => 20])->validate();
+        self::assertCount(1, $tooShort);
+        self::assertStringContainsString('length >= 4', $tooShort[0]);
+        $wrongPattern = $class::fromArray(['name' => 'aBCD', 'count' => 20])->validate();
+        self::assertCount(1, $wrongPattern);
+        self::assertStringContainsString('match pattern ^[a-z]+$', $wrongPattern[0]);
+        $exclusiveBoundary = $class::fromArray(['name' => 'abcde', 'count' => 10])->validate();
+        self::assertCount(1, $exclusiveBoundary);
+        self::assertStringContainsString('must be > 10', $exclusiveBoundary[0]);
+        $tooManyLabels = $class::fromArray(array_replace($valid, ['labels' => ['ok', 'two', 'three']]))->validate();
+        self::assertContains('labels must contain at most 2 item(s).', $tooManyLabels);
+        $duplicateLabels = $class::fromArray(array_replace($valid, ['labels' => ['ok', 'ok']]))->validate();
+        self::assertContains('labels must contain unique items.', $duplicateLabels);
+        $tooFewLabels = $class::fromArray(array_replace($valid, ['labels' => []]))->validate();
+        self::assertContains('labels must contain at least 1 item(s).', $tooFewLabels);
+        $shortLabel = $class::fromArray(array_replace($valid, ['labels' => ['x']]))->validate();
+        self::assertContains('labels.0 must have length >= 2.', $shortLabel);
+        self::assertContains(
+            'count must be a multiple of 10.',
+            $class::fromArray(array_replace($valid, ['count' => 22]))->validate(),
+        );
+        $shortRecord = $class::fromArray(array_replace($valid, ['records' => [['first' => 'x', 'second' => 'yes']]]))->validate();
+        self::assertContains('records.0.first must have length >= 2.', $shortRecord);
+
+        $profileClass = $namespace . '\\Profile';
+        self::assertSame([], $profileClass::fromArray(['name' => 'Ada', 'label' => 'home'])->validate());
+        self::assertContains(
+            'name must have length >= 2.',
+            $profileClass::fromArray(['name' => 'A', 'label' => 'home'])->validate(),
+        );
+        self::assertContains(
+            'name must have length <= 6.',
+            $profileClass::fromArray(['name' => 'Beatrice', 'label' => 'home'])->validate(),
+        );
+        $profileConstructor = (new \ReflectionClass($profileClass))->getConstructor();
+        self::assertNotFalse($profileConstructor);
+        $requiredParameters = array_map(
+            static fn (\ReflectionParameter $parameter): string => $parameter->getName(),
+            array_filter(
+                $profileConstructor->getParameters(),
+                static fn (\ReflectionParameter $parameter): bool => !$parameter->isOptional(),
+            ),
+        );
+        self::assertContains('label', $requiredParameters);
     }
 
     public function testUndiscriminatedCompositionFailsRatherThanSilentlyLosingInput(): void

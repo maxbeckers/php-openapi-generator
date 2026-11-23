@@ -3,6 +3,7 @@
 {% import 'shared/generation-meta-macros.php.twig' as generation %}
 {% set hasParameterValues = group.operations|filter(op => op.allParams() is not empty)|length > 0 %}
 {% set hasRequestBodies = group.operations|filter(op => op.requestBodyType is not null)|length > 0 %}
+{% set hasEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['raw', 'multipart'])|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.returnType != 'void')|length > 0 %}
 {% set needsClientPayloadValidation = (config.validateClientRequest and hasParameterValues) or (config.validateClientResponse and hasResponsePayloads) %}
 {% set needsClientRequestValidation = config.validateClientRequest and hasRequestBodies %}
@@ -39,6 +40,66 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 final class {{ group.className }}Client implements {{ group.className }}ClientInterface
 {
 {% set securityKinds = group.securityKinds() %}
+{% if hasEncodedRequestBodies %}
+    /**
+     * Encodes multipart fields as bytes so every HTTP adapter sends identical content.
+     *
+     * @param array<array-key, mixed> $fields
+     * @param array<string, array{binary: bool, contentType: string|null}> $metadata
+     *
+     * @return array{body: string, contentType: string}
+     */
+    private function encodeMultipartRequestBody(array $fields, array $metadata): array
+    {
+        $boundary = '--------------------------' . bin2hex(random_bytes(12));
+        $parts = [];
+        foreach ($fields as $name => $value) {
+            if ($value === null) {
+                continue;
+            }
+
+            $fieldName = (string) $name;
+            $fieldMetadata = $metadata[$fieldName] ?? ['binary' => false, 'contentType' => null];
+            $values = is_array($value) && !$fieldMetadata['binary'] ? $value : [$value];
+            foreach ($values as $item) {
+                $isBinary = $fieldMetadata['binary'];
+                if ($isBinary) {
+                    if (!is_string($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be supplied as a byte string.', $fieldName));
+                    }
+                    $contents = $item;
+                } else {
+                    if ($item instanceof \BackedEnum) {
+                        $item = $item->value;
+                    } elseif ($item instanceof \DateTimeInterface) {
+                        $item = $item->format(\DateTimeInterface::ATOM);
+                    }
+                    if (!is_scalar($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart field "%s" must contain scalar values.', $fieldName));
+                    }
+                    $contents = (string) $item;
+                }
+
+                $safeName = str_replace(["\\", '"', "\r", "\n"], ["\\\\", '\\"', '', ''], $fieldName);
+                $part = '--' . $boundary . "\r\n";
+                $part .= 'Content-Disposition: form-data; name="' . $safeName . '"';
+                if ($isBinary) {
+                    $part .= '; filename="' . $safeName . '"';
+                }
+                $part .= "\r\n";
+                $contentType = $fieldMetadata['contentType'] ?? ($isBinary ? 'application/octet-stream' : 'text/plain');
+                $part .= 'Content-Type: ' . $contentType . "\r\n\r\n";
+                $parts[] = $part . $contents . "\r\n";
+            }
+        }
+
+        return [
+            'body' => implode('', $parts) . '--' . $boundary . "--\r\n",
+            'contentType' => 'multipart/form-data; boundary=' . $boundary,
+        ];
+    }
+
+{% endif %}
 {% set hasQueryParameters = group.operations|filter(op => op.queryParams is not empty)|length > 0 or 'apiKey:query' in securityKinds %}
 {% if hasQueryParameters or group.operations|filter(op => op.headerParams is not empty or op.cookieParams is not empty)|length > 0 %}
     private function serializeParameterValue(mixed $value): string

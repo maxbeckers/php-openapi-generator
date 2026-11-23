@@ -31,6 +31,10 @@ $options[RequestOptions::HTTP_ERRORS] = false;
 $response = $this->httpClient->request('PUT', $url, $options);
 ```
 
+Text and binary request bodies use Guzzle's raw body option with their declared
+media type. Multipart bodies are encoded to a byte string shared with the other
+adapters, and the generated `Content-Type` includes the boundary.
+
 ## Response Mapping
 
 The generated code decodes response JSON explicitly and rejects non-JSON

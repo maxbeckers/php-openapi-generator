@@ -50,6 +50,14 @@ Warnings preserve legacy generation behavior; they do **not** mean an
 unsupported feature is generated correctly. Use strict mode in contract-first
 CI. Existing errors such as non-JSON request bodies remain errors.
 
+Property and generated model-name normalization collisions are resolved
+deterministically with readable names first and hashes only as a last
+fallback, while preserving JSON wire names. Same-named external schema imports
+use file/directory context. These do not produce collision errors. Invalid or
+conflicting explicit PHP name overrides fail. Unresolved collisions, including operation/parameter names,
+enum case names, API tags, output paths and cross-target PHP symbols, remain
+blocking diagnostics. See [Type and Naming Controls](configuration-reference.md#type-and-naming-controls).
+
 Structural checks apply to the complete input. Generation-capability checks
 apply to retained operations and their selected component schemas after
 operation filtering, so unsupported representations in excluded operations do
@@ -87,12 +95,17 @@ filesystem writes if writing itself fails.
 ## Runtime DTO Validation
 
 Validation generation is controlled by `GeneratorConfig::$validationStrategy`.
+For arrays of scalar values, generated validation also checks the item type and
+supported item constraints such as string lengths/patterns, numeric bounds,
+formats, enums, and `multipleOf`, alongside array length and uniqueness rules.
+This applies to the native, Symfony, and Laravel strategies.
 
 ## Available Strategies
 
 - `ValidationStrategy::None` (default): no validation code generated
 - `ValidationStrategy::SymfonyConstraints`: emits Symfony Validator attributes
 - `ValidationStrategy::NativeMethod`: emits `validate()` and `validateOrThrow()` methods
+- `ValidationStrategy::LaravelValidation`: emits Laravel validation rules
 
 ## Validation Toggle Points
 

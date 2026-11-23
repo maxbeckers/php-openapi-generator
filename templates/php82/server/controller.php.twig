@@ -2,6 +2,9 @@
 {% import 'shared/payload-validation-macros.php.twig' as payloadValidation %}
 {% import 'shared/generation-meta-macros.php.twig' as generation %}
 {% set hasRequestBodies = group.operations|filter(op => op.requestBodyType is not null)|length > 0 %}
+{% set hasRawRequestBodies = group.operations|filter(op => op.requestBodyType is not null and not op.requestBodyIsModel())|length > 0 %}
+{% set hasRawEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'raw')|length > 0 %}
+{% set hasMultipartRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'multipart')|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.returnType != 'void')|length > 0 %}
 {% set supportsLaravelValidation = config.validationStrategy.name != 'LaravelValidation' or config.frameworkTarget.value == 'laravel' %}
 {% set needsServerRequestValidation = config.validateServerRequest and hasRequestBodies and supportsLaravelValidation %}
@@ -146,6 +149,23 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 
     protected function castParameterValue(string $value, string $name, string $type): mixed
     {
+        if (str_contains($type, '|')) {
+            foreach (explode('|', $type) as $memberType) {
+                $candidate = match ($memberType) {
+                    'string' => $value,
+                    'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE),
+                    'float' => filter_var($value, FILTER_VALIDATE_FLOAT, FILTER_NULL_ON_FAILURE),
+                    'bool' => filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+                    default => null,
+                };
+                if ($candidate !== null) {
+                    return $candidate;
+                }
+            }
+
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid value for parameter "%s".', $name));
+        }
+
         $result = match ($type) {
             'string' => $value,
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE),
@@ -215,6 +235,113 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
             throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body: ' . $exception->getMessage(), $exception);
         } catch (\TypeError|\ValueError $exception) {
             throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body.', $exception);
+        }
+    }
+
+{% endif %}
+{% if hasFrameworkActions and hasRawRequestBodies %}
+    /**
+     * Decodes a JSON request body whose schema is not hydrated into a DTO.
+     */
+    protected function parseJsonRequestBodyValue({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, bool $required = true): mixed
+    {
+        $content = $request->getContent();
+        if (trim($content) === '') {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        try {
+            return json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is not valid JSON.', $exception);
+        }
+    }
+
+{% endif %}
+{% if hasFrameworkActions and (hasRawEncodedRequestBodies or hasMultipartRequestBodies) %}
+    protected function assertRequestContentType({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string $expected): void
+    {
+        $actual = $request->headers->get('Content-Type');
+        $actual = is_string($actual) ? strtolower(trim(explode(';', $actual, 2)[0])) : '';
+        $expected = strtolower(trim(explode(';', $expected, 2)[0]));
+        if ($actual !== $expected) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf(
+                'Expected Content-Type "%s", got "%s".',
+                $expected,
+                $actual === '' ? '(missing)' : $actual,
+            ));
+        }
+    }
+
+{% endif %}
+{% if hasFrameworkActions and hasRawEncodedRequestBodies %}
+    protected function parseRawRequestBody({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string $contentType, bool $required = true): ?string
+    {
+        $content = $request->getContent();
+        if ($content === '') {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        $this->assertRequestContentType($request, $contentType);
+
+        return $content;
+    }
+
+{% endif %}
+{% if hasFrameworkActions and hasMultipartRequestBodies %}
+    /**
+     * @template T
+     *
+     * @param \Closure(array<array-key, mixed>): T $factory
+     *
+     * @return ($required is true ? T : T|null)
+     */
+    protected function parseMultipartRequestBody({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, \Closure $factory, bool $required = true): mixed
+    {
+{% if config.frameworkTarget.value == 'symfony' %}
+        $data = array_replace_recursive($request->request->all(), $request->files->all());
+{% else %}
+        $data = $request->all();
+{% endif %}
+        $normalize = static function (mixed $value) use (&$normalize): mixed {
+            if ($value instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                try {
+                    return $value->getContent();
+                } catch (\RuntimeException $exception) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unable to read uploaded request file.', $exception);
+                }
+            }
+            if (is_array($value)) {
+                return array_map($normalize, $value);
+            }
+
+            return $value;
+        };
+        $data = $normalize($data);
+        if ($data === []) {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        $this->assertRequestContentType($request, 'multipart/form-data');
+
+        try {
+            return $factory($data);
+        } catch (\InvalidArgumentException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart request body: ' . $exception->getMessage(), $exception);
+        } catch (\TypeError|\ValueError $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart request body.', $exception);
         }
     }
 

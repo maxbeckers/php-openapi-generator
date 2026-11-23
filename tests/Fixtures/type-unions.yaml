@@ -1,0 +1,55 @@
+openapi: 3.1.0
+info:
+  title: Multiple schema types
+  version: "1.0.0"
+paths:
+  /union:
+    post:
+      operationId: echoUnion
+      tags: [union]
+      parameters:
+        - name: selector
+          in: query
+          required: true
+          schema:
+            type: [string, integer]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: [string, integer, number, boolean]
+      responses:
+        "200":
+          description: Echoed union value
+          content:
+            application/json:
+              schema:
+                type: [string, integer, number, boolean, "null"]
+components:
+  schemas:
+    UnionPayload:
+      type: object
+      required: [scalar]
+      properties:
+        scalar:
+          type: [string, integer, number, boolean]
+        nullableScalar:
+          type: [string, integer, "null"]
+        listOrString:
+          type: [array, string]
+          items:
+            type: integer
+        objectOrString:
+          type: [object, string]
+          additionalProperties: true
+        modelsOrString:
+          type: [array, string]
+          items:
+            $ref: "#/components/schemas/UnionItem"
+    UnionItem:
+      type: object
+      required: [label]
+      properties:
+        label:
+          type: string

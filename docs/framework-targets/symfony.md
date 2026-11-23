@@ -70,10 +70,14 @@ PHP types (`int`, `float`, `bool`, enums, `DateTimeImmutable` for `date` /
 `date-time`, and arrays following the OpenAPI `style`/`explode` rules) through
 the protected `parseParameter()` / `queryParameterValues()` helpers. Missing
 required or invalid values throw a `BadRequestHttpException` (HTTP 400).
-JSON request bodies are read by the protected `parseJsonRequestBody()` helper:
-a missing required body, invalid JSON, a non-object body or a body that cannot
-be hydrated into the DTO also throws a `BadRequestHttpException` (HTTP 400);
-optional bodies are passed as `null` when the request has no content. With
+JSON request bodies are read by the protected `parseJsonRequestBody()` helper.
+Raw text and binary bodies are passed to domain methods as byte-preserving
+strings after checking the declared `Content-Type`. Multipart object bodies
+hydrate the same DTO contract from form fields and uploaded file contents; file
+values are strings and multipart filenames are not passed separately. Missing
+required bodies, invalid payloads or mismatched content types throw a
+`BadRequestHttpException` (HTTP 400); optional bodies are passed as `null` when
+the request has no content. With
 `validateServerRequest` enabled, a DTO that fails validation throws an
 `UnprocessableEntityHttpException` (HTTP 422) wrapping the original
 `InvalidArgumentException`. Response validation failures stay an

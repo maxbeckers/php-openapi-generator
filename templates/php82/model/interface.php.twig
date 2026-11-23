@@ -13,7 +13,7 @@ namespace {{ schema.namespace }};
 
 {% if schema.schema.description is not null or schema.schema.deprecated %}
 /**
-{% if schema.schema.description is not null %} * {{ schema.schema.description|raw }}
+{% if schema.schema.description is not null %} * {{ schema.schema.description|php_doc|raw }}
 {% endif %}{% if schema.schema.deprecated %} * @deprecated
 {% endif %} */
 {% endif %}

@@ -1,0 +1,67 @@
+openapi: 3.0.3
+info:
+  title: Request representations
+  version: 1.0.0
+paths:
+  /markdown:
+    post:
+      operationId: uploadRawMarkdown
+      tags: [Widgets]
+      requestBody:
+        required: true
+        content:
+          text/markdown:
+            schema:
+              type: string
+      responses:
+        '204':
+          description: Uploaded
+  /binary:
+    post:
+      operationId: uploadBinary
+      tags: [Widgets]
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: Uploaded
+  /uploads:
+    post:
+      operationId: uploadMultipart
+      tags: [Widgets]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MultipartUpload'
+            encoding:
+              file:
+                contentType: application/pdf
+              purpose:
+                contentType: text/plain
+      responses:
+        '204':
+          description: Uploaded
+components:
+  schemas:
+    MultipartUpload:
+      type: object
+      required: [file, purpose]
+      properties:
+        file:
+          type: string
+          format: binary
+        purpose:
+          type: string
+        labels:
+          type: array
+          items:
+            type: string
+        note:
+          type: string

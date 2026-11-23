@@ -6,11 +6,11 @@
 {{ indent }} * @deprecated
 {% endif %}
 {% if op.summary is not null %}
-{{ indent }} * {{ op.summary|raw }}
+{{ indent }} * {{ op.summary|php_doc|raw }}
 {% endif %}
 {% if op.description is not null %}
 {{ indent }} *
-{{ indent }} * {{ op.description|raw }}
+{{ indent }} * {{ op.description|php_doc|raw }}
 {% endif %}
 {% set returnDocType = null %}
 {% if op.returnsArray %}
@@ -35,5 +35,5 @@
 {% endmacro %}
 
 {% macro renderSignature(op) %}
-public function {{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}{% if not op.requestBodyRequired %}?{% endif %}{{ op.requestBodyType|split('\\')|last }} $body{% endif %}): {{ op.signatureReturnType() }}
+public function {{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}{{ op.requestBodySignatureType() }} $body{% endif %}): {{ op.signatureReturnType() }}
 {% endmacro %}

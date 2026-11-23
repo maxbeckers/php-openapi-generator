@@ -67,6 +67,46 @@ final class PreflightValidationTest extends TestCase
         self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
     }
 
+    public function testRequestMediaAlternativesAndUnsupportedMultipartEncodingAreBlocking(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['requestBody'] = [
+            'required' => true,
+            'content' => [
+                'text/plain' => ['schema' => ['type' => 'string']],
+                'multipart/form-data' => [
+                    'schema' => [
+                        'type' => 'object',
+                        'properties' => ['file' => ['type' => 'string', 'format' => 'binary']],
+                    ],
+                    'encoding' => [
+                        'file' => ['headers' => ['Content-Disposition' => ['schema' => ['type' => 'string']]]],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertCount(
+            2,
+            array_filter(
+                $diagnostics->all(),
+                static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.request',
+            ),
+        );
+        self::assertCount(
+            1,
+            array_filter(
+                $diagnostics->all(),
+                static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.request'
+                    && str_contains($diagnostic->pointer, '/multipart~1form-data'),
+            ),
+        );
+        self::assertTrue($diagnostics->hasErrors());
+    }
+
     public function testGenerationDoesNotChangeExistingFilesOnInvalidInput(): void
     {
         $this->writeSpec($this->spec());
@@ -84,6 +124,315 @@ final class PreflightValidationTest extends TestCase
             self::assertTrue($exception->diagnostics->hasErrors());
             self::assertSame($before, file_get_contents($model));
         }
+    }
+
+    public function testNumericPropertyNamesProduceDiagnosticsInsteadOfTypeErrors(): void
+    {
+        $spec = $this->spec();
+        $spec['components']['schemas']['Pet']['properties'] = [
+            '123' => ['type' => 'object', 'enum' => [false]],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('/components/schemas/Pet/properties/123/enum/0', array_column($diagnostics->all(), 'pointer'));
+        self::assertContains('representation.enum', array_column($diagnostics->all(), 'code'));
+        self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
+    }
+
+    public function testReferenceAnnotationsReachGeneratedPropertyDocumentation(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Child'] = ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]];
+        $spec['components']['schemas']['Pet']['properties']['child'] = [
+            '$ref' => '#/components/schemas/Child',
+            'description' => 'Forward to **/payments**.',
+            'readOnly' => true,
+        ];
+        $this->writeSpec($spec);
+        $this->config->strictSpecValidation = true;
+
+        $diagnostics = $this->service->generate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        $model = file_get_contents($this->directory . '/output/Model/Pet.php');
+        self::assertStringContainsString('Forward to ** /payments**.', $model);
+        self::assertStringContainsString('?Child $child', $model);
+    }
+
+    public function testConflictingReferenceSiblingTypesAreRejectedAsUnsatisfiable(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['ShortName'] = ['type' => 'string', 'maxLength' => 3];
+        $spec['components']['schemas']['Pet']['properties']['name'] = [
+            '$ref' => '#/components/schemas/ShortName',
+            'type' => 'integer',
+            'maxLength' => 9,
+        ];
+        $this->writeSpec($spec);
+        $this->config->strictSpecValidation = false;
+
+        try {
+            $this->service->generate($this->config, $this->directory);
+            self::fail('Conflicting constraint intersections must not be silently ignored.');
+        } catch (ValidationException $exception) {
+            self::assertTrue($exception->diagnostics->hasErrors());
+            self::assertContains('schema.intersection-unsatisfiable', array_column($exception->diagnostics->all(), 'code'));
+            self::assertNotContains('reference.invalid', array_column($exception->diagnostics->all(), 'code'));
+            self::assertContains('/components/schemas/Pet/properties/name/maxLength', array_column($exception->diagnostics->all(), 'pointer'));
+            self::assertContains('/components/schemas/Pet/properties/name/type', array_column($exception->diagnostics->all(), 'pointer'));
+            self::assertDirectoryDoesNotExist($this->directory . '/output');
+        }
+    }
+
+    public function testMalformedSchemaReferenceSiblingsAreValidated(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Pet']['properties']['child'] = [
+            '$ref' => '#/components/schemas/Pet',
+            'description' => [],
+            'properties' => 'invalid',
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertContains('/components/schemas/Pet/properties/child/description', array_column($diagnostics->all(), 'pointer'));
+        self::assertContains('/components/schemas/Pet/properties/child/properties', array_column($diagnostics->all(), 'pointer'));
+    }
+
+    public function testExternalReferenceScalarIntersectionsAreSupported(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Pet']['properties']['name'] = [
+            '$ref' => './name.json',
+            'maxLength' => 9,
+        ];
+        file_put_contents($this->directory . '/name.json', '{"type":"string","maxLength":3}');
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+        self::assertNotContains('reference.invalid', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testReusableParameterScalarReferenceSiblingsAreSupported(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Name'] = ['type' => 'string', 'minLength' => 3];
+        $spec['components']['parameters']['Name'] = [
+            'name' => 'name',
+            'in' => 'query',
+            'schema' => ['$ref' => '#/components/schemas/Name', 'minLength' => 1],
+        ];
+        $spec['paths']['/pets']['get']['parameters'] = [['$ref' => '#/components/parameters/Name']];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.ref-sibling', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testIntegerMultipleOfIntersectionsAreCombined(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Count'] = ['type' => 'integer', 'multipleOf' => 6];
+        $spec['components']['schemas']['Pet']['properties']['name'] = [
+            '$ref' => '#/components/schemas/Count',
+            'multipleOf' => 8,
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.ref-sibling', array_column($diagnostics->all(), 'code'));
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+
+        $spec['components']['schemas']['Count']['multipleOf'] = 0.5;
+        $spec['components']['schemas']['Pet']['properties']['name']['multipleOf'] = 0.2;
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('feature.ref-sibling', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testUnsatisfiableEnumAndStringBoundsAreRejected(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['BaseName'] = [
+            'type' => 'string',
+            'minLength' => 4,
+            'enum' => ['alpha'],
+        ];
+        $spec['components']['schemas']['Pet']['properties']['name'] = [
+            '$ref' => '#/components/schemas/BaseName',
+            'maxLength' => 2,
+            'enum' => ['beta'],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+        self::assertContains('/components/schemas/Pet/properties/name', array_column($diagnostics->all(), 'pointer'));
+    }
+
+    public function testEnumValuesConflictingWithTheirTypeOrBoundsAreRejected(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['TooShort'] = [
+            'type' => 'string',
+            'minLength' => 5,
+            'enum' => ['abc'],
+        ];
+        $spec['components']['schemas']['Pet']['properties']['name'] = [
+            '$ref' => '#/components/schemas/TooShort',
+            'maxLength' => 10,
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+
+        $spec['components']['schemas']['TooShort'] = ['type' => 'string', 'enum' => [3]];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testArrayConstraintIntersectionsAreSupportedAndImpossibleBoundsAreRejected(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['ArrayBase'] = [
+            'type' => 'array',
+            'minItems' => 1,
+            'items' => ['type' => 'string', 'minLength' => 2],
+        ];
+        $spec['components']['schemas']['ArrayConstrained'] = [
+            'allOf' => [
+                ['$ref' => '#/components/schemas/ArrayBase'],
+                ['type' => 'array', 'maxItems' => 3, 'items' => ['type' => 'string', 'maxLength' => 8]],
+            ],
+        ];
+        $spec['components']['schemas']['ObjectArrayBase'] = [
+            'type' => 'array',
+            'items' => ['type' => 'object', 'properties' => ['first' => ['type' => 'string']]],
+        ];
+        $spec['components']['schemas']['ObjectArrayConstrained'] = [
+            'allOf' => [
+                ['$ref' => '#/components/schemas/ObjectArrayBase'],
+                ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['second' => ['type' => 'string']]]],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+
+        $spec['components']['schemas']['ArrayConstrained']['allOf'][1]['maxItems'] = 0;
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testNestedObjectPropertyIntersectionsAreSupportedWhenTheirFieldsAreSupported(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['NestedChild'] = [
+            'type' => 'object',
+            'properties' => ['first' => ['type' => 'string', 'minLength' => 2]],
+        ];
+        $spec['components']['schemas']['NestedConstrained'] = [
+            'type' => 'object',
+            'properties' => [
+                'child' => [
+                    'allOf' => [
+                        ['$ref' => '#/components/schemas/NestedChild'],
+                        ['type' => 'object', 'properties' => ['second' => ['type' => 'string']]],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+
+        $spec['components']['schemas']['NestedConstrained']['properties']['child']['allOf'][1]['properties']['first'] = [
+            'type' => 'string',
+            'maxLength' => 1,
+        ];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testOneOfAndAnyOfReferenceSiblingsRemainBlockingIntersections(): void
+    {
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $spec = $this->spec();
+            $spec['openapi'] = '3.1.0';
+            $spec['components']['schemas']['BaseName'] = ['type' => 'string'];
+            $spec['components']['schemas']['Pet']['properties']['name'] = [
+                '$ref' => '#/components/schemas/BaseName',
+                $keyword => [['type' => 'string']],
+            ];
+            $this->writeSpec($spec);
+
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+
+            self::assertTrue($diagnostics->hasErrors(), $keyword . ' reference siblings must not be silently discarded.');
+            self::assertContains('feature.ref-sibling', array_column($diagnostics->all(), 'code'));
+        }
+    }
+
+    public function testRecursiveScalarIntersectionsRemainBlockingInsteadOfRecursing(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Recursive'] = [
+            'allOf' => [
+                ['$ref' => '#/components/schemas/Recursive'],
+                ['type' => 'string', 'maxLength' => 3],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('feature.ref-sibling', array_column($diagnostics->all(), 'code'));
+        self::assertNotContains('reference.invalid', array_column($diagnostics->all(), 'code'));
     }
 
     public function testMissingReferencesAreAggregated(): void
@@ -158,7 +507,7 @@ final class PreflightValidationTest extends TestCase
         $spec = $this->spec();
         $spec['paths']['/bad'] = ['post' => [
             'operationId' => 'bad',
-            'requestBody' => ['content' => ['text/plain' => ['schema' => ['type' => 'string']]]],
+            'requestBody' => ['content' => ['application/x-www-form-urlencoded' => ['schema' => ['type' => 'string']]]],
             'responses' => ['204' => ['description' => 'Done']],
         ]];
         $this->writeSpec($spec);
@@ -176,7 +525,7 @@ final class PreflightValidationTest extends TestCase
         self::assertSame('/paths/~1bad/post/parameters', $diagnostics->all()[0]->pointer);
     }
 
-    public function testNameCollisionsAreAggregatedBeforeGeneration(): void
+    public function testSchemaAndPropertyNameCollisionsAreResolvedWhileOperationCollisionsRemainErrors(): void
     {
         $spec = $this->spec();
         $spec['components']['schemas']['pet'] = ['type' => 'object'];
@@ -185,19 +534,21 @@ final class PreflightValidationTest extends TestCase
         $this->writeSpec($spec);
 
         $codes = array_column($this->service->validate($this->config, $this->directory)->all(), 'code');
-        self::assertContains('name.schema-collision', $codes);
-        self::assertContains('name.property-collision', $codes);
+        self::assertNotContains('name.schema-collision', $codes);
+        self::assertNotContains('name.property-collision', $codes);
         self::assertContains('name.operation-collision', $codes);
     }
 
-    public function testInlineNameCollisionIsDetected(): void
+    public function testInlineNameCollisionIsResolvedBeforeGeneration(): void
     {
         $spec = $this->spec();
         $spec['components']['schemas']['Pet']['properties']['address'] = ['type' => 'object'];
         $spec['components']['schemas']['PetAddress'] = ['type' => 'object'];
         $this->writeSpec($spec);
 
-        self::assertContains('name.schema-collision', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertNotContains('name.schema-collision', array_column($diagnostics->all(), 'code'));
+        self::assertFalse($diagnostics->hasErrors());
     }
 
     public function testModelOnlyGenerationDoesNotCheckApiRepresentations(): void
@@ -255,6 +606,30 @@ final class PreflightValidationTest extends TestCase
         self::assertTrue($diagnostics->hasErrors());
     }
 
+    public function testScalarAndContainerTypeUnionsAreAcceptedButAmbiguousContainersAreBlocked(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Pet']['properties'] = [
+            'scalar' => ['type' => ['string', 'integer', 'number', 'boolean', 'null']],
+            'listOrString' => ['type' => ['array', 'string'], 'items' => ['type' => 'integer']],
+            'objectOrString' => ['type' => ['object', 'string']],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.type-union', array_column($diagnostics->all(), 'code'));
+
+        $spec['components']['schemas']['Pet']['properties']['ambiguous'] = ['type' => ['array', 'object']];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('feature.type-union', array_column($diagnostics->all(), 'code'));
+        self::assertContains('/components/schemas/Pet/properties/ambiguous/type', array_column($diagnostics->all(), 'pointer'));
+    }
+
     public function testEnumBackingTypesAndCaseCollisionsAreDiagnosed(): void
     {
         $spec = $this->spec();
@@ -285,14 +660,14 @@ final class PreflightValidationTest extends TestCase
     public function testReferencedBodyAndInheritedParameterDiagnosticsHaveRealPointers(): void
     {
         $spec = $this->spec();
-        $spec['components']['requestBodies']['Upload'] = ['content' => ['text/plain' => ['schema' => ['type' => 'string']]]];
+        $spec['components']['requestBodies']['Upload'] = ['content' => ['application/x-www-form-urlencoded' => ['schema' => ['type' => 'string']]]];
         $spec['paths']['/pets']['parameters'] = [['name' => 'id', 'in' => 'path', 'required' => false]];
         $spec['paths']['/pets']['get']['requestBody'] = ['$ref' => '#/components/requestBodies/Upload'];
         $this->writeSpec($spec);
 
         $pointers = array_column($this->service->validate($this->config, $this->directory)->all(), 'pointer');
 
-        self::assertContains('/components/requestBodies/Upload/content/text~1plain', $pointers);
+        self::assertContains('/components/requestBodies/Upload/content/application~1x-www-form-urlencoded', $pointers);
         self::assertContains('/paths/~1pets/parameters/0/required', $pointers);
     }
 

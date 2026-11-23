@@ -45,6 +45,17 @@ class TemplateEngineTest extends TestCase
         self::assertSame('Hello world!', $engine->render('hello.twig', ['name' => 'world']));
     }
 
+    public function testDocblockFilterEscapesCommentTerminatorsWithoutChangingTheDescription(): void
+    {
+        file_put_contents($this->templateBasePath . '/php82/doc.twig', '{{ description|php_doc|raw }}');
+        $engine = new TemplateEngine($this->templateBasePath, '8.2');
+
+        self::assertSame(
+            "Send to ** /payments**.\nKeep <markup> and \$values.",
+            $engine->render('doc.twig', ['description' => "Send to **/payments**.\nKeep <markup> and \$values."]),
+        );
+    }
+
     /**
      * @dataProvider templateSelectionProvider
      */

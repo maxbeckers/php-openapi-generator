@@ -67,11 +67,22 @@ Shared behavior:
   `spaceDelimited` (`a%20b`), `pipeDelimited` (`a%7Cb`) and `deepObject`
 - header parameters are sent as request headers and cookie parameters are
   URL-encoded into the `Cookie` header
-- request DTOs are serialized with `toRequestArray()` as JSON
-  (`Content-Type: application/json`)
-- request bodies must declare `application/json`; other request media types
-  (including multipart, form-urlencoded, octet-stream and text/plain) are
-  rejected during generation rather than emitted with incorrect JSON handling
+- JSON request DTOs are serialized with `toRequestArray()` and sent using the
+  declared JSON media type (`application/json` or a `+json` media type)
+- `text/*` and `application/octet-stream` request bodies use PHP strings
+  directly; binary payloads are byte strings, not paths or open resources
+- `multipart/form-data` accepts an object DTO: scalar fields are emitted as
+  form fields, scalar arrays as repeated fields, and `format: binary` strings
+  as file parts. File names default to the property name; per-part `contentType`
+  metadata is honored. Null/omitted properties are skipped.
+- multipart encoding uses in-memory byte strings and a generated boundary, so
+  the generated client does not take ownership of caller streams or resources
+- a request body declaring multiple media types is rejected with a blocking
+  preflight diagnostic because the generated method has no content-type
+  selector; unsupported representations and multipart encoding options are
+  likewise rejected rather than sent with a misleading header
+- `application/x-www-form-urlencoded`, nested multipart objects, custom file
+  names, and non-`form` multipart styles are not currently generated
 - array responses are mapped item by item
 - `204`/no-content operations return `void`; if an operation mixes no-content
   and JSON success responses, the method returns `null` for the no-content status

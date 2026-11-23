@@ -5,12 +5,30 @@
         }
 {% endif %}
 {% if op.requestBodyType is not null and op.requestBodyRequired %}
-        $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR));
-        $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
+{% if op.requestBodyEncoding == 'json' %}
+        $bodyStream = $this->streamFactory->createStream(json_encode({{ op.requestBodyWireExpression() }}, JSON_THROW_ON_ERROR));
+        $request = $request->withHeader('Content-Type', {{ (op.requestBodyContentType ?? 'application/json')|php_export|raw }})->withBody($bodyStream);
+{% elseif op.requestBodyEncoding == 'raw' %}
+        $bodyStream = $this->streamFactory->createStream({{ op.requestBodyWireExpression() }});
+        $request = $request->withHeader('Content-Type', {{ op.requestBodyContentType|php_export|raw }})->withBody($bodyStream);
+{% elseif op.requestBodyEncoding == 'multipart' %}
+        $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export|raw }});
+        $bodyStream = $this->streamFactory->createStream($encodedBody['body']);
+        $request = $request->withHeader('Content-Type', $encodedBody['contentType'])->withBody($bodyStream);
+{% endif %}
 {% elseif op.requestBodyType is not null %}
         if ($body !== null) {
-            $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR));
-            $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
+{% if op.requestBodyEncoding == 'json' %}
+            $bodyStream = $this->streamFactory->createStream(json_encode({{ op.requestBodyWireExpression() }}, JSON_THROW_ON_ERROR));
+            $request = $request->withHeader('Content-Type', {{ (op.requestBodyContentType ?? 'application/json')|php_export|raw }})->withBody($bodyStream);
+{% elseif op.requestBodyEncoding == 'raw' %}
+            $bodyStream = $this->streamFactory->createStream({{ op.requestBodyWireExpression() }});
+            $request = $request->withHeader('Content-Type', {{ op.requestBodyContentType|php_export|raw }})->withBody($bodyStream);
+{% elseif op.requestBodyEncoding == 'multipart' %}
+            $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export|raw }});
+            $bodyStream = $this->streamFactory->createStream($encodedBody['body']);
+            $request = $request->withHeader('Content-Type', $encodedBody['contentType'])->withBody($bodyStream);
+{% endif %}
         }
 {% endif %}
         $response = $this->httpClient->sendRequest($request);

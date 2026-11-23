@@ -23,7 +23,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 {% if schema.schema.description is not null or schema.schema.deprecated %}
 /**
-{% if schema.schema.description is not null %} * {{ schema.schema.description|raw }}
+{% if schema.schema.description is not null %} * {{ schema.schema.description|php_doc|raw }}
 {% endif %}{% if schema.schema.deprecated %} * @deprecated
 {% endif %}
  */
@@ -70,12 +70,12 @@ use Symfony\Component\Validator\Constraints as Assert;
          */
 {% elseif prop.description is not null and config.generatePhpDoc %}
         /**
-         * {{ prop.description|raw }}
+         * {{ prop.description|php_doc|raw }}
          */
 {% endif %}
 {% if prop.phpType starts with '?' and prop.phpType|slice(1) ends with '[]' %}{% set declType = '?array' %}{% elseif prop.phpType ends with '[]' %}{% set declType = 'array' %}{% elseif prop.isCircular and not (prop.phpType starts with '?') %}{% set declType = '?' ~ prop.phpType %}{% else %}{% set declType = prop.phpType %}{% endif %}
 {% set inheritedParam = schema.parentClass is not null and schema.parentConstructorProperties|filter(p => p.phpName == prop.phpName)|length > 0 %}
-        {% if not inheritedParam %}public {% endif %}{{ declType }} ${{ prop.phpName }}{% if prop.isCircular and declType starts with '?' %} = null{% elseif prop.isCircular and declType == 'array' %} = []{% elseif not prop.required and prop.nullable and not prop.hasDefault %} = null{% elseif prop.hasDefault %} = {{ prop.default|php_export }}{% elseif not prop.required %} = null{% endif %},
+        {% if not inheritedParam %}public {% endif %}{{ declType }} ${{ prop.phpName }}{% if prop.isCircular and declType starts with '?' %} = null{% elseif prop.isCircular and declType == 'array' %} = []{% elseif not prop.required and prop.nullable and not prop.hasDefault %} = null{% elseif prop.hasDefault %} = {% if prop.default is null %}null{% else %}{{ prop.default|php_export }}{% endif %}{% elseif not prop.required %} = null{% endif %},
 {% endfor %}
 {% if schema.parentClass is not null %}
     ) {
@@ -109,7 +109,7 @@ use Symfony\Component\Validator\Constraints as Assert;
      */
 {% elseif prop.description is not null and config.generatePhpDoc %}
     /**
-     * {{ prop.description|raw }}
+     * {{ prop.description|php_doc|raw }}
      */
 {% endif %}
 {% if config.generatePhpDoc and (prop.phpType ends with '[]' or prop.phpType == 'array') %}
@@ -164,7 +164,15 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% set isDateTime = prop.schema is not null and prop.schema.format in ['date-time', 'date-time-only'] %}
 {% set isDate = prop.schema is not null and prop.schema.format == 'date' %}
 {% set dateClass = isDateTime ? config.dateTimeClass|php_fqcn : config.dateClass|php_fqcn %}
-{% if isArray %}
+{% if prop.schema.types|filter(type => type != 'null')|length > 1 %}
+            {{ prop.phpName }}: array_key_exists('{{ prop.wireName }}', $data)
+{% if prop.unionArrayItemType is not null %}
+                ? (is_array($data['{{ prop.wireName }}']) ? array_map(static fn($item) => {{ prop.unionArrayItemType }}::fromArray($item), $data['{{ prop.wireName }}']) : $data['{{ prop.wireName }}'])
+{% else %}
+                ? $data['{{ prop.wireName }}']
+{% endif %}
+                : {% if prop.required %}throw new \InvalidArgumentException('Missing required property {{ prop.wireName }}.'){% elseif prop.hasDefault %}{{ prop.default|php_export }}{% else %}null{% endif %},
+{% elseif isArray %}
 {% set elementType = prop.phpType|slice(0, prop.phpType|length - 2) %}
 {% set elementScalarTypes = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
 {% set isScalarArray = elementType in elementScalarTypes %}
@@ -176,9 +184,8 @@ use Symfony\Component\Validator\Constraints as Assert;
                 }
 
                 return match ($item['{{ prop.schema.items.discriminator.propertyName }}']) {
-{% for discValue, discTarget in prop.schema.items.discriminator.mapping %}
-{% set discRefName = discTarget starts with '#/' ? discTarget|split('/')|last : discTarget %}
-                    '{{ discValue }}' => {{ config.classPrefix ~ discRefName ~ config.classSuffix }}::fromArray($item),
+{% for discValue, discClass in prop.itemDiscriminatorCases %}
+                    '{{ discValue }}' => {{ discClass }}::fromArray($item),
 {% endfor %}
                     default => $item,
                 };
@@ -200,9 +207,8 @@ use Symfony\Component\Validator\Constraints as Assert;
                 }
 
                 return match ($item['{{ prop.schema.items.discriminator.propertyName }}']) {
-{% for discValue, discTarget in prop.schema.items.discriminator.mapping %}
-{% set discRefName = discTarget starts with '#/' ? discTarget|split('/')|last : discTarget %}
-                    '{{ discValue }}' => {{ config.classPrefix ~ discRefName ~ config.classSuffix }}::fromArray($item),
+{% for discValue, discClass in prop.itemDiscriminatorCases %}
+                    '{{ discValue }}' => {{ discClass }}::fromArray($item),
 {% endfor %}
                     default => $item,
                 };
@@ -225,6 +231,14 @@ use Symfony\Component\Validator\Constraints as Assert;
                 ? null
                 : (is_string($data['{{ prop.wireName }}']) ? new {{ dateClass }}($data['{{ prop.wireName }}']) : throw new \InvalidArgumentException('Expected a string for {{ prop.wireName }}.')),
 {% endif %}
+{% elseif prop.isEnum and prop.nullable %}
+            {{ prop.phpName }}: array_key_exists('{{ prop.wireName }}', $data)
+                ? ($data['{{ prop.wireName }}'] === null ? null : {{ bareType }}::fromArray($data['{{ prop.wireName }}']){% if prop.required and config.enumUnknownDefault.value == 'null' %} ?? throw new \InvalidArgumentException('Unknown value for {{ prop.wireName }}.'){% endif %})
+                : {% if prop.required %}throw new \InvalidArgumentException('Missing required property {{ prop.wireName }}.'){% elseif prop.hasDefault %}{% if prop.default is null %}null{% else %}{{ bareType }}::fromArray({{ prop.default|php_export }}){% endif %}{% else %}null{% endif %},
+{% elseif prop.isInlineEnum %}
+            {{ prop.phpName }}: array_key_exists('{{ prop.wireName }}', $data)
+                ? ($data['{{ prop.wireName }}'] === null ? {% if prop.nullable %}null{% else %}throw new \InvalidArgumentException('Null is not allowed for {{ prop.wireName }}.'){% endif %} : $data['{{ prop.wireName }}'])
+                : {% if prop.required %}throw new \InvalidArgumentException('Missing required property {{ prop.wireName }}.'){% elseif prop.hasDefault %}{{ prop.default|php_export }}{% else %}null{% endif %},
 {% elseif isObjectProp and not (prop.phpType starts with '?') %}
 {% if prop.isEnum and config.enumUnknownDefault.value == 'null' %}
             {{ prop.phpName }}: isset($data['{{ prop.wireName }}'])
@@ -312,7 +326,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% set bareType = prop.phpType starts with '?' ? prop.phpType|slice(1) : prop.phpType %}
 {% set scalars = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
 {% set isObjectProp = bareType not in scalars and not isArray and not isNullableArray %}
-{% set isPhpNullable = prop.phpType starts with '?' or prop.isCircular %}
+{% set isPhpNullable = prop.phpType starts with '?' or prop.phpType ends with '|null' or prop.isCircular %}
 {% set hasDiscriminatedUnionItems = prop.schema is not null and prop.schema.items is not null and prop.schema.items.discriminator is not null and (prop.schema.items.oneOf is not empty or prop.schema.items.anyOf is not empty) %}
 {% if isArray %}
 {% set arrayElementType = prop.phpType|slice(0, prop.phpType|length - 2) %}
@@ -325,7 +339,23 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% set isScalarArray = isArray or isNullableArray ? (arrayElementType in arrayElementScalars) : false %}
 {% set isDateTime = prop.schema is not null and prop.schema.format in ['date-time', 'date-time-only'] %}
 {% set isDate = prop.schema is not null and prop.schema.format == 'date' %}
-{% if config.omitNullsInToArray and isPhpNullable %}
+{% if prop.schema.types|filter(type => type != 'null')|length > 1 %}
+{% if config.omitNullsInToArray and isPhpNullable and not prop.required %}
+        if ($this->{{ prop.phpName }} !== null) {
+{% if prop.unionArrayItemType is not null %}
+            $data['{{ prop.wireName }}'] = is_array($this->{{ prop.phpName }}) ? array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }}) : $this->{{ prop.phpName }};
+{% else %}
+            $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
+{% endif %}
+        }
+{% else %}
+{% if prop.unionArrayItemType is not null %}
+        $data['{{ prop.wireName }}'] = is_array($this->{{ prop.phpName }}) ? array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }}) : $this->{{ prop.phpName }};
+{% else %}
+        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
+{% endif %}
+{% endif %}
+{% elseif config.omitNullsInToArray and isPhpNullable and not prop.required %}
         if ($this->{{ prop.phpName }} !== null) {
 {% if hasDiscriminatedUnionItems %}
             $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
@@ -366,6 +396,8 @@ use Symfony\Component\Validator\Constraints as Assert;
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}?->format('Y-m-d');
 {% elseif isDate %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}->format('Y-m-d');
+{% elseif isObjectProp and prop.isEnum and isPhpNullable %}
+        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }} !== null ? $this->{{ prop.phpName }}->toArray() : null;
 {% elseif isObjectProp and prop.isEnum %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}->toArray();
 {% elseif isObjectProp and isPhpNullable %}
@@ -493,7 +525,7 @@ use Symfony\Component\Validator\Constraints as Assert;
     /**
      * Returns Laravel validation rules for this model.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function rules(): array
     {
@@ -514,7 +546,7 @@ use Symfony\Component\Validator\Constraints as Assert;
     /**
      * Returns Laravel validation rules for incoming request payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function requestRules(): array
     {
@@ -535,7 +567,7 @@ use Symfony\Component\Validator\Constraints as Assert;
     /**
      * Returns Laravel validation rules for outgoing response payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function responseRules(): array
     {

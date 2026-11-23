@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
 use MaxBeckers\YamlParser\YamlParser;
+use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\StructureValidator;
@@ -19,6 +22,9 @@ class LocalReferenceResolver
 
     /** @var array<string, string> */
     private array $componentSources = [];
+
+    /** @var array<string, string> Canonical schema target => local component key */
+    private array $schemaTargets = [];
 
     /** @var array<string, mixed> */
     private array $rootDocument = [];
@@ -42,6 +48,7 @@ class LocalReferenceResolver
         $this->documentCache = [];
         $this->imports = [];
         $this->componentSources = [];
+        $this->schemaTargets = [];
         $this->sources = [];
 
         $this->rootPath = $this->canonicalPath($path, null, true);
@@ -60,6 +67,7 @@ class LocalReferenceResolver
 
         if (is_array($components)) {
             $this->registerRootComponentSources($components);
+            $this->prepareSchemaImports();
             $resolvedComponents = [];
             foreach ($components as $category => $items) {
                 if (!is_array($items)) {
@@ -187,7 +195,7 @@ class LocalReferenceResolver
                 'error',
                 Diagnostic::append($pointer, '$ref'),
                 $exception->getMessage(),
-                'Use an existing local file and JSON Pointer without sibling fields.',
+                'Use an existing local file and JSON Pointer, with sibling fields allowed by the OpenAPI version and object type.',
                 $document,
             ));
 
@@ -205,6 +213,10 @@ class LocalReferenceResolver
             return $node;
         }
 
+        $context = $this->referenceContext($location);
+        if ($context === 'data') {
+            return $node;
+        }
         if (isset($node['$ref'])) {
             if (!is_string($node['$ref']) || $node['$ref'] === '') {
                 throw new ReferenceResolutionException(
@@ -213,12 +225,70 @@ class LocalReferenceResolver
             }
 
             if (count($node) > 1) {
-                throw new ReferenceResolutionException(
-                    sprintf(
-                        'Unsupported $ref siblings at %s. Reference Objects with sibling fields are not supported.',
+                $siblings = $node;
+                unset($siblings['$ref']);
+                $is31 = preg_match('/^3\.1\./', (string) ($this->rootDocument['openapi'] ?? '')) === 1;
+                if (!$is31 || ($context !== 'schema' && array_diff(array_keys($siblings), ['summary', 'description']) !== [])) {
+                    throw new ReferenceResolutionException(sprintf(
+                        'Unsupported $ref siblings at %s. OpenAPI 3.1 allows schema keywords beside a schema $ref, and summary/description beside a Reference Object.',
                         $this->formatLocation($documentPath, $location),
-                    ),
-                );
+                    ));
+                }
+                [$siblingDocument, $siblingPointer] = $this->sourceLocation($this->locationPointer($location));
+                $resolved = $this->resolveReference($node['$ref'], $documentPath, $location, $activeReferences);
+                while ($context !== 'schema' && isset($resolved['$ref'])) {
+                    $reference = $resolved['$ref'];
+                    $targetId = $this->rootPath . substr($reference, strpos($reference, '#'));
+                    $this->assertNoCycle($targetId, $activeReferences);
+                    $fragment = substr($reference, strpos($reference, '#') + 1);
+                    $target = $this->evaluatePointer($this->mergeImports($this->rootDocument), $fragment, $this->rootPath, $reference);
+                    $activeReferences[] = $targetId;
+                    $resolved = $this->resolveNode($target, $this->rootPath, $location, $activeReferences);
+                }
+                if ($context === 'schema') {
+                    $assertions = array_filter(
+                        array_keys($siblings),
+                        static fn (string $key): bool => !in_array($key, Schema::REFERENCE_ANNOTATIONS, true) && !str_starts_with($key, 'x-'),
+                    );
+                    if ($assertions !== []) {
+                        $pointer = $this->locationPointer($location);
+                        [$targetDocument, $targetPointer] = $this->sourceLocation($pointer);
+                        $movedSources = [];
+                        foreach ($this->sources as $sourcePointer => $source) {
+                            if ($sourcePointer === $pointer || str_starts_with($sourcePointer, $pointer . '/')) {
+                                $movedSources[$pointer . '/allOf/0' . substr($sourcePointer, strlen($pointer))] = $source;
+                                unset($this->sources[$sourcePointer]);
+                            }
+                        }
+                        $this->sources = array_replace($this->sources, $movedSources);
+                        $this->recordSource($location, $siblingDocument ?? $documentPath, $siblingPointer);
+                        $this->recordSource([...$location, 'allOf', '0'], $targetDocument ?? $documentPath, $targetPointer);
+                        $this->recordSource([...$location, 'allOf', '1'], $siblingDocument ?? $documentPath, $siblingPointer);
+
+                        $assertionSiblings = array_intersect_key($siblings, array_fill_keys($assertions, true));
+                        $intersection = [
+                            'allOf' => [
+                                $resolved,
+                                $this->resolveNode($assertionSiblings, $documentPath, [...$location, 'allOf', '1'], $activeReferences),
+                            ],
+                        ];
+                        foreach ($siblings as $key => $value) {
+                            if (in_array((string) $key, $assertions, true)) {
+                                continue;
+                            }
+                            $this->recordSource([...$location, (string) $key], $siblingDocument ?? $documentPath, Diagnostic::append($siblingPointer, (string) $key));
+                            $intersection[$key] = $this->resolveNode($value, $documentPath, [...$location, (string) $key], $activeReferences);
+                        }
+
+                        return $intersection;
+                    }
+                }
+                foreach ($siblings as $key => $value) {
+                    $this->recordSource([...$location, (string) $key], $siblingDocument ?? $documentPath, Diagnostic::append($siblingPointer, (string) $key));
+                    $resolved[$key] = $this->resolveNode($value, $documentPath, [...$location, (string) $key], $activeReferences);
+                }
+
+                return $resolved;
             }
 
             return $this->resolveReference($node['$ref'], $documentPath, $location, $activeReferences);
@@ -226,6 +296,17 @@ class LocalReferenceResolver
 
         $resolved = [];
         foreach ($node as $key => $value) {
+            if ($context === 'schema' && $key === 'discriminator' && is_array($value) && isset($value['mapping']) && is_array($value['mapping'])) {
+                foreach ($value['mapping'] as $label => $reference) {
+                    if (is_string($reference)) {
+                        $reference = $this->discriminatorReference($reference, $documentPath);
+                        $mapping = $this->resolveNode(['$ref' => $reference], $documentPath, $location, $activeReferences);
+                        if (is_array($mapping) && isset($mapping['$ref'])) {
+                            $value['mapping'][$label] = $mapping['$ref'];
+                        }
+                    }
+                }
+            }
             $resolved[$key] = $this->resolveNode(
                 $value,
                 $documentPath,
@@ -235,6 +316,81 @@ class LocalReferenceResolver
         }
 
         return $resolved;
+    }
+
+    /** @param string[] $location */
+    private function referenceContext(array $location): string
+    {
+        $kind = 'document';
+        foreach ($location as $token) {
+            if ($kind === 'data') {
+                return 'data';
+            }
+            if (str_ends_with($kind, '-map') || str_ends_with($kind, '-list')) {
+                $kind = substr($kind, 0, strrpos($kind, '-'));
+                continue;
+            }
+            if (str_starts_with($token, 'x-')) {
+                return 'data';
+            }
+            $kind = match ($kind) {
+                'document' => match ($token) {
+                    'components' => 'components',
+                    'paths', 'webhooks' => 'path-map',
+                    default => 'data',
+                },
+                'components' => match ($token) {
+                    'schemas' => 'schema-map',
+                    'parameters', 'headers' => 'parameter-map',
+                    'responses' => 'response-map',
+                    'requestBodies' => 'body-map',
+                    'callbacks' => 'callback-map',
+                    'examples' => 'example-map',
+                    'securitySchemes' => 'reference-map',
+                    default => 'data',
+                },
+                'path' => match ($token) {
+                    'get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace' => 'operation',
+                    'parameters' => 'parameter-list',
+                    default => 'data',
+                },
+                'operation' => match ($token) {
+                    'parameters' => 'parameter-list',
+                    'responses' => 'response-map',
+                    'requestBody' => 'body',
+                    'callbacks' => 'callback-map',
+                    default => 'data',
+                },
+                'callback' => 'path',
+                'parameter' => match ($token) {
+                    'schema' => 'schema',
+                    'content' => 'media-map',
+                    'examples' => 'example-map',
+                    default => 'data',
+                },
+                'body', 'response' => match ($token) {
+                    'content' => 'media-map',
+                    'headers' => 'parameter-map',
+                    'links' => 'reference-map',
+                    default => 'data',
+                },
+                'media' => match ($token) {
+                    'schema' => 'schema',
+                    'examples' => 'example-map',
+                    default => 'data',
+                },
+                'schema' => match ($token) {
+                    'properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas' => 'schema-map',
+                    'allOf', 'oneOf', 'anyOf', 'prefixItems' => 'schema-list',
+                    'items', 'additionalProperties', 'not', 'if', 'then', 'else', 'contains',
+                    'unevaluatedProperties', 'unevaluatedItems', 'propertyNames' => 'schema',
+                    default => 'data',
+                },
+                default => 'data',
+            };
+        }
+
+        return $kind;
     }
 
     /**
@@ -287,6 +443,19 @@ class LocalReferenceResolver
 
         if ($component !== null) {
             [$category, $name] = $component;
+            if ($category === 'schemas') {
+                $rootName = count($location) === 3 && $location[0] === 'components' && $location[1] === 'schemas'
+                    ? $location[2] : null;
+                if ($documentPath === $this->rootPath && $rootName !== null
+                    && ($this->componentSources['schemas/' . $rootName] ?? null) === $targetId
+                ) {
+                    $this->assertNoExternalCycle($targetId, $activeReferences, $isExternal);
+                    $this->recordSource($location, $targetPath, $fragment);
+
+                    return $this->resolveNode($target, $targetPath, $location, [...$activeReferences, $targetId]);
+                }
+                $name = $this->schemaTargets[$targetId] ?? $name;
+            }
             $componentKey = $category . '/' . $name;
             $localReference = '#/components/' . $this->encodePointerToken($category) . '/' . $this->encodePointerToken($name);
 
@@ -494,13 +663,127 @@ class LocalReferenceResolver
                 }
                 $targetComponent = $this->componentFromFragment($fragment);
 
-                if ($filePart === '' || $targetComponent !== [(string) $category, (string) $name]) {
+                if ($filePart === '' || $targetComponent === null || $targetComponent[0] !== (string) $category
+                    || ($category !== 'schemas' && $targetComponent[1] !== (string) $name)
+                ) {
                     continue;
                 }
 
                 $this->componentSources[(string) $category . '/' . (string) $name] = $targetPath . '#' . $fragment;
+                if ($category === 'schemas') {
+                    $targetId = $targetPath . '#' . $fragment;
+                    $existing = $this->schemaTargets[$targetId] ?? (string) $name;
+                    $this->schemaTargets[$targetId] = strcmp($existing, (string) $name) <= 0 ? $existing : (string) $name;
+                }
+            }
+
+        }
+    }
+
+    private function prepareSchemaImports(): void
+    {
+        $targets = [];
+        $visited = [];
+        $this->collectSchemaImports($this->rootDocument, $this->rootPath, [], $targets, $visited);
+        $candidates = [];
+        $alternatives = [];
+        $identities = [];
+        $naming = new NamingStrategy(new GeneratorConfig());
+        foreach ($targets as $targetId => [$path, $name]) {
+            if (isset($this->schemaTargets[$targetId])) {
+                continue;
+            }
+            $relative = $this->relativeDocumentPath($path);
+            $identity = $relative . substr($targetId, strlen($path));
+            $identities[$identity] = $targetId;
+            $candidates[$identity] = $name;
+            $segments = explode('/', $relative);
+            $segments[count($segments) - 1] = pathinfo($path, PATHINFO_FILENAME);
+            $prefix = '';
+            foreach (array_reverse($segments) as $segment) {
+                if ($segment === '..' || $segment === '') {
+                    continue;
+                }
+                $prefix = $naming->className($segment) . $prefix;
+                $alternatives[$identity][] = $prefix . $naming->className($name);
             }
         }
+        $reserved = array_map('strval', array_keys($this->rootDocument['components']['schemas'] ?? []));
+        $names = $naming->makeUniqueNames($candidates, false, $alternatives, [], $reserved);
+        foreach ($names as $identity => $name) {
+            $this->schemaTargets[$identities[$identity]] = $name;
+        }
+    }
+
+    /**
+     * Discover identities before allocating names so import order cannot decide
+     * which of two external User schemas keeps the unqualified name.
+     *
+     * @param string[] $location
+     * @param array<string, array{string, string}> $targets
+     * @param array<string, true> $visited
+     */
+    private function collectSchemaImports(mixed $node, string $documentPath, array $location, array &$targets, array &$visited): void
+    {
+        if (!is_array($node) || $this->referenceContext($location) === 'data') {
+            return;
+        }
+        if (isset($node['$ref']) && is_string($node['$ref'])) {
+            try {
+                [$filePart, $fragment] = $this->splitReference($node['$ref'], $documentPath, $location);
+                $path = $filePart === '' ? $documentPath : $this->canonicalPath(rawurldecode($filePart), dirname($documentPath));
+                $target = $this->evaluatePointer($this->loadDocument($path), $fragment, $path, $node['$ref']);
+                $targetId = $path . '#' . $fragment;
+                $component = $this->componentFromFragment($fragment);
+                if ($path !== $this->rootPath && $component !== null && $component[0] === 'schemas') {
+                    $targets[$targetId] = [$path, $component[1]];
+                }
+                if (!isset($visited[$targetId]) && ($path !== $this->rootPath || $component === null)) {
+                    $visited[$targetId] = true;
+                    $this->collectSchemaImports($target, $path, $location, $targets, $visited);
+                }
+            } catch (ReferenceResolutionException $exception) {
+                if ($this->diagnostics === null) {
+                    throw $exception;
+                }
+                // Resolution reports the failure at its original source.
+            }
+        }
+        if ($this->referenceContext($location) === 'schema' && isset($node['discriminator']['mapping']) && is_array($node['discriminator']['mapping'])) {
+            foreach ($node['discriminator']['mapping'] as $reference) {
+                if (is_string($reference)) {
+                    $reference = $this->discriminatorReference($reference, $documentPath);
+                    $this->collectSchemaImports(['$ref' => $reference], $documentPath, $location, $targets, $visited);
+                }
+            }
+        }
+        foreach ($node as $key => $value) {
+            $this->collectSchemaImports($value, $documentPath, [...$location, (string) $key], $targets, $visited);
+        }
+    }
+
+    private function relativeDocumentPath(string $path): string
+    {
+        $root = explode('/', str_replace('\\', '/', $this->rootDirectory));
+        $parts = explode('/', str_replace('\\', '/', $path));
+        while ($root !== [] && $parts !== [] && $root[0] === $parts[0]) {
+            array_shift($root);
+            array_shift($parts);
+        }
+
+        return implode('/', [...array_fill(0, count($root), '..'), ...$parts]);
+    }
+
+    private function discriminatorReference(string $reference, string $documentPath): string
+    {
+        $document = $this->loadDocument($documentPath);
+        if (isset($document['components']['schemas'][$reference])
+            || (!str_contains($reference, '#') && !str_contains($reference, '/') && !str_contains($reference, '.'))
+        ) {
+            return '#/components/schemas/' . $this->encodePointerToken($reference);
+        }
+
+        return $reference;
     }
 
     /**
@@ -629,8 +912,14 @@ class LocalReferenceResolver
     /** @param string[] $location */
     private function recordSource(array $location, string $document, string $pointer): void
     {
-        $outputPointer = '/' . implode('/', array_map($this->encodePointerToken(...), $location));
+        $outputPointer = $this->locationPointer($location);
         $this->sources[$outputPointer] = [$document, $pointer];
+    }
+
+    /** @param string[] $location */
+    private function locationPointer(array $location): string
+    {
+        return '/' . implode('/', array_map($this->encodePointerToken(...), $location));
     }
 
     private function normalise(mixed $value): mixed

@@ -61,6 +61,104 @@ the generator and the shipped templates require PHP 8.2 or newer.
 - `$config->interfaceSuffix`, `$config->enumSuffix`
 - `$config->reservedWordSuffix` (default: `_`)
 
+Property and generated model names that normalize to the same PHP identifier
+are disambiguated automatically, preferring readable names. Names that do not
+collide retain their existing spelling. Property names support `CamelCase`,
+`SnakeCase` and `Original`; generated types use PascalCase.
+
+| Collision | Default generated names |
+|---|---|
+| Properties `+1` / `-1` | `plus1` / `minus1` |
+| Properties `record-id` / `record_id` | `recordIdHyphenated` / `recordIdUnderscored` |
+| Properties `class` / `class_` | `classReserved` / `classUnderscored` |
+| Schemas `user-id` / `user_id` | `UserIdHyphenated` / `UserIdUnderscored` |
+| Inline `repository-ruleset.conditions` / named `repository-ruleset-conditions` | `RepositoryRulesetConditionsInline` / `RepositoryRulesetConditions` |
+
+Readable property suffixes follow the selected casing, for example
+`record_id_hyphenated` in snake_case. `Original` preserves the sanitized base
+spelling and appends a PascalCase descriptor when needed. Common symbols
+(`+`, `-`, `@`, `$`, `%`, `&`, `*`, `#`, `/`, `\`, `=`, `<`, `>`, `!`, `?`)
+can be spelled out; separator distinctions and case descriptors are tried as
+needed. These translations apply to collisions, not ordinary non-colliding
+names. Conversion remains ASCII-based; Unicode is not transliterated.
+
+Only when readable alternatives are exhausted is `__` followed by a stable
+SHA-256 prefix appended. The prefix is extended if necessary to avoid another
+collision, including collisions with already-suffixed names. Class, enum and
+interface names share a case-insensitive namespace; property names are
+case-sensitive. Reserved PHP identifiers are escaped before disambiguation.
+
+Property names are resolved together across an inheritance family so inherited
+declarations, constructor arguments and mappings stay consistent. Anonymous
+object schemas receive separate component keys instead of replacing an
+existing named schema. Resolution is independent of specification traversal
+order. JSON keys are unchanged in hydration, serialization and validation.
+Operation, parameter, API-tag and output-file/symbol collisions that cannot be
+resolved safely still produce explicit errors.
+
+### Same-named schemas in multiple files
+
+External schemas are identified by their canonical document path and JSON
+Pointer, not merely their short name or shape. Repeated references to the same
+target reuse its imported component. Distinct targets are not merged, even if
+their structures currently match.
+
+When two imported `User` schemas collide, the file stem supplies context:
+`customers.yaml` and `administration.yaml` produce `CustomersUser` and
+`AdministrationUser`. Parent directory names are added if file stems also
+collide. Existing root component keys are reserved. Final hash fallbacks use
+root-relative source identities rather than absolute checkout paths.
+Conflicting imports in non-schema component categories still fail explicitly.
+
+You can supply domain-specific root aliases instead:
+
+```yaml
+components:
+  schemas:
+    CustomerUser:
+      $ref: './customers.yaml#/components/schemas/User'
+    AdminUser:
+      $ref: './administration.yaml#/components/schemas/User'
+```
+
+### Exact PHP name overrides
+
+Use `x-php-class-name` on an object/enum schema and `x-php-name` on a model
+property to choose exact PHP identifiers without changing JSON keys:
+
+```yaml
+components:
+  schemas:
+    Record:
+      type: object
+      x-php-class-name: CustomerRecord
+      properties:
+        record-id:
+          type: string
+          x-php-name: externalRecordId
+        record_id:
+          type: string
+          x-php-name: databaseRecordId
+```
+
+These are exact names: casing rules and class prefixes/suffixes are not
+applied. Put class overrides on schema definitions, not `$ref` usages.
+An inline object property may carry both extensions: one names its property,
+the other its generated type. Overrides must be valid, non-reserved ASCII PHP
+identifiers. Conflicting explicit overrides fail rather than being renamed;
+automatic names yield to explicit ones. Inherited declarations of the same
+wire property must agree on any explicit override.
+
+Resolution is independent of traversal order, but adding new colliding names
+can change previously generated names. Use overrides for public identifiers
+that must remain stable as the specification evolves. Independent generator
+runs sharing an output namespace are not coordinated; use separate namespaces
+and output directories to avoid overwriting each other's files.
+
+Regenerating code produced by the previous hash-first strategy changes
+colliding PHP identifiers to readable names. Update PHP call sites accordingly;
+JSON contracts are unchanged.
+
 ## Validation Controls
 
 - `$config->strictSpecValidation` (default: `false`): promote pre-generation

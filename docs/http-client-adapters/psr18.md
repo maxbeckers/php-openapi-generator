@@ -36,6 +36,11 @@ $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestArr
 $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
 ```
 
+For text, binary, and multipart bodies, the generated client creates the PSR-7
+stream from an in-memory byte string. Binary values are supplied as strings;
+the generator neither opens files nor takes ownership of caller resources.
+Multipart `Content-Type` includes the generated boundary.
+
 ## Response Mapping
 
 The response body is decoded by the generated `decodeJsonResponse()` helper,

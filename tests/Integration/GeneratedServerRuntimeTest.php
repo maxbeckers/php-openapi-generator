@@ -19,6 +19,7 @@ use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
@@ -93,6 +94,41 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame('req-1', $arguments[10]);
         self::assertSame(['trace-a', 'trace-b'], $arguments[11]);
         self::assertSame('abc', $arguments[12]);
+    }
+
+    #[DataProvider('frameworks')]
+    public function testScalarTypeUnionsAreParsedAndValidatedForServerRequests(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            ['echoUnion' => 12],
+            fixture: 'type-unions.yaml',
+            api: 'Union',
+        );
+
+        $response = $this->call(
+            $controller,
+            'echoUnion',
+            '/union',
+            $this->jsonRequest('/union?selector=3', 'POST', '"request"'),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(12, json_decode((string) $response->getContent(), true));
+        self::assertSame(['3', 'request'], $controller->calls['echoUnion']);
+
+        try {
+            $this->call(
+                $controller,
+                'echoUnion',
+                '/union',
+                $this->jsonRequest('/union?selector=3', 'POST', '[]'),
+            );
+            self::fail('A request body outside its declared type union must be rejected.');
+        } catch (BadRequestHttpException $exception) {
+            self::assertStringContainsString('does not match the declared schema types', $exception->getMessage());
+        }
+        self::assertSame(['3', 'request'], $controller->calls['echoUnion']);
     }
 
     #[DataProvider('frameworks')]
@@ -227,6 +263,61 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertInstanceOf($this->namespace . '\\Model\\WidgetInput', $body);
         self::assertSame('Gizmo', $body->name);
         self::assertSame('red', $body->color);
+    }
+
+    #[DataProvider('frameworks')]
+    public function testRawAndMultipartRequestBodiesAreParsed(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController($framework, [], fixture: 'request-representations.yaml');
+
+        $markdown = "# Raw markdown\n\x00";
+        $response = $this->call($controller, 'uploadRawMarkdown', '/markdown', Request::create(
+            '/markdown',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'text/markdown'],
+            $markdown,
+        ));
+        self::assertSame(204, $response->getStatusCode());
+        self::assertSame($markdown, $controller->calls['uploadRawMarkdown'][0]);
+
+        $binary = "\x00\xFF\x10\x80";
+        $response = $this->call($controller, 'uploadBinary', '/binary', Request::create(
+            '/binary',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/octet-stream'],
+            $binary,
+        ));
+        self::assertSame(204, $response->getStatusCode());
+        self::assertSame($binary, $controller->calls['uploadBinary'][0]);
+
+        $temporaryFile = tempnam(sys_get_temp_dir(), 'openapi-upload-');
+        self::assertNotFalse($temporaryFile);
+        file_put_contents($temporaryFile, $binary);
+        try {
+            $response = $this->call($controller, 'uploadMultipart', '/uploads', Request::create(
+                '/uploads',
+                'POST',
+                ['purpose' => 'fine-tune', 'labels' => ['training', 'private']],
+                [],
+                ['file' => new UploadedFile($temporaryFile, 'source.pdf', 'application/pdf', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test-boundary'],
+            ));
+        } finally {
+            unlink($temporaryFile);
+        }
+
+        self::assertSame(204, $response->getStatusCode());
+        $body = $controller->calls['uploadMultipart'][0];
+        self::assertInstanceOf($this->namespace . '\\Model\\MultipartUpload', $body);
+        self::assertSame($binary, $body->file);
+        self::assertSame('fine-tune', $body->purpose);
+        self::assertSame(['training', 'private'], $body->labels);
     }
 
     #[DataProvider('frameworks')]
@@ -414,12 +505,14 @@ final class GeneratedServerRuntimeTest extends TestCase
         array $results,
         ValidationStrategy $strategy = ValidationStrategy::None,
         bool $overrideOperations = true,
+        string $fixture = 'client-runtime.yaml',
+        string $api = 'Widgets',
     ): object {
         $this->framework = $framework;
         $this->namespace = 'Generated\\ServerRuntime' . bin2hex(random_bytes(6));
 
         $config = new GeneratorConfig();
-        $config->specFile = 'client-runtime.yaml';
+        $config->specFile = $fixture;
         $config->modelNamespace = $this->namespace . '\\Model';
         $config->modelOutputDir = 'Model';
         $config->apiNamespace = $this->namespace . '\\Api';
@@ -449,8 +542,8 @@ final class GeneratedServerRuntimeTest extends TestCase
         };
         spl_autoload_register($this->autoloader);
 
-        $controllerClass = $this->namespace . '\\Api\\WidgetsApiController';
-        $interface = new \ReflectionClass($this->namespace . '\\Api\\WidgetsApiInterface');
+        $controllerClass = $this->namespace . '\\Api\\' . $api . 'ApiController';
+        $interface = new \ReflectionClass($this->namespace . '\\Api\\' . $api . 'ApiInterface');
         $methods = [];
         foreach ($overrideOperations ? $interface->getMethods() : [] as $method) {
             $parameters = [];

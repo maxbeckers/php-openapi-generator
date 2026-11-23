@@ -23,6 +23,9 @@ readonly class OperationContext
      * @param ParameterContext[]  $cookieParams Cookie parameters
      * @param string|null         $requestBodyType FQCN or scalar type string, null if no body
      * @param bool                $requestBodyRequired
+     * @param string|null         $requestBodyContentType
+     * @param string              $requestBodyEncoding json, raw, or multipart
+     * @param array<string, array{binary: bool, contentType: string|null}> $requestBodyMultipartFields
      * @param string              $returnType   PHP return type (e.g. 'PetDto', 'PetDto[]', 'void')
      * @param bool                $returnsArray Whether the primary return type is an array of models
      * @param string|null         $summary
@@ -36,6 +39,7 @@ readonly class OperationContext
      * @param bool                $returnsNullable Whether some success responses have no content while others do
      * @param array<string, string|null> $errorResponses Error status code ('404', '4XX', 'default') => model FQCN, null for no model
      * @param list<list<string>>|null    $security Alternative security requirements (scheme names), null when not secured
+     * @param bool                       $returnsEnum Whether the operation returns a generated backed enum
      */
     public function __construct(
         public string $operationId,
@@ -62,6 +66,10 @@ readonly class OperationContext
         public bool $returnsNullable = false,
         public array $errorResponses = [],
         public ?array $security = null,
+        public bool $returnsEnum = false,
+        public ?string $requestBodyContentType = null,
+        public string $requestBodyEncoding = 'json',
+        public array $requestBodyMultipartFields = [],
     ) {
     }
 
@@ -132,7 +140,11 @@ readonly class OperationContext
         );
 
         if (count($types) === 1) {
-            return ($this->returnsNullable ? '?' : '') . $types[0];
+            if (!$this->returnsNullable) {
+                return $types[0];
+            }
+
+            return str_contains($types[0], '|') ? $types[0] . '|null' : '?' . $types[0];
         }
 
         return implode('|', $types) . ($this->returnsNullable ? '|null' : '');
@@ -225,9 +237,63 @@ readonly class OperationContext
 
     private static function shortType(string $type): string
     {
-        $parts = explode('\\', $type);
+        $parts = array_map(static function (string $member): string {
+            $parts = explode('\\', $member);
 
-        return (string) end($parts);
+            return (string) end($parts);
+        }, explode('|', $type));
+
+        return implode('|', $parts);
+    }
+
+    /**
+     * PHP type for an operation body parameter, using short class names.
+     */
+    public function requestBodySignatureType(): string
+    {
+        if ($this->requestBodyType === null) {
+            return '';
+        }
+
+        $types = array_map(static function (string $type): string {
+            if (str_ends_with($type, '[]')) {
+                return 'array';
+            }
+
+            $parts = explode('\\', $type);
+
+            return (string) end($parts);
+        }, explode('|', $this->requestBodyType));
+        $type = implode('|', array_values(array_unique($types)));
+
+        if ($this->requestBodyRequired) {
+            return $type;
+        }
+
+        return str_contains($type, '|') ? $type . '|null' : '?' . $type;
+    }
+
+    public function requestBodyIsModel(): bool
+    {
+        return $this->requestBodyType !== null
+            && str_contains($this->requestBodyType, '\\')
+            && !str_contains($this->requestBodyType, '|')
+            && !str_ends_with($this->requestBodyType, '[]');
+    }
+
+    public function requestBodyWireExpression(bool $nullable = false): string
+    {
+        if ($this->requestBodyIsModel()) {
+            return '$body' . ($nullable ? '?->' : '->') . 'toRequestArray()';
+        }
+
+        if ($this->requestBodyType !== null && str_ends_with($this->requestBodyType, '[]') && str_contains($this->requestBodyType, '\\')) {
+            $expression = 'array_map(static fn($item) => $item->toRequestArray(), $body)';
+
+            return $nullable ? '$body !== null ? ' . $expression . ' : null' : $expression;
+        }
+
+        return '$body';
     }
 
     /**

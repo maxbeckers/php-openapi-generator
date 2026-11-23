@@ -45,20 +45,32 @@ readonly class ParameterContext
      */
     public function signatureType(): string
     {
-        $nullable = str_starts_with($this->phpType, '?');
-        $type = ltrim($this->phpType, '?');
-        if (str_starts_with($type, '\\')) {
-            return ($nullable ? '?' : '') . $type;
+        $nullable = str_starts_with($this->phpType, '?') || str_ends_with($this->phpType, '|null');
+        $type = trim($this->phpType, '?');
+        if (str_ends_with($type, '|null')) {
+            $type = substr($type, 0, -5);
         }
 
-        $parts = explode('\\', $type);
+        $types = array_map(static function (string $member): string {
+            if (str_starts_with($member, '\\')) {
+                return $member;
+            }
+            $parts = explode('\\', $member);
 
-        return ($nullable ? '?' : '') . end($parts);
+            return (string) end($parts);
+        }, explode('|', $type));
+        $signature = implode('|', array_values(array_unique($types)));
+
+        if (!$nullable) {
+            return $signature;
+        }
+
+        return str_contains($signature, '|') ? $signature . '|null' : '?' . $signature;
     }
 
     public function isArray(): bool
     {
-        return ltrim($this->phpType, '?') === 'array';
+        return trim($this->phpType, '?') === 'array';
     }
 
     /**
@@ -66,16 +78,36 @@ readonly class ParameterContext
      */
     public function importType(): ?string
     {
-        $type = ltrim($this->phpType, '?');
-        if (str_contains($type, '\\') && !str_starts_with($type, '\\')) {
-            return $type;
+        $types = $this->importTypes();
+
+        return $types[0] ?? null;
+    }
+
+    /**
+     * Fully-qualified class names that must be imported, or an empty list for builtin types.
+     *
+     * @return list<string>
+     */
+    public function importTypes(): array
+    {
+        $types = explode('|', trim($this->phpType, '?'));
+        $imports = [];
+        foreach ($types as $type) {
+            if (str_starts_with($type, '\\')) {
+                continue;
+            }
+            if (str_ends_with($type, '|null') || $type === 'null' || str_ends_with($type, '[]')) {
+                continue;
+            }
+            if (str_contains($type, '\\')) {
+                $imports[] = $type;
+            }
+        }
+        if ($imports === [] && str_contains($this->valueType, '\\')) {
+            $imports[] = $this->valueType;
         }
 
-        if (str_contains($this->valueType, '\\')) {
-            return $this->valueType;
-        }
-
-        return null;
+        return array_values(array_unique($imports));
     }
 
     /**

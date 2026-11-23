@@ -96,7 +96,7 @@ readonly class Address
     /**
      * Returns Laravel validation rules for this model.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function rules(): array
     {
@@ -113,7 +113,7 @@ readonly class Address
     /**
      * Returns Laravel validation rules for incoming request payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function requestRules(): array
     {
@@ -130,7 +130,7 @@ readonly class Address
     /**
      * Returns Laravel validation rules for outgoing response payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function responseRules(): array
     {

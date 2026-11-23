@@ -198,8 +198,13 @@ remain inside the root specification's directory; applications that explicitly
 trust files outside that tree can construct
 `new OpenApiLoader(new LocalReferenceResolver(true))`.
 
-Remote URI references, query strings, and `$ref` objects with sibling fields
-are rejected. `load(array $data)` remains intended for self-contained,
+OpenAPI 3.1 schema `$ref` siblings are preserved, including descriptions,
+defaults, read/write annotations and extensions. Reference Objects outside
+schemas support `summary` and `description` overrides. Constraint siblings
+that cannot be generated faithfully produce explicit capability errors instead
+of being ignored or overwriting referenced constraints. OpenAPI 3.0 `$ref`
+siblings, remote URI references and query strings remain rejected.
+`load(array $data)` remains intended for self-contained,
 already-parsed specifications and does not resolve external references.
 
 ## Documentation

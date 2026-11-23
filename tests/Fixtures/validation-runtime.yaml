@@ -51,6 +51,9 @@ components:
           uniqueItems: true
           items:
             type: string
+            minLength: 2
+            maxLength: 5
+            pattern: '^[a-z]+$'
         state:
           type: string
           enum:

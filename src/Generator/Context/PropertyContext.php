@@ -24,6 +24,8 @@ class PropertyContext
      * @param bool        $isCircular       Whether this property is part of a circular reference
      * @param string|null $description      PHPDoc description
      * @param array<string, mixed> $extensions OAS x-* extensions
+     * @param bool $isEnum Whether the property references a generated backed enum
+     * @param bool $isInlineEnum Whether the property has an inline scalar enum constraint
      */
     public function __construct(
         public readonly string $wireName,
@@ -40,10 +42,14 @@ class PropertyContext
         public readonly array $extensions,
         public readonly ?Schema $schema,
         public readonly bool $isEnum = false,
+        public readonly bool $isInlineEnum = false,
         /** @var string[] Extra PHP attributes injected by plugins (e.g. '#[\SensitiveParameter]') */
         public array $extraAttributes = [],
         /** Extra PHP code injected by plugins into the fromArray() body before this property's line */
         public ?string $extraCode = null,
+        /** @var array<string, string> discriminator value => resolved array item class name */
+        public readonly array $itemDiscriminatorCases = [],
+        public readonly ?string $unionArrayItemType = null,
     ) {
     }
 }

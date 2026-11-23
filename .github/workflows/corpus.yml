@@ -1,0 +1,52 @@
+name: Pinned OpenAPI corpus
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    name: ${{ matrix.spec }} / pinned YAML
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: [github, openai, adyen]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, xml, ctype, iconv, intl
+          coverage: none
+
+      - name: Install development dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Cache pinned corpus input
+        uses: actions/cache@v4
+        with:
+          path: var/corpus/downloads/${{ matrix.spec }}.yaml
+          key: corpus-v1-${{ matrix.spec }}-${{ hashFiles('tests/Corpus/manifest.json') }}
+
+      - name: Download and verify pinned input
+        run: composer corpus:download -- ${{ matrix.spec }}
+
+      - name: Check pinned specification
+        run: composer check-corpus -- ${{ matrix.spec }}
+
+      - name: Upload diagnostics and generated output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: corpus-${{ matrix.spec }}
+          path: |
+            var/corpus/reports
+            var/corpus/runs
+          if-no-files-found: ignore
+          retention-days: 7

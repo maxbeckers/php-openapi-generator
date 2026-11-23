@@ -44,6 +44,10 @@ If the project maintainer has any additional requirements, you will find them li
 
 - **All tests are green** - Build will check also, so run `composer test`.
 
+- **Real-world specifications** - The opt-in `composer corpus:download` and
+  `composer check-corpus` commands exercise pinned GitHub, OpenAI and Adyen YAML inputs.
+  They run in a separate manual-only workflow, not ordinary builds.
+
 - **Add tests!** - Your patch won't be accepted if it doesn't have tests.
 
 - **Document any change in behaviour** - Make sure the `README.md` and any other relevant documentation are kept up-to-date.

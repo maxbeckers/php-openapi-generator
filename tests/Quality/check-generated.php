@@ -78,6 +78,42 @@ $generatedDirectories[] = generateCombination(
     'spec-edge-cases.yaml',
 );
 
+foreach ([
+    'nullable-enums' => 'nullable-enums.yaml',
+    'generated-name-collisions' => 'generated-name-collisions.yaml',
+    'property-name-collisions' => 'property-name-collisions.yaml',
+    'name-collisions' => 'name-collisions.yaml',
+    'readable-name-collisions' => 'readable-name-collisions/openapi.yaml',
+] as $fixture => $specFile) {
+    foreach (HttpClientAdapter::cases() as $adapter) {
+        $generatedDirectories[] = generateCombination(
+            $service,
+            $projectRoot,
+            $outputRoot,
+            $fixture . '-client-' . $adapter->value,
+            GenerationTarget::Client,
+            null,
+            $adapter,
+            ValidationStrategy::NativeMethod,
+            $specFile,
+        );
+    }
+
+    foreach (FrameworkTarget::cases() as $framework) {
+        $generatedDirectories[] = generateCombination(
+            $service,
+            $projectRoot,
+            $outputRoot,
+            $fixture . '-server-' . $framework->value,
+            GenerationTarget::Server,
+            $framework,
+            null,
+            ValidationStrategy::NativeMethod,
+            $specFile,
+        );
+    }
+}
+
 // Client runtime fixture: query styles, array/enum parameters, nullable and union success responses.
 foreach (HttpClientAdapter::cases() as $adapter) {
     foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod] as $validation) {

@@ -1,12 +1,48 @@
 {% if op.requestBodyType is not null %}
-{% set bodyClass = op.requestBodyType|split('\\')|last %}
 {% set requestValidator = null %}
+{% if op.requestBodyIsModel() %}
+{% set bodyClass = op.requestBodyType|split('\\')|last %}
 {% if config.validateServerRequest and config.validationStrategy.name == 'NativeMethod' %}
 {% set requestValidator = 'validateNativeRequestPayload' %}
 {% elseif config.validateServerRequest and config.validationStrategy.name == 'SymfonyConstraints' %}
 {% set requestValidator = 'validateSymfonyRequestPayload' %}
 {% endif %}
+{% endif %}
+{% if op.requestBodyEncoding == 'multipart' %}
+{% if op.requestBodyIsModel() %}
+        $body = $this->parseMultipartRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
+{% else %}
+        $body = $this->parseMultipartRequestBody($request, static fn(array $data): array => $data{% if not op.requestBodyRequired %}, false{% endif %});
+{% endif %}
+{% elseif op.requestBodyEncoding == 'raw' %}
+        $body = $this->parseRawRequestBody($request, {{ op.requestBodyContentType|php_export|raw }}{% if not op.requestBodyRequired %}, false{% endif %});
+{% elseif op.requestBodyIsModel() %}
         $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
+{% else %}
+        $body = $this->parseJsonRequestBodyValue($request{% if not op.requestBodyRequired %}, false{% endif %});
+{% set bodyTypes = op.requestBodyType|split('|') %}
+{% set bodyTypeChecks = [] %}
+{% for type in bodyTypes %}
+{% if type == 'string' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_string($body)']) %}
+{% elseif type == 'int' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_int($body)']) %}
+{% elseif type == 'float' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_int($body) || is_float($body)']) %}
+{% elseif type == 'bool' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_bool($body)']) %}
+{% elseif type == 'array' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_array($body)']) %}
+{% elseif type == 'null' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['$body === null']) %}
+{% endif %}
+{% endfor %}
+{% if bodyTypeChecks is not empty %}
+        if (!({{ bodyTypeChecks|join(' || ') }})) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body does not match the declared schema types.');
+        }
+{% endif %}
+{% endif %}
 {% if requestValidator is not null %}
 
         try {

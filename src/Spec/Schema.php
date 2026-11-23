@@ -6,8 +6,14 @@ namespace MaxBeckers\OpenApiGenerator\Spec;
 
 class Schema
 {
+    public const REFERENCE_ANNOTATIONS = [
+        'title', 'description', 'default', 'example', 'examples', 'deprecated', 'readOnly', 'writeOnly', '$comment',
+    ];
+
     // Core type
     public ?string $type = null;
+    /** @var list<string> Members of the OpenAPI type keyword, including null when explicitly declared. */
+    public array $types = [];
     public ?string $format = null;
     public ?string $ref = null;        // resolved from $ref
     public ?string $description = null;
@@ -38,6 +44,8 @@ class Schema
     public ?int $minLength = null;
     public ?int $maxLength = null;
     public ?string $pattern = null;
+    /** @var list<string> Conjunctive patterns accumulated from schema intersections. */
+    public array $patterns = [];
 
     // Numeric constraints
     public int|float|null $minimum = null;
@@ -64,4 +72,9 @@ class Schema
 
     /** @var array<string, mixed> */
     public array $extensions = [];
+
+    public function hasType(string $type): bool
+    {
+        return in_array($type, $this->types !== [] ? $this->types : ($this->type !== null ? [$this->type] : []), true);
+    }
 }

@@ -111,6 +111,8 @@ class OpenApiLoader
             $spec->paths[(string) $path] = $this->loadPathItem($pathData, $spec->components);
         }
 
+        (new SchemaIntersectionResolver())->resolve($spec);
+
         return $spec;
     }
 
@@ -221,8 +223,6 @@ class OpenApiLoader
 
         if (isset($data['$ref'])) {
             $schema->ref = (string) $data['$ref'];
-
-            return $schema;
         }
 
         $schema->description = isset($data['description']) ? (string) $data['description'] : null;
@@ -234,10 +234,12 @@ class OpenApiLoader
         $rawType = $data['type'] ?? null;
         if (is_array($rawType)) {
             $nonNull = array_values(array_filter($rawType, fn ($t) => $t !== 'null'));
+            $schema->types = $rawType;
             $schema->type = count($nonNull) === 1 ? $nonNull[0] : null;
             $schema->nullable = in_array('null', $rawType, true);
         } else {
             $schema->type = $rawType !== null ? (string) $rawType : null;
+            $schema->types = $schema->type !== null && $schema->type !== 'null' ? [$schema->type] : [];
             $schema->nullable = (bool) ($data['nullable'] ?? false);
         }
 
@@ -267,11 +269,15 @@ class OpenApiLoader
 
         if (isset($data['enum']) && is_array($data['enum'])) {
             $schema->enum = $data['enum'];
+            if (in_array(null, $schema->enum, true)) {
+                $schema->nullable = true;
+            }
         }
 
         $schema->minLength = isset($data['minLength']) ? (int) $data['minLength'] : null;
         $schema->maxLength = isset($data['maxLength']) ? (int) $data['maxLength'] : null;
         $schema->pattern = isset($data['pattern']) ? (string) $data['pattern'] : null;
+        $schema->patterns = $schema->pattern !== null ? [$schema->pattern] : [];
 
         $schema->minimum = isset($data['minimum']) ? $data['minimum'] + 0 : null;
         $schema->maximum = isset($data['maximum']) ? $data['maximum'] + 0 : null;
@@ -550,6 +556,12 @@ class OpenApiLoader
     {
         $mt = new MediaType();
         $mt->extensions = $this->extractExtensions($data);
+
+        foreach ($data['encoding'] ?? [] as $property => $encoding) {
+            if (is_array($encoding)) {
+                $mt->encoding[(string) $property] = $encoding;
+            }
+        }
 
         if (isset($data['schema']) && is_array($data['schema'])) {
             $mt->schema = $this->loadSchema($data['schema']);

@@ -95,8 +95,12 @@ readonly class OperationContextBuilder
                     }
                 }
                 if ($op->requestBodyType !== null && str_contains($op->requestBodyType, '\\')) {
-                    $imports->add($op->requestBodyType);
-                    $interfaceImports->add($op->requestBodyType);
+                    foreach (explode('|', $op->requestBodyType) as $type) {
+                        if (str_contains($type, '\\')) {
+                            $imports->add($type);
+                            $interfaceImports->add($type);
+                        }
+                    }
                 }
                 if ($op->returnType !== 'void' && $op->returnType !== 'mixed') {
                     foreach ($op->returnTypes as $returnType) {
@@ -114,8 +118,7 @@ readonly class OperationContextBuilder
                     }
                 }
                 foreach ($op->allParams() as $param) {
-                    $importType = $param->importType();
-                    if ($importType !== null) {
+                    foreach ($param->importTypes() as $importType) {
                         $imports->add($importType);
                         $interfaceImports->add($importType);
                     }
@@ -141,6 +144,9 @@ readonly class OperationContextBuilder
     // Private
     // -------------------------------------------------------------------------
 
+    /**
+     * @param list<list<string>>|null $security
+     */
     private function buildOperationContext(
         string $path,
         string $httpMethod,
@@ -163,7 +169,7 @@ readonly class OperationContextBuilder
         }
 
         $pathParts = preg_split('/\{([^}]+)}/', $path, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$path];
-        $phpPath = var_export(array_shift($pathParts) ?? '', true);
+        $phpPath = var_export(array_shift($pathParts), true);
         while ($pathParts !== []) {
             $parameterName = (string) array_shift($pathParts);
             $literal = array_shift($pathParts) ?? '';
@@ -186,7 +192,7 @@ readonly class OperationContextBuilder
             }
         }
 
-        [$requestBodyType, $requestBodyRequired] = $this->resolveRequestBody(
+        [$requestBodyType, $requestBodyRequired, $requestBodyContentType, $requestBodyEncoding, $requestBodyMultipartFields] = $this->resolveRequestBody(
             $operation,
             $components,
         );
@@ -221,6 +227,10 @@ readonly class OperationContextBuilder
             returnsNullable: $returnsNullable,
             errorResponses: $errorResponses,
             security: $security,
+            returnsEnum: $this->isEnumType($returnType, $components),
+            requestBodyContentType: $requestBodyContentType,
+            requestBodyEncoding: $requestBodyEncoding,
+            requestBodyMultipartFields: $requestBodyMultipartFields,
         );
     }
 
@@ -314,8 +324,10 @@ readonly class OperationContextBuilder
                 $phpType = 'array';
             }
 
-            if (!$param->required && !str_starts_with($phpType, '?')) {
-                $phpType = '?' . $phpType;
+            if ((!$param->required || ($param->schema !== null && $this->isNullableSchema($param->schema, $components)))
+                && !str_starts_with($phpType, '?')
+            ) {
+                $phpType = str_contains($phpType, '|') ? $phpType . '|null' : '?' . $phpType;
                 if ($docType !== null) {
                     $docType .= '|null';
                 }
@@ -352,38 +364,80 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return array{string|null, bool}
+     * @return array{string|null, bool, string|null, string, array<string, array{binary: bool, contentType: string|null}>}
      */
     private function resolveRequestBody(Operation $operation, Components $components): array
     {
         if ($operation->requestBody === null) {
-            return [null, false];
+            return [null, false, null, 'json', []];
         }
 
-        $mediaType = null;
-        foreach ($operation->requestBody->content as $contentType => $candidate) {
-            if (strtolower(trim(explode(';', $contentType, 2)[0])) === 'application/json') {
-                $mediaType ??= $candidate;
-
-                continue;
-            }
-
-            if ($candidate !== null) {
-                throw new \InvalidArgumentException(sprintf(
-                    'Request content type "%s" is not supported for operation "%s"; only application/json is supported.',
-                    $contentType,
-                    $operation->operationId ?? '(unnamed)',
-                ));
-            }
+        $contentType = (string) array_key_first($operation->requestBody->content);
+        $mediaType = $operation->requestBody->content[$contentType] ?? null;
+        if ($mediaType === null) {
+            return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, 'json', []];
         }
 
-        if ($mediaType === null || $mediaType->schema === null) {
-            return ['array', $operation->requestBody->required];
+        $normalizedContentType = strtolower(trim(explode(';', $contentType, 2)[0]));
+        $encoding = match (true) {
+            $normalizedContentType === 'application/json' || str_ends_with($normalizedContentType, '+json') => 'json',
+            $normalizedContentType === 'multipart/form-data' => 'multipart',
+            str_starts_with($normalizedContentType, 'text/'), $normalizedContentType === 'application/octet-stream' => 'raw',
+            default => throw new \InvalidArgumentException(sprintf(
+                'Request content type "%s" is not supported for operation "%s".',
+                $contentType,
+                $operation->operationId ?? '(unnamed)',
+            )),
+        };
+
+        if ($mediaType->schema === null) {
+            return [$encoding === 'raw' ? 'string' : 'array', $operation->requestBody->required, $contentType, $encoding, []];
         }
 
         $type = $this->schemaToPhpType($mediaType->schema, $components);
+        $multipartFields = [];
+        if ($encoding === 'multipart') {
+            $schema = $mediaType->schema;
+            while ($schema->ref !== null) {
+                $refName = $this->extractRefName($schema->ref);
+                $target = $components->schemas[$refName] ?? null;
+                if ($target === null) {
+                    break;
+                }
+                $schema = $target;
+            }
+            foreach ($schema->properties as $name => $property) {
+                $isBinary = $this->isBinaryRequestSchema($property, $components);
+                $fieldContentType = $mediaType->encoding[$name]['contentType'] ?? null;
+                $multipartFields[$name] = [
+                    'binary' => $isBinary,
+                    'contentType' => is_string($fieldContentType)
+                        ? $fieldContentType
+                        : ($isBinary ? 'application/octet-stream' : null),
+                ];
+            }
+        }
 
-        return [$type, $operation->requestBody->required];
+        return [$type, $operation->requestBody->required, $contentType, $encoding, $multipartFields];
+    }
+
+    /** @param array<string, true> $seen */
+    private function isBinaryRequestSchema(Schema $schema, Components $components, array $seen = []): bool
+    {
+        if ($schema->type === 'string' && $schema->format === 'binary') {
+            return true;
+        }
+        if ($schema->ref === null) {
+            return false;
+        }
+
+        $refName = $this->extractRefName($schema->ref);
+        if (isset($seen[$refName]) || !isset($components->schemas[$refName])) {
+            return false;
+        }
+        $seen[$refName] = true;
+
+        return $this->isBinaryRequestSchema($components->schemas[$refName], $components, $seen);
     }
 
     /**
@@ -396,6 +450,7 @@ readonly class OperationContextBuilder
         $errorCodes = [];
         $successResponses = [];
         $errorResponses = [];
+        $nullableSuccessPayload = false;
 
         foreach ($operation->responses as $statusCode => $response) {
             $code = (string) $statusCode;
@@ -404,7 +459,10 @@ readonly class OperationContextBuilder
 
             if ($isSuccess) {
                 $successCodes[] = $code;
-                $successResponses[$code] = $this->resolveResponseType($response->content['application/json'] ?? null, $components);
+                $mediaType = $response->content['application/json'] ?? null;
+                $successResponses[$code] = $this->resolveResponseType($mediaType, $components);
+                $nullableSuccessPayload = $nullableSuccessPayload
+                    || ($mediaType?->schema !== null && $this->isNullableSchema($mediaType->schema, $components));
             } else {
                 $errorCodes[] = $code;
                 $errorType = $this->resolveResponseType($response->content['application/json'] ?? null, $components);
@@ -417,17 +475,18 @@ readonly class OperationContextBuilder
         // Without explicit 2xx responses, the `default` response describes successful responses too.
         if ($successResponses === [] && isset($operation->responses['default'])) {
             unset($errorResponses['default']);
-            $successResponses['default'] = $this->resolveResponseType(
-                $operation->responses['default']->content['application/json'] ?? null,
-                $components,
-            );
+            $mediaType = $operation->responses['default']->content['application/json'] ?? null;
+            $successResponses['default'] = $this->resolveResponseType($mediaType, $components);
+            $nullableSuccessPayload = $mediaType?->schema !== null
+                && $this->isNullableSchema($mediaType->schema, $components);
         }
 
         $uniqueTypes = array_values(array_unique(array_filter(
             $successResponses,
             static fn (?string $type): bool => $type !== null,
         )));
-        $returnsNullable = $uniqueTypes !== [] && in_array(null, $successResponses, true);
+        $returnsNullable = $uniqueTypes !== []
+            && (in_array(null, $successResponses, true) || $nullableSuccessPayload);
         $returnsArray = false;
 
         if (empty($uniqueTypes)) {
@@ -475,7 +534,7 @@ readonly class OperationContextBuilder
             $refName = $this->extractRefName($schema->ref);
             $kind = $this->resolver->getKind($refName);
             if ($kind === SchemaKind::Enum) {
-                return [null, $this->naming->modelNamespace() . '\\' . $this->naming->enumName($refName)];
+                return [null, $this->naming->modelNamespace() . '\\' . $this->naming->generatedSchemaName($refName, $kind)];
             }
             $target = $components->schemas[$refName] ?? null;
 
@@ -488,6 +547,21 @@ readonly class OperationContextBuilder
 
         if ($schema->type === 'string' && in_array($schema->format, ['date', 'date-time'], true)) {
             return [$schema->format, $schema->format];
+        }
+
+        $types = $schema->types !== []
+            ? array_values(array_filter($schema->types, static fn (string $type): bool => $type !== 'null'))
+            : ($schema->type !== null ? [$schema->type] : []);
+        if (count($types) > 1) {
+            $valueTypes = array_map(static fn (string $type): string => match ($type) {
+                'integer' => 'int',
+                'number' => 'float',
+                'boolean' => 'bool',
+                'array', 'object' => 'array',
+                default => 'string',
+            }, $types);
+
+            return [null, implode('|', array_values(array_unique($valueTypes)))];
         }
 
         return [null, match ($schema->type) {
@@ -515,11 +589,23 @@ readonly class OperationContextBuilder
 
             $modelNs = $this->naming->modelNamespace();
 
-            return $modelNs . '\\' . match ($kind) {
-                SchemaKind::Enum      => $this->naming->enumName($refName),
-                SchemaKind::Interface => $this->naming->interfaceName($refName),
-                default               => $this->naming->className($refName),
-            };
+            return $modelNs . '\\' . $this->naming->generatedSchemaName($refName, $kind);
+        }
+
+        $types = $schema->types !== []
+            ? array_values(array_filter($schema->types, static fn (string $type): bool => $type !== 'null'))
+            : ($schema->type !== null ? [$schema->type] : []);
+        if (count($types) > 1) {
+            $phpTypes = array_map(static fn (string $type): string => match ($type) {
+                'integer' => 'int',
+                'number' => 'float',
+                'boolean' => 'bool',
+                'array', 'object' => 'array',
+                'null' => 'null',
+                default => 'string',
+            }, $types);
+
+            return implode('|', array_values(array_unique($phpTypes)));
         }
 
         if ($schema->type === 'array') {
@@ -535,8 +621,42 @@ readonly class OperationContextBuilder
             'number'  => 'float',
             'boolean' => 'bool',
             'string'  => 'string',
+            'null'    => 'null',
             default   => 'mixed',
         };
+    }
+
+    private function isNullableSchema(Schema $schema, Components $components): bool
+    {
+        if ($schema->nullable) {
+            return true;
+        }
+
+        if ($schema->ref === null) {
+            return false;
+        }
+
+        $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+
+        return $target !== null && $target->nullable;
+    }
+
+    private function isEnumType(string $type, Components $components): bool
+    {
+        if (!str_contains($type, '\\')) {
+            return false;
+        }
+
+        $shortName = substr($type, (int) strrpos($type, '\\') + 1);
+        foreach ($components->schemas as $name => $schema) {
+            if ($this->resolver->getKind((string) $name) === SchemaKind::Enum
+                && $this->naming->generatedSchemaName((string) $name, SchemaKind::Enum) === $shortName
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function resolveApiNamespace(): string

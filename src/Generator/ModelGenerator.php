@@ -27,6 +27,9 @@ class ModelGenerator implements GeneratorInterface
     /** @var SchemaExtensionPluginInterface[] */
     private array $schemaPlugins = [];
 
+    /** @var array<string, array<array-key, string>> */
+    private array $propertyNames = [];
+
     public function __construct(
         private readonly GeneratorConfig $config,
         private readonly NamingStrategy $naming,
@@ -86,6 +89,7 @@ class ModelGenerator implements GeneratorInterface
      */
     public function buildContexts(Components $components, array $kinds): array
     {
+        $this->resolvePropertyNames($components);
         $contexts = [];
 
         foreach ($kinds as $schemaName => $kind) {
@@ -159,6 +163,59 @@ class ModelGenerator implements GeneratorInterface
         return $contexts;
     }
 
+    private function resolvePropertyNames(Components $components): void
+    {
+        $this->propertyNames = [];
+        $neighbors = [];
+        foreach ($components->schemas as $name => $schema) {
+            $parent = $this->resolveParentRefName($schema);
+            if ($parent !== null) {
+                $neighbors[$name][] = $parent;
+                $neighbors[$parent][] = $name;
+            }
+            if ($schema->discriminator !== null && ($schema->oneOf !== [] || $schema->anyOf !== [])) {
+                foreach ($this->getDiscriminatorChildSchemaNames($schema) as $child) {
+                    $neighbors[$name][] = $child;
+                    $neighbors[$child][] = $name;
+                }
+            }
+        }
+
+        // Inherited properties must keep the same PHP name in every descendant.
+        foreach (array_keys($components->schemas) as $name) {
+            if (isset($this->propertyNames[$name])) {
+                continue;
+            }
+            $pending = [$name];
+            $group = [];
+            $wireNames = [];
+            $overrides = [];
+            while ($pending !== []) {
+                $member = array_pop($pending);
+                if (isset($group[$member]) || !isset($components->schemas[$member])) {
+                    continue;
+                }
+                $group[$member] = true;
+                [$properties] = $this->flattenSchemaProperties($components->schemas[$member], $components, [$member => true]);
+                foreach ($properties as $wireName => $property) {
+                    $wireNames[(string) $wireName] = true;
+                    if (array_key_exists('x-php-name', $property->extensions)) {
+                        $override = $this->naming->validateOverride($property->extensions['x-php-name'], false);
+                        if (isset($overrides[$wireName]) && $overrides[$wireName] !== $override) {
+                            throw new \InvalidArgumentException(sprintf('Conflicting x-php-name overrides for inherited property "%s".', $wireName));
+                        }
+                        $overrides[$wireName] = $override;
+                    }
+                }
+                array_push($pending, ...($neighbors[$member] ?? []));
+            }
+            $resolved = $this->naming->propertyNames(array_map('strval', array_keys($wireNames)), $overrides);
+            foreach (array_keys($group) as $member) {
+                $this->propertyNames[$member] = $resolved;
+            }
+        }
+    }
+
     private function buildSchemaContext(
         string $schemaName,
         Schema $schema,
@@ -168,11 +225,7 @@ class ModelGenerator implements GeneratorInterface
         $namespace = $this->naming->modelNamespace();
         $imports = new ImportManager($namespace);
 
-        $className = match ($kind) {
-            SchemaKind::Enum      => $this->naming->enumName($schemaName),
-            SchemaKind::Interface => $this->naming->interfaceName($schemaName),
-            default               => $this->naming->className($schemaName),
-        };
+        $className = $this->naming->generatedSchemaName($schemaName, $kind);
 
         $circularProps = $this->resolver->getCircularProperties($schemaName);
 
@@ -190,7 +243,7 @@ class ModelGenerator implements GeneratorInterface
         $parentRefName = $this->resolveParentRefName($schema);
         if ($parentRefName !== null) {
             $refName = $parentRefName;
-            $parentClass = $namespace . '\\' . $this->naming->className($refName);
+            $parentClass = $namespace . '\\' . $this->generatedSchemaName($refName);
             $imports->add($parentClass);
 
             $parentSchema = $components->schemas[$refName] ?? null;
@@ -211,7 +264,7 @@ class ModelGenerator implements GeneratorInterface
                 foreach (array_merge($schema->oneOf, $schema->anyOf) as $sub) {
                     if ($sub->ref !== null) {
                         $refName = $this->extractRefName($sub->ref);
-                        $fqcn = $namespace . '\\' . $this->naming->className($refName);
+                        $fqcn = $namespace . '\\' . $this->generatedSchemaName($refName);
                         $unionTypes[] = $imports->add($fqcn);
                     }
                 }
@@ -300,9 +353,6 @@ class ModelGenerator implements GeneratorInterface
         }
 
         foreach ($schema->properties as $k => $v) {
-            if (in_array($k, $parentPropertyNames, true)) {
-                continue;
-            }
             $allProperties[$k] = $v;
         }
 
@@ -319,30 +369,38 @@ class ModelGenerator implements GeneratorInterface
         }
 
         $contexts = [];
-        $phpNames = [];
+        $resolvedPropertyNames = $this->propertyNames[$schemaName];
         foreach ($allProperties as $wireName => $propSchema) {
-            $phpName = $this->naming->propertyName($wireName);
-            if (isset($phpNames[$phpName])) {
-                throw new \InvalidArgumentException(sprintf(
-                    'Properties "%s" and "%s" both normalize to PHP name "$%s" in schema "%s".',
-                    $phpNames[$phpName],
-                    $wireName,
-                    $phpName,
-                    $schemaName,
-                ));
-            }
-            $phpNames[$phpName] = $wireName;
+            $wireName = (string) $wireName;
+            $phpName = $resolvedPropertyNames[$wireName];
             $required = in_array($wireName, $allRequired, true);
             $isCircular = in_array($wireName, $circularProps, true);
+            $isEnum = $propSchema->ref !== null
+                && $this->resolver->getKind($this->extractRefName($propSchema->ref)) === SchemaKind::Enum;
+            $nullable = $propSchema->nullable;
+            if ($isEnum && $propSchema->ref !== null) {
+                $enumSchema = $components->schemas[$this->extractRefName($propSchema->ref)] ?? null;
+                $nullable = $nullable || ($enumSchema?->nullable ?? false);
+            }
 
             $phpType = $this->resolvePhpType($propSchema, $imports, $components);
-            if ($propSchema->nullable && !str_starts_with($phpType, '?')) {
-                $phpType = '?' . $phpType;
+            if ($nullable) {
+                $phpType = $this->makeNullablePhpType($phpType);
             }
-            if (!$required && !$propSchema->hasDefault && !$propSchema->nullable
-                && !str_starts_with($phpType, '?') && $phpType !== 'mixed' && !$isCircular
+            if (!$required && !$propSchema->hasDefault && !$nullable
+                && !str_contains($phpType, 'null') && $phpType !== 'mixed' && !$isCircular
             ) {
-                $phpType = '?' . $phpType;
+                $phpType = $this->makeNullablePhpType($phpType);
+            }
+            $unionArrayItemType = null;
+            $nonNullTypes = $propSchema->types !== []
+                ? array_values(array_filter($propSchema->types, static fn (string $type): bool => $type !== 'null'))
+                : [];
+            if (count($nonNullTypes) > 1 && in_array('array', $nonNullTypes, true) && $propSchema->items?->ref !== null) {
+                $itemSchemaName = $this->extractRefName($propSchema->items->ref);
+                if (in_array($this->resolver->getKind($itemSchemaName), [SchemaKind::Object, SchemaKind::Enum], true)) {
+                    $unionArrayItemType = $this->resolvePhpType($propSchema->items, $imports, $components);
+                }
             }
 
             $propCtx = new PropertyContext(
@@ -350,7 +408,7 @@ class ModelGenerator implements GeneratorInterface
                 phpName: $phpName,
                 phpType: $phpType,
                 required: $required,
-                nullable: $propSchema->nullable,
+                nullable: $nullable,
                 readOnly: $propSchema->readOnly,
                 writeOnly: $propSchema->writeOnly,
                 default: $propSchema->default,
@@ -359,8 +417,12 @@ class ModelGenerator implements GeneratorInterface
                 description: $propSchema->description,
                 extensions: $propSchema->extensions,
                 schema: $propSchema,
-                isEnum: $propSchema->ref !== null
-                    && $this->resolver->getKind($this->extractRefName($propSchema->ref)) === SchemaKind::Enum,
+                isEnum: $isEnum,
+                isInlineEnum: $propSchema->ref === null && !empty($propSchema->enum),
+                itemDiscriminatorCases: $propSchema->items !== null
+                    ? $this->buildDiscriminatorCases($schemaName, $propSchema->items, $components, $imports)
+                    : [],
+                unionArrayItemType: $unionArrayItemType,
             );
 
             foreach ($this->propertyPlugins as $plugin) {
@@ -508,15 +570,13 @@ class ModelGenerator implements GeneratorInterface
     private function mergeUniqueProperties(array $base, array $extra): array
     {
         $merged = [];
-        $seen = [];
-
-        foreach (array_merge($base, $extra) as $property) {
-            if (isset($seen[$property->phpName])) {
-                continue;
-            }
-            $seen[$property->phpName] = true;
-            $merged[] = $property;
+        foreach ($base as $property) {
+            $merged[$property->phpName] = $property;
         }
+        foreach ($extra as $property) {
+            $merged[$property->phpName] = $property;
+        }
+        $merged = array_values($merged);
 
         usort(
             $merged,
@@ -547,7 +607,7 @@ class ModelGenerator implements GeneratorInterface
             if ($refName === '' || !isset($components->schemas[$refName])) {
                 continue;
             }
-            $fqcn = $this->naming->modelNamespace() . '\\' . $this->naming->className($refName);
+            $fqcn = $this->naming->modelNamespace() . '\\' . $this->generatedSchemaName($refName);
             $cases[(string) $discValue] = $imports->add($fqcn);
         }
 
@@ -569,7 +629,7 @@ class ModelGenerator implements GeneratorInterface
             if ($discValue === '') {
                 continue;
             }
-            $fqcn = $this->naming->modelNamespace() . '\\' . $this->naming->className($childName);
+            $fqcn = $this->naming->modelNamespace() . '\\' . $this->generatedSchemaName($childName);
             $cases[$discValue] = $imports->add($fqcn);
         }
 
@@ -646,13 +706,19 @@ class ModelGenerator implements GeneratorInterface
         if ($propSchema->ref !== null) {
             $refName = $this->extractRefName($propSchema->ref);
             $kind = $this->resolver->getKind($refName);
-            $fqcn = $this->naming->modelNamespace() . '\\' . match ($kind) {
-                SchemaKind::Enum      => $this->naming->enumName($refName),
-                SchemaKind::Interface => $this->naming->interfaceName($refName),
-                default               => $this->naming->className($refName),
-            };
+            $fqcn = $this->naming->modelNamespace() . '\\' . $this->naming->generatedSchemaName($refName, $kind);
 
             return $imports->add($fqcn);
+        }
+
+        $types = $propSchema->types !== [] ? array_values(array_filter($propSchema->types, static fn (string $type): bool => $type !== 'null')) : ($propSchema->type !== null ? [$propSchema->type] : []);
+        if (count($types) > 1) {
+            $phpTypes = [];
+            foreach ($types as $type) {
+                $phpTypes[] = $this->resolveSinglePhpType($type, $propSchema, $imports, $components);
+            }
+
+            return implode('|', array_values(array_unique($phpTypes)));
         }
 
         // array
@@ -681,9 +747,48 @@ class ModelGenerator implements GeneratorInterface
             'integer'       => 'int',
             'number'        => 'float',
             'boolean'       => 'bool',
+            'null'          => 'null',
             'string'        => $this->resolveStringType($propSchema),
             default         => 'mixed',
         };
+    }
+
+    private function resolveSinglePhpType(
+        string $type,
+        Schema $schema,
+        ImportManager $imports,
+        Components $components,
+    ): string {
+        if ($type === 'array' && $schema->items !== null) {
+            // Resolve item references so their imports are available to mapping code and PHPDoc.
+            $this->resolvePhpType($schema->items, $imports, $components);
+        }
+
+        if ($type === 'string') {
+            if ($schema->format !== null && isset($this->config->typeMapping[$schema->format])) {
+                return $this->config->typeMapping[$schema->format];
+            }
+
+            return $this->resolveStringType($schema);
+        }
+
+        return match ($type) {
+            'integer' => 'int',
+            'number' => 'float',
+            'boolean' => 'bool',
+            'object', 'array' => 'array',
+            'null' => 'null',
+            default => 'mixed',
+        };
+    }
+
+    private function makeNullablePhpType(string $phpType): string
+    {
+        if ($phpType === 'mixed' || $phpType === 'null' || str_contains($phpType, '|null') || str_starts_with($phpType, '?')) {
+            return $phpType;
+        }
+
+        return str_contains($phpType, '|') ? $phpType . '|null' : '?' . $phpType;
     }
 
     private function resolveStringType(Schema $schema): string
@@ -693,6 +798,11 @@ class ModelGenerator implements GeneratorInterface
             'date'                         => '\\' . ltrim($this->config->dateClass, '\\'),
             default                        => 'string',
         };
+    }
+
+    private function generatedSchemaName(string $schemaName): string
+    {
+        return $this->naming->generatedSchemaName($schemaName, $this->resolver->getKind($schemaName));
     }
 
     // -------------------------------------------------------------------------
@@ -718,12 +828,13 @@ class ModelGenerator implements GeneratorInterface
     private function renderEnum(GenerationContext $context): array
     {
         $sc = $context->schema;
-        $isIntEnum = !empty($sc->schema->enum) && is_int($sc->schema->enum[0]);
+        $enumValues = array_values(array_filter($sc->schema->enum ?? [], static fn (mixed $value): bool => $value !== null));
+        $isIntEnum = $enumValues !== [] && is_int($enumValues[0]);
 
         // Pre-process enum cases so the template gets [{caseName, value}] pairs.
         $enumCases = array_map(
             fn ($v) => ['caseName' => $this->naming->enumCaseName((string) $v), 'value' => $v],
-            $sc->schema->enum,
+            $enumValues,
         );
 
         $content = $this->templateEngine->render('model/enum.php.twig', [

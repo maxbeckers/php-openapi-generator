@@ -74,6 +74,8 @@ class TemplateEngine
 
     private function registerFilters(): void
     {
+        $this->twig->addFilter(new TwigFilter('php_doc', static fn (string $text): string => str_replace('*/', '* /', $text)));
+
         // camel_case: converts "foo_bar" or "FooBar" to "fooBar"
         $this->twig->addFilter(new TwigFilter('camel_case', function (string $input): string {
             $words = preg_split('/[^a-zA-Z0-9]+/', $input) ?: [$input];

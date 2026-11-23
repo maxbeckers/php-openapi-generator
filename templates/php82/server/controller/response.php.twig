@@ -4,7 +4,7 @@
 {% else %}
 {% if op.returnsNullable %}
         if ($result === null) {
-            return new {{ jsonResponse }}(null, {{ op.emptySuccessCodes()[0] ?? 204 }});
+            return new {{ jsonResponse }}(null, {{ op.emptySuccessCodes()[0] ?? op.primarySuccessCode() }});
         }
 {% endif %}
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
@@ -23,6 +23,9 @@
 {% elseif op.returnType == 'mixed' %}
 
         return new {{ jsonResponse }}(is_object($result) && method_exists($result, 'toResponseArray') ? $result->toResponseArray() : $result, {{ op.primarySuccessCode() }});
+{% elseif op.returnsEnum %}
+
+        return new {{ jsonResponse }}($result->toArray(), {{ op.primarySuccessCode() }});
 {% elseif not op.returnsModel() %}
 
         return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }});

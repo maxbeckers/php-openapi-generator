@@ -29,13 +29,19 @@ $response = $this->httpClient->request(
 );
 ```
 
-For operations with a request body, the generator sends:
+For JSON operations, the generator sends:
 
 ```php
 [
     'json' => $body->toRequestArray(),
 ]
 ```
+
+Text and binary bodies are sent as strings with the media type declared in
+OpenAPI. Multipart requests are encoded to a byte string with a generated
+boundary; the resulting `Content-Type` header includes that boundary. These
+representations use the same encoding behavior as the Guzzle and PSR-18
+adapters.
 
 Query parameters are serialized into the URL by the generated
 `buildQueryString()` helper according to their OpenAPI `style`/`explode`

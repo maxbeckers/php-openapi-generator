@@ -125,12 +125,11 @@ final class PreflightValidator
             }
         }
         $naming = new NamingStrategy($config);
-        $names = [];
         foreach ($spec->components->schemas as $name => $schema) {
             $pointer = Diagnostic::append('/components/schemas', (string) $name);
-            $this->checkSchemaNames((string) $name, $schema, $pointer, $naming, $names, $report);
+            $this->checkSchemaNames((string) $name, $schema, $pointer, $naming, $report);
             if (isset($raw['components']['schemas'][$name]) && is_array($raw['components']['schemas'][$name])) {
-                $this->checkFeatures($raw['components']['schemas'][$name], $pointer, $report);
+                $this->checkFeatures($raw['components']['schemas'][$name], $pointer, $report, true, $raw['components']['schemas'] ?? []);
             }
         }
         if ($config->generationTarget === GenerationTarget::Server && $config->apiNamespace === '' && $config->apiOutputDir === '') {
@@ -183,6 +182,21 @@ final class PreflightValidator
                             }
                         }
                     }
+                    $this->checkFeatures($this->nodeAt($raw, $parameterPointer), $parameterPointer, $report, false, $raw['components']['schemas'] ?? []);
+                    $parameterSchema = $this->nodeAt($raw, $parameterPointer . '/schema');
+                    $parameterTypes = $parameterSchema['type'] ?? null;
+                    if (is_array($parameterTypes)) {
+                        $nonNullTypes = array_values(array_unique(array_diff($parameterTypes, ['null'])));
+                        if (count($nonNullTypes) > 1 && (in_array('array', $nonNullTypes, true) || in_array('object', $nonNullTypes, true))) {
+                            $report(
+                                'feature.type-union',
+                                $parameterPointer . '/schema/type',
+                                'Container and scalar unions cannot be distinguished reliably in HTTP parameter serialization.',
+                                'Use a single parameter representation or separate the values into distinct parameters.',
+                                true,
+                            );
+                        }
+                    }
                     $paramName = $naming->propertyName($parameter->name);
                     if (isset($params[$paramName])) {
                         $report('name.parameter-collision', $parameterPointer, 'Parameters normalize to the same PHP variable "' . $paramName . '".', 'Use distinct parameter names.', true);
@@ -204,10 +218,106 @@ final class PreflightValidator
                         $report('parameter.path-missing', $pointer . '/parameters', 'No path parameter declares "' . $placeholder . '".', 'Declare the parameter at path or operation level.');
                     }
                 }
-                foreach ($operation->requestBody?->content ?? [] as $type => $media) {
+                $requestContent = $operation->requestBody?->content ?? [];
+                foreach ($requestContent as $type => $media) {
                     $bodyPointer = $this->referencePointer($operationRaw['requestBody'] ?? [], $pointer . '/requestBody');
-                    if (strtolower(trim(explode(';', $type, 2)[0])) !== 'application/json') {
-                        $report('representation.request', Diagnostic::append($bodyPointer . '/content', $type), 'Request content type "' . $type . '" is not supported; only application/json is supported.', 'Supply an application/json request contract.', true);
+                    $contentPointer = Diagnostic::append($bodyPointer . '/content', $type);
+                    $unsupportedRepresentation = count($requestContent) > 1;
+                    $normalizedType = strtolower(trim(explode(';', $type, 2)[0]));
+                    if (preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $type) !== 1
+                        || preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $type) === 1
+                    ) {
+                        $report(
+                            'representation.request-content-type',
+                            Diagnostic::append($bodyPointer . '/content', $type),
+                            'Request Content-Type is invalid.',
+                            'Use a valid media type without line breaks.',
+                            true,
+                        );
+                    }
+                    $isJson = $normalizedType === 'application/json' || str_ends_with($normalizedType, '+json');
+                    $isRaw = str_starts_with($normalizedType, 'text/') || $normalizedType === 'application/octet-stream';
+                    $isMultipart = $normalizedType === 'multipart/form-data';
+                    if (!$isJson && !$isRaw && !$isMultipart) {
+                        $unsupportedRepresentation = true;
+                    }
+                    $rawMedia = $this->nodeAt($raw, $contentPointer);
+                    $rawSchema = is_array($rawMedia) && is_array($rawMedia['schema'] ?? null) ? $rawMedia['schema'] : [];
+                    $resolvedSchema = $this->resolveLocalSchema($rawSchema, $raw);
+                    if ($isRaw && $rawSchema !== [] && ($resolvedSchema['type'] ?? null) !== 'string') {
+                        $unsupportedRepresentation = true;
+                    }
+                    $rawSchemaTypes = $resolvedSchema['type'] ?? [];
+                    $rawSchemaTypes = is_array($rawSchemaTypes) ? $rawSchemaTypes : [$rawSchemaTypes];
+                    if ($isRaw && (($resolvedSchema['nullable'] ?? false) === true || in_array('null', $rawSchemaTypes, true))) {
+                        $unsupportedRepresentation = true;
+                    }
+                    if ($isMultipart) {
+                        $schemaType = $resolvedSchema['type'] ?? null;
+                        if ($schemaType !== 'object' && !isset($rawSchema['$ref']) && !isset($resolvedSchema['properties'])) {
+                            $unsupportedRepresentation = true;
+                        }
+                        if (isset($resolvedSchema['allOf']) || isset($resolvedSchema['oneOf']) || isset($resolvedSchema['anyOf'])) {
+                            $unsupportedRepresentation = true;
+                        }
+                        foreach ($resolvedSchema['properties'] ?? [] as $field => $property) {
+                            if (!is_array($property)) {
+                                continue;
+                            }
+                            $resolvedProperty = $this->resolveLocalSchema($property, $raw);
+                            $propertyType = $resolvedProperty['type'] ?? null;
+                            if ($propertyType === 'array') {
+                                $propertyType = $this->resolveLocalSchema($resolvedProperty['items'] ?? [], $raw)['type'] ?? null;
+                            }
+                            if (!in_array($propertyType, ['string', 'integer', 'number', 'boolean'], true)) {
+                                $unsupportedRepresentation = true;
+                            }
+                            if (($resolvedProperty['type'] ?? null) === 'array'
+                                && ($this->resolveLocalSchema($resolvedProperty['items'] ?? [], $raw)['format'] ?? null) === 'binary'
+                            ) {
+                                $unsupportedRepresentation = true;
+                            }
+                        }
+                        $encoding = is_array($rawMedia) && is_array($rawMedia['encoding'] ?? null) ? $rawMedia['encoding'] : [];
+                        foreach ($encoding as $field => $fieldEncoding) {
+                            if (!array_key_exists($field, $resolvedSchema['properties'] ?? [])) {
+                                $unsupportedRepresentation = true;
+                            }
+                            if (!is_array($fieldEncoding)) {
+                                continue;
+                            }
+                            foreach (array_keys($fieldEncoding) as $encodingOption) {
+                                if (!in_array($encodingOption, ['contentType', 'style', 'explode'], true)) {
+                                    $unsupportedRepresentation = true;
+                                }
+                            }
+                            if (isset($fieldEncoding['contentType'])
+                                && (!is_string($fieldEncoding['contentType'])
+                                    || preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $fieldEncoding['contentType']) !== 1
+                                    || preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $fieldEncoding['contentType']) === 1)
+                            ) {
+                                $unsupportedRepresentation = true;
+                            }
+                            if (isset($fieldEncoding['style']) && $fieldEncoding['style'] !== 'form') {
+                                $unsupportedRepresentation = true;
+                            }
+                            if (($fieldEncoding['explode'] ?? true) === false
+                                && ($resolvedSchema['properties'][$field]['type'] ?? null) === 'array'
+                            ) {
+                                $unsupportedRepresentation = true;
+                            }
+                        }
+                    }
+                    if ($unsupportedRepresentation) {
+                        $report(
+                            'representation.request',
+                            $contentPointer,
+                            count($requestContent) > 1
+                                ? 'The operation declares multiple request representations, or this representation requires an unsupported encoding.'
+                                : 'Request content type "' . $type . '" has no generated body encoder for its schema or encoding metadata.',
+                            'Use one supported representation with a string raw body or a multipart object of scalar and binary fields.',
+                            true,
+                        );
                     }
                 }
                 foreach ($operation->responses as $status => $response) {
@@ -226,42 +336,39 @@ final class PreflightValidator
                             $report('representation.response', Diagnostic::append($responsePointer . '/content', $type), 'The generated response mapper only selects application/json.', 'Use application/json or handle this representation outside the generated client.');
                         }
                     }
-                    $this->checkFeatures($this->nodeAt($raw, $responsePointer), $responsePointer, $report, false);
+                    $this->checkFeatures($this->nodeAt($raw, $responsePointer), $responsePointer, $report, false, $raw['components']['schemas'] ?? []);
                 }
                 if ($operation->requestBody !== null) {
                     $bodyPointer = $this->referencePointer($operationRaw['requestBody'] ?? [], $pointer . '/requestBody');
-                    $this->checkFeatures($this->nodeAt($raw, $bodyPointer), $bodyPointer, $report, false);
+                    $this->checkFeatures($this->nodeAt($raw, $bodyPointer), $bodyPointer, $report, false, $raw['components']['schemas'] ?? []);
                 }
                 if (is_array($operationRaw)) {
-                    $this->checkFeatures($operationRaw, $pointer, $report, false);
+                    $this->checkFeatures($operationRaw, $pointer, $report, false, $raw['components']['schemas'] ?? []);
                 }
             }
         }
     }
 
     /**
-     * @param array<string, string> $names
      * @param callable(string, string, string, string, bool=): void $report
      */
-    private function checkSchemaNames(string $name, Schema $schema, string $pointer, NamingStrategy $naming, array &$names, callable $report): void
+    private function checkSchemaNames(string $name, Schema $schema, string $pointer, NamingStrategy $naming, callable $report): void
     {
-        $generates = $schema->ref === null && (!empty($schema->enum) || $schema->type === 'object'
-            || $schema->properties !== [] || $schema->allOf !== [] || $schema->oneOf !== [] || $schema->anyOf !== [] || $schema->discriminator !== null);
-        if ($generates) {
-            $phpName = !empty($schema->enum) ? $naming->enumName($name) : $naming->className($name);
-            $key = strtolower($phpName);
-            if (isset($names[$key])) {
-                $report('name.schema-collision', $pointer, 'Schemas at ' . $names[$key] . ' and ' . $pointer . ' both normalize to PHP name "' . $phpName . '".', 'Rename the schema or change the naming configuration.', true);
-            }
-            $names[$key] = $pointer;
-        }
         $cases = [];
+        $enumValues = array_filter($schema->enum ?? [], static fn (mixed $value): bool => $value !== null);
+        if ($schema->enum !== null && $enumValues === []) {
+            $report('representation.enum', $pointer . '/enum', 'Generated backed enums require at least one non-null integer or string value.', 'Add a string or integer enum value.', true);
+        }
+        $backingType = $enumValues !== [] ? gettype(reset($enumValues)) : null;
         foreach ($schema->enum ?? [] as $index => $value) {
+            if ($value === null) {
+                continue;
+            }
             if (!is_int($value) && !is_string($value)) {
                 $report('representation.enum', $pointer . '/enum/' . $index, 'Generated backed enums require integer or string values.', 'Use a homogeneous integer or string enum.', true);
                 continue;
             }
-            if (gettype($value) !== gettype($schema->enum[0])) {
+            if (gettype($value) !== $backingType) {
                 $report('representation.enum', $pointer . '/enum/' . $index, 'Generated backed enums require one backing type.', 'Use a homogeneous integer or string enum.', true);
             }
             $case = $naming->enumCaseName((string) $value);
@@ -270,18 +377,13 @@ final class PreflightValidator
             }
             $cases[$case] = true;
         }
-        $properties = [];
         foreach ($schema->properties as $wire => $property) {
+            $wire = (string) $wire;
             $propertyPointer = Diagnostic::append($pointer . '/properties', $wire);
-            $phpName = $naming->propertyName($wire);
-            if (isset($properties[$phpName])) {
-                $report('name.property-collision', $propertyPointer, 'Properties both normalize to PHP name "$' . $phpName . '" in schema "' . $name . '".', 'Rename the properties or change propertyNaming.', true);
-            }
-            $properties[$phpName] = true;
             if ($property->ref === null && ($property->type === 'object' || $property->properties !== [])) {
-                $this->checkSchemaNames($naming->inlineSchemaName($name, $wire), $property, $propertyPointer, $naming, $names, $report);
+                $this->checkSchemaNames($naming->inlineSchemaName($name, $wire), $property, $propertyPointer, $naming, $report);
             } elseif ($property->items !== null && $property->items->ref === null && ($property->items->type === 'object' || $property->items->properties !== [])) {
-                $this->checkSchemaNames($naming->inlineSchemaName($name, $wire), $property->items, $propertyPointer . '/items', $naming, $names, $report);
+                $this->checkSchemaNames($naming->inlineSchemaName($name, $wire), $property->items, $propertyPointer . '/items', $naming, $report);
             }
         }
     }
@@ -291,17 +393,152 @@ final class PreflightValidator
      *
      * @param array<string, mixed> $node
      * @param callable(string, string, string, string, bool=): void $report
+     * @param array<string, mixed> $componentSchemas
      */
-    private function checkFeatures(array $node, string $pointer, callable $report, bool $schema = true): void
-    {
+    private function checkFeatures(
+        array $node,
+        string $pointer,
+        callable $report,
+        bool $schema = true,
+        array $componentSchemas = [],
+    ): void {
         if ($schema) {
+            $intersectionStatus = $this->scalarIntersectionStatus($node, $componentSchemas);
+            $objectIntersectionStatus = $intersectionStatus === 'unsupported'
+                ? $this->objectIntersectionStatus($node, $componentSchemas)
+                : 'unsupported';
+            $supportedIntersection = $intersectionStatus === 'supported' || $objectIntersectionStatus === 'supported';
+            if ($intersectionStatus === 'unsatisfiable' || $objectIntersectionStatus === 'unsatisfiable') {
+                $report(
+                    'schema.intersection-unsatisfiable',
+                    $pointer,
+                    'The schema intersection has no possible values.',
+                    'Make the intersected types, bounds, and enum values compatible.',
+                    true,
+                );
+            }
+            if ($objectIntersectionStatus === 'unsupported') {
+                $hasRefAssertions = false;
+                if (isset($node['$ref'])) {
+                    foreach (array_keys($node) as $keyword) {
+                        if ($keyword === '$ref' || in_array($keyword, Schema::REFERENCE_ANNOTATIONS, true)
+                            || str_starts_with((string) $keyword, 'x-')
+                        ) {
+                            continue;
+                        }
+                        $hasRefAssertions = true;
+                        break;
+                    }
+                }
+                $hasObjectComposition = isset($node['allOf']) || $hasRefAssertions;
+                if ($hasObjectComposition && $this->containsObjectComposition($node, $componentSchemas)) {
+                    $report(
+                        'feature.intersection',
+                        $pointer,
+                        'Object property constraints inside allOf cannot be combined faithfully.',
+                        'Use a supported named schema with the combined property constraints.',
+                        true,
+                    );
+                }
+            }
+            if (isset($node['$ref'])) {
+                foreach ($node as $keyword => $value) {
+                    if ($keyword === '$ref' || str_starts_with((string) $keyword, 'x-')
+                        || in_array($keyword, Schema::REFERENCE_ANNOTATIONS, true)
+                    ) {
+                        continue;
+                    }
+                    $report(
+                        'feature.ref-sibling',
+                        Diagnostic::append($pointer, (string) $keyword),
+                        'Schema $ref sibling "' . $keyword . '" is preserved but its conjunction with the referenced schema cannot be generated faithfully.',
+                        'Use a supported named schema with the combined constraints.',
+                        true,
+                    );
+                }
+            }
+            foreach ($supportedIntersection ? [] : ($node['allOf'] ?? []) as $index => $member) {
+                if (!is_array($member)) {
+                    continue;
+                }
+                $isReferenceSibling = $index === 1 && isset($node['allOf'][0]['$ref']);
+                if ($isReferenceSibling && isset($member['type']) && $member['type'] !== 'object') {
+                    $report(
+                        'feature.ref-sibling',
+                        $pointer . '/allOf/' . $index . '/type',
+                        'A schema $ref sibling type is preserved as an intersection but cannot be generated faithfully.',
+                        'Use a supported named schema with the combined constraints.',
+                        true,
+                    );
+                } elseif (isset($member['type']) && $member['type'] !== 'object') {
+                    $report(
+                        'feature.intersection',
+                        $pointer . '/allOf/' . $index . '/type',
+                        'Non-object allOf intersections are not represented faithfully by generated DTOs.',
+                        'Use a supported named schema with the combined constraints.',
+                        true,
+                    );
+                }
+                foreach (['enum', 'const', 'format', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength', 'pattern', 'minItems', 'maxItems', 'uniqueItems', 'nullable', 'oneOf', 'anyOf'] as $keyword) {
+                    if (array_key_exists($keyword, $member)) {
+                        $report(
+                            $isReferenceSibling ? 'feature.ref-sibling' : 'feature.intersection',
+                            $pointer . '/allOf/' . $index . '/' . $keyword,
+                            $isReferenceSibling
+                                ? 'Schema $ref sibling "' . $keyword . '" is preserved as an intersection but cannot be generated faithfully.'
+                                : 'Constraints inside allOf are not combined faithfully by generated DTOs.',
+                            'Use a supported named schema with the combined constraints.',
+                            true,
+                        );
+                    }
+                }
+            }
             foreach (['not', 'if', 'then', 'else', 'patternProperties', 'unevaluatedProperties', 'prefixItems', 'contains', 'dependentSchemas', 'dependentRequired'] as $keyword) {
                 if (array_key_exists($keyword, $node)) {
                     $report('feature.unsupported', $pointer . '/' . $keyword, 'Schema keyword "' . $keyword . '" is not enforced by generated DTOs.', 'Enforce it outside generated DTOs or simplify the schema.');
                 }
             }
-            if (is_array($node['type'] ?? null) && count(array_diff($node['type'], ['null'])) > 1) {
-                $report('feature.type-union', $pointer . '/type', 'Multiple non-null schema types are not represented faithfully.', 'Use supported compositions or one non-null type plus null.');
+            if (is_array($node['type'] ?? null)) {
+                $types = array_values(array_unique(array_diff($node['type'], ['null'])));
+                if (count($types) > 1 && in_array('object', $types, true) && in_array('array', $types, true)) {
+                    $report(
+                        'feature.type-union',
+                        $pointer . '/type',
+                        'The object and array schema types share PHP array representations and cannot be distinguished faithfully.',
+                        'Separate object and array values or choose one container type.',
+                        true,
+                    );
+                }
+                if (count($types) > 1 && (isset($node['enum']) || array_key_exists('const', $node))) {
+                    $report(
+                        'feature.type-union',
+                        $pointer . '/type',
+                        'Enums and const constraints on multiple schema types are not mapped faithfully.',
+                        'Use a single schema type or remove the enum/const constraint.',
+                        true,
+                    );
+                }
+                if (count($types) > 1 && in_array('object', $types, true)
+                    && (($node['properties'] ?? []) !== []
+                        || is_array($node['additionalProperties'] ?? null))
+                ) {
+                    $report(
+                        'feature.type-union',
+                        $pointer . '/type',
+                        'Object-specific property constraints in a type union cannot be hydrated and validated faithfully.',
+                        'Use a standalone object schema or remove the object-specific constraints.',
+                        true,
+                    );
+                }
+                if (count($types) > 1 && in_array($node['format'] ?? null, ['date', 'date-time', 'date-time-only'], true)) {
+                    $report(
+                        'feature.type-union',
+                        $pointer . '/type',
+                        'Date-formatted strings in a type union cannot be hydrated without coercing other union members.',
+                        'Remove the date format or split the schema into separate contracts.',
+                        true,
+                    );
+                }
             }
         }
         foreach ($node as $field => $value) {
@@ -310,21 +547,461 @@ final class PreflightValidator
             }
             $childPointer = Diagnostic::append($pointer, (string) $field);
             if (in_array($field, ['schema', 'items', 'additionalProperties'], true)) {
-                $this->checkFeatures($value, $childPointer, $report);
+                $this->checkFeatures($value, $childPointer, $report, true, $componentSchemas);
             } elseif (in_array($field, ['properties', 'allOf', 'oneOf', 'anyOf', 'content', 'responses', 'parameters', 'requestBody'], true)) {
                 if ($field === 'requestBody') {
-                    $this->checkFeatures($value, $childPointer, $report, false);
+                    $this->checkFeatures($value, $childPointer, $report, false, $componentSchemas);
                     continue;
                 }
                 foreach ($value as $key => $child) {
                     if (is_array($child)) {
-                        $this->checkFeatures($child, Diagnostic::append($childPointer, (string) $key), $report, in_array($field, ['properties', 'allOf', 'oneOf', 'anyOf'], true));
+                        $this->checkFeatures($child, Diagnostic::append($childPointer, (string) $key), $report, in_array($field, ['properties', 'allOf', 'oneOf', 'anyOf'], true), $componentSchemas);
                     }
                 }
             } elseif (!$schema && $field === 'callbacks') {
                 $report('feature.unsupported', $childPointer, 'Callbacks are not generated.', 'Implement callbacks separately.');
             }
         }
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $componentSchemas
+     *
+     * @return 'supported'|'unsupported'|'unsatisfiable'
+     */
+    private function scalarIntersectionStatus(array $node, array $componentSchemas): string
+    {
+        if (!isset($node['allOf']) && !isset($node['$ref'])) {
+            return 'unsupported';
+        }
+        $leaves = [];
+        if (!$this->collectScalarIntersectionLeaves($node, $componentSchemas, [], $leaves)) {
+            return 'unsupported';
+        }
+
+        $typeSet = null;
+        $enum = null;
+        $minLength = null;
+        $maxLength = null;
+        $minimum = null;
+        $maximum = null;
+        $exclusiveMinimum = false;
+        $exclusiveMaximum = false;
+        $multipleOf = null;
+        $formats = [];
+        $hasType = false;
+        $minItems = null;
+        $maxItems = null;
+        $itemSchemas = [];
+        $allowsNull = false;
+        foreach ($leaves as $leaf) {
+            $allowed = [
+                '$ref', 'allOf', ...Schema::REFERENCE_ANNOTATIONS, 'x-*',
+                'type', 'format', 'enum', 'const', 'minLength', 'maxLength', 'pattern',
+                'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
+                'minItems', 'maxItems', 'uniqueItems', 'items',
+            ];
+            foreach (array_keys($leaf) as $keyword) {
+                if (in_array($keyword, $allowed, true) || str_starts_with((string) $keyword, 'x-')) {
+                    continue;
+                }
+
+                return 'unsupported';
+            }
+            if (isset($leaf['type'])) {
+                $types = is_array($leaf['type']) ? $leaf['type'] : [$leaf['type']];
+                if ($types === [] || array_diff($types, ['string', 'integer', 'number', 'boolean', 'array', 'null']) !== []) {
+                    return 'unsupported';
+                }
+                $hasType = true;
+                $allowsNull = $allowsNull || in_array('null', $types, true) || ($leaf['nullable'] ?? false) === true;
+                if ($typeSet === null) {
+                    $typeSet = $types;
+                } else {
+                    $previousTypes = $typeSet;
+                    $typeSet = array_values(array_intersect($previousTypes, $types));
+                    if ($typeSet === [] && in_array('integer', $previousTypes, true) && in_array('number', $types, true)) {
+                        $typeSet = ['integer'];
+                    } elseif ($typeSet === [] && in_array('number', $previousTypes, true) && in_array('integer', $types, true)) {
+                        $typeSet = ['integer'];
+                    } elseif ($typeSet === []) {
+                        return 'unsatisfiable';
+                    }
+                }
+            }
+            $values = $leaf['enum'] ?? (array_key_exists('const', $leaf) ? [$leaf['const']] : null);
+            if ($values !== null) {
+                if (!is_array($values)) {
+                    return 'unsupported';
+                }
+                $enum = $enum === null
+                    ? array_values($values)
+                    : array_values(array_filter($enum, static fn (mixed $value): bool => in_array($value, $values, true)));
+                if ($enum === []) {
+                    return 'unsatisfiable';
+                }
+            }
+            if (isset($leaf['minLength'])) {
+                $minLength = max($minLength ?? $leaf['minLength'], $leaf['minLength']);
+            }
+            if (isset($leaf['maxLength'])) {
+                $maxLength = min($maxLength ?? $leaf['maxLength'], $leaf['maxLength']);
+            }
+            if (isset($leaf['minimum']) || (isset($leaf['exclusiveMinimum']) && !is_bool($leaf['exclusiveMinimum']))) {
+                $value = $leaf['minimum'] ?? $leaf['exclusiveMinimum'];
+                $exclusive = is_bool($leaf['exclusiveMinimum'] ?? null) ? $leaf['exclusiveMinimum'] : isset($leaf['exclusiveMinimum']);
+                if ($minimum === null || $value > $minimum || (($value <=> $minimum) === 0 && $exclusive)) {
+                    $minimum = $value;
+                    $exclusiveMinimum = $exclusive;
+                }
+            }
+            if (isset($leaf['maximum']) || (isset($leaf['exclusiveMaximum']) && !is_bool($leaf['exclusiveMaximum']))) {
+                $value = $leaf['maximum'] ?? $leaf['exclusiveMaximum'];
+                $exclusive = is_bool($leaf['exclusiveMaximum'] ?? null) ? $leaf['exclusiveMaximum'] : isset($leaf['exclusiveMaximum']);
+                if ($maximum === null || $value < $maximum || (($value <=> $maximum) === 0 && $exclusive)) {
+                    $maximum = $value;
+                    $exclusiveMaximum = $exclusive;
+                }
+            }
+            if (isset($leaf['multipleOf'])) {
+                if ($multipleOf === null) {
+                    $multipleOf = $leaf['multipleOf'];
+                } elseif (($multipleOf <=> $leaf['multipleOf']) !== 0) {
+                    if (!is_int($multipleOf) || !is_int($leaf['multipleOf'])
+                        || $multipleOf < 1 || $leaf['multipleOf'] < 1
+                    ) {
+                        return 'unsupported';
+                    }
+                    $gcd = $this->greatestCommonDivisor($multipleOf, $leaf['multipleOf']);
+                    $factor = intdiv($multipleOf, $gcd);
+                    if ($factor > intdiv(PHP_INT_MAX, $leaf['multipleOf'])) {
+                        return 'unsupported';
+                    }
+                    $multipleOf = $factor * $leaf['multipleOf'];
+                }
+            }
+            if (isset($leaf['format']) && !in_array($leaf['format'], $formats, true)) {
+                $formats[] = $leaf['format'];
+            }
+            if (isset($leaf['minItems'])) {
+                $minItems = max($minItems ?? $leaf['minItems'], $leaf['minItems']);
+            }
+            if (isset($leaf['maxItems'])) {
+                $maxItems = min($maxItems ?? $leaf['maxItems'], $leaf['maxItems']);
+            }
+            if (isset($leaf['items']) && is_array($leaf['items']) && $leaf['items'] !== []) {
+                $itemSchemas[] = $leaf['items'];
+            }
+        }
+        $nonNullTypes = array_values(array_filter($typeSet ?? [], static fn (mixed $type): bool => $type !== 'null'));
+        if (!$hasType || count($formats) > 1 || count($nonNullTypes) > 1
+            || ($nonNullTypes !== [] && $nonNullTypes[0] === 'array' && ($minLength !== null || $maxLength !== null || $minimum !== null || $maximum !== null || $enum !== null || $formats !== []))
+            || ($nonNullTypes !== [] && $nonNullTypes[0] !== 'array' && ($minItems !== null || $maxItems !== null || $itemSchemas !== []))
+        ) {
+            return 'unsupported';
+        }
+        if ($minLength !== null && $maxLength !== null && $minLength > $maxLength) {
+            return 'unsatisfiable';
+        }
+        if ($minimum !== null && $maximum !== null
+            && ($minimum > $maximum || (($minimum <=> $maximum) === 0 && ($exclusiveMinimum || $exclusiveMaximum)))
+        ) {
+            return 'unsatisfiable';
+        }
+        if ($minItems !== null && $maxItems !== null && $minItems > $maxItems) {
+            return 'unsatisfiable';
+        }
+        if ($enum !== null) {
+            $enum = array_values(array_filter(
+                $enum,
+                fn (mixed $value): bool => $this->enumValueSatisfiesConstraints(
+                    $value,
+                    $typeSet ?? [],
+                    $allowsNull,
+                    $minLength,
+                    $maxLength,
+                    $minimum,
+                    $maximum,
+                    $exclusiveMinimum,
+                    $exclusiveMaximum,
+                ),
+            ));
+            if ($enum === []) {
+                return 'unsatisfiable';
+            }
+        }
+        if ($itemSchemas !== []) {
+            $itemStatus = $this->scalarIntersectionStatus(['allOf' => $itemSchemas], $componentSchemas);
+            if ($itemStatus === 'unsupported') {
+                $itemStatus = $this->objectIntersectionStatus(['allOf' => $itemSchemas], $componentSchemas);
+            }
+            if ($itemStatus !== 'supported') {
+                return $itemStatus;
+            }
+        }
+
+        return 'supported';
+    }
+
+    private function greatestCommonDivisor(int $left, int $right): int
+    {
+        while ($right !== 0) {
+            [$left, $right] = [$right, $left % $right];
+        }
+
+        return $left;
+    }
+
+    /**
+     * @param list<mixed> $types
+     */
+    private function enumValueSatisfiesConstraints(
+        mixed $value,
+        array $types,
+        bool $allowsNull,
+        ?int $minLength,
+        ?int $maxLength,
+        int|float|null $minimum,
+        int|float|null $maximum,
+        bool $exclusiveMinimum,
+        bool $exclusiveMaximum,
+    ): bool {
+        if ($value === null) {
+            return $types === [] || in_array('null', $types, true) || $allowsNull;
+        }
+
+        $nonNullTypes = array_values(array_filter($types, static fn (mixed $type): bool => $type !== 'null'));
+        if ($nonNullTypes !== []) {
+            $matchesType = false;
+            foreach ($nonNullTypes as $type) {
+                $matchesType = $matchesType || match ($type) {
+                    'string' => is_string($value),
+                    'integer' => is_int($value),
+                    'number' => is_int($value) || is_float($value),
+                    'boolean' => is_bool($value),
+                    default => false,
+                };
+            }
+            if (!$matchesType) {
+                return false;
+            }
+        }
+
+        if (is_string($value)) {
+            $length = mb_strlen($value);
+            if (($minLength !== null && $length < $minLength) || ($maxLength !== null && $length > $maxLength)) {
+                return false;
+            }
+        }
+
+        if ((is_int($value) || is_float($value))
+            && (($minimum !== null && ($value < $minimum || ($exclusiveMinimum && ($value <=> $minimum) === 0)))
+                || ($maximum !== null && ($value > $maximum || ($exclusiveMaximum && ($value <=> $maximum) === 0))))
+        ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $componentSchemas
+     * @param array<string, true> $visited
+     *
+     * @return 'supported'|'unsupported'|'unsatisfiable'
+     */
+    private function objectIntersectionStatus(array $node, array $componentSchemas, array $visited = []): string
+    {
+        if (!isset($node['allOf']) && !isset($node['$ref'])) {
+            return 'unsupported';
+        }
+        $branches = [];
+        $resolvedRefs = [];
+        if (!$this->collectObjectIntersectionBranches($node, $componentSchemas, $visited, $branches, $resolvedRefs)) {
+            return 'unsupported';
+        }
+        $visited += array_fill_keys($resolvedRefs, true);
+
+        $propertySchemas = [];
+        foreach ($branches as $branch) {
+            foreach ($branch['properties'] ?? [] as $name => $property) {
+                if (!is_array($property)) {
+                    return 'unsupported';
+                }
+                $propertySchemas[$name][] = $property;
+            }
+        }
+        foreach ($propertySchemas as $schemas) {
+            if (count($schemas) < 2) {
+                continue;
+            }
+            $propertyIntersection = ['allOf' => $schemas];
+            $status = $this->scalarIntersectionStatus($propertyIntersection, $componentSchemas);
+            if ($status === 'unsupported') {
+                $status = $this->objectIntersectionStatus($propertyIntersection, $componentSchemas, $visited);
+            }
+            if ($status !== 'supported') {
+                return $status;
+            }
+        }
+
+        return 'supported';
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $componentSchemas
+     * @param array<string, true> $visited
+     * @param list<array<string, mixed>> $branches
+     * @param list<string> $resolvedRefs
+     */
+    private function collectObjectIntersectionBranches(
+        array $node,
+        array $componentSchemas,
+        array $visited,
+        array &$branches,
+        array &$resolvedRefs,
+    ): bool {
+        if (isset($node['$ref']) && is_string($node['$ref'])) {
+            $ref = $node['$ref'];
+            if (!str_starts_with($ref, '#/components/schemas/')) {
+                return false;
+            }
+            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($ref, strlen('#/components/schemas/'))));
+            if ($name === '' || isset($visited[$name]) || !isset($componentSchemas[$name]) || !is_array($componentSchemas[$name])) {
+                return false;
+            }
+            $resolvedRefs[] = $name;
+            $visited[$name] = true;
+            if (!$this->collectObjectIntersectionBranches($componentSchemas[$name], $componentSchemas, $visited, $branches, $resolvedRefs)) {
+                return false;
+            }
+            unset($node['$ref']);
+        }
+
+        if (isset($node['type']) && $node['type'] !== 'object') {
+            return false;
+        }
+        if (isset($node['properties']) && !is_array($node['properties'])) {
+            return false;
+        }
+        if (isset($node['required']) && !is_array($node['required'])) {
+            return false;
+        }
+        foreach (array_keys($node) as $keyword) {
+            if (in_array($keyword, [
+                'allOf', ...Schema::REFERENCE_ANNOTATIONS, 'x-*', 'type', 'properties', 'required',
+                'additionalProperties', 'discriminator',
+            ], true) || str_starts_with((string) $keyword, 'x-')) {
+                continue;
+            }
+
+            return false;
+        }
+        if (($node['additionalProperties'] ?? true) !== true) {
+            return false;
+        }
+        if (isset($node['allOf'])) {
+            if (!is_array($node['allOf'])) {
+                return false;
+            }
+            $base = $node;
+            unset($base['allOf']);
+            if (array_diff(array_keys($base), [...Schema::REFERENCE_ANNOTATIONS, 'x-*']) !== []) {
+                $branches[] = $base;
+            }
+            foreach ($node['allOf'] as $member) {
+                if (!is_array($member)
+                    || !$this->collectObjectIntersectionBranches($member, $componentSchemas, $visited, $branches, $resolvedRefs)
+                ) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        if (($node['type'] ?? null) === 'object' || ($node['properties'] ?? []) !== [] || ($node['required'] ?? []) !== []) {
+            $branches[] = $node;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $componentSchemas
+     * @param array<string, true> $visited
+     */
+    private function containsObjectComposition(array $node, array $componentSchemas, array $visited = []): bool
+    {
+        if (($node['type'] ?? null) === 'object' || isset($node['properties'])) {
+            return true;
+        }
+        $ref = $node['$ref'] ?? null;
+        if (is_string($ref) && str_starts_with($ref, '#/components/schemas/')) {
+            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($ref, strlen('#/components/schemas/'))));
+            if (!isset($visited[$name]) && isset($componentSchemas[$name]) && is_array($componentSchemas[$name])
+                && $this->containsObjectComposition($componentSchemas[$name], $componentSchemas, $visited + [$name => true])
+            ) {
+                return true;
+            }
+        }
+        foreach ($node['allOf'] ?? [] as $member) {
+            if (is_array($member) && $this->containsObjectComposition($member, $componentSchemas, $visited)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $componentSchemas
+     * @param array<string, true> $visited
+     * @param list<array<string, mixed>> $leaves
+     */
+    private function collectScalarIntersectionLeaves(array $node, array $componentSchemas, array $visited, array &$leaves): bool
+    {
+        if (isset($node['$ref']) && is_string($node['$ref'])) {
+            $ref = $node['$ref'];
+            if (!str_starts_with($ref, '#/components/schemas/')) {
+                return false;
+            }
+            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($ref, strlen('#/components/schemas/'))));
+            if ($name === '' || isset($visited[$name]) || !isset($componentSchemas[$name]) || !is_array($componentSchemas[$name])) {
+                return false;
+            }
+            $visited[$name] = true;
+            if (!$this->collectScalarIntersectionLeaves($componentSchemas[$name], $componentSchemas, $visited, $leaves)) {
+                return false;
+            }
+            unset($node['$ref']);
+        }
+        if (isset($node['allOf'])) {
+            if (!is_array($node['allOf'])) {
+                return false;
+            }
+            $base = $node;
+            unset($base['allOf']);
+            if (array_diff(array_keys($base), [...Schema::REFERENCE_ANNOTATIONS, 'x-*']) !== []) {
+                $leaves[] = $base;
+            }
+            foreach ($node['allOf'] as $member) {
+                if (!is_array($member) || !$this->collectScalarIntersectionLeaves($member, $componentSchemas, $visited, $leaves)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        if ($node !== []) {
+            $leaves[] = $node;
+        }
+
+        return true;
     }
 
     private function validNamespace(string $namespace): bool
@@ -338,6 +1015,32 @@ final class PreflightValidator
         $ref = $node['$ref'] ?? null;
 
         return is_string($ref) && str_starts_with($ref, '#/') ? rawurldecode(substr($ref, 1)) : $pointer;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $raw
+     *
+     * @return array<string, mixed>
+     */
+    private function resolveLocalSchema(array $schema, array $raw): array
+    {
+        $visited = [];
+        for ($depth = 0; $depth < 16; $depth++) {
+            $ref = $schema['$ref'] ?? null;
+            if (!is_string($ref) || !str_starts_with($ref, '#/') || isset($visited[$ref])) {
+                break;
+            }
+            $visited[$ref] = true;
+            $target = $this->nodeAt($raw, substr($ref, 1));
+            if ($target === []) {
+                break;
+            }
+            unset($schema['$ref']);
+            $schema = array_replace($target, $schema);
+        }
+
+        return $schema;
     }
 
     /**

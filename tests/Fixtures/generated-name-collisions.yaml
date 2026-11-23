@@ -1,0 +1,147 @@
+openapi: "3.0.0"
+info:
+  title: Generated Name Collisions
+  version: "1.0.0"
+paths:
+  /conditions:
+    get:
+      operationId: getConditions
+      responses:
+        "200":
+          description: A repository ruleset condition schema
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/repository-ruleset-conditions"
+  /state:
+    post:
+      operationId: echoState
+      parameters:
+        - in: query
+          name: state
+          required: true
+          schema:
+            $ref: "#/components/schemas/state-name"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StateRequest"
+      responses:
+        "200":
+          description: A colliding enum name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/state-name"
+components:
+  schemas:
+    Reaction:
+      type: object
+      properties:
+        +1:
+          type: string
+        -1:
+          type: string
+    repository-ruleset:
+      type: object
+      properties:
+        conditions:
+          type: object
+          properties:
+            ref_name:
+              type: string
+    repository-ruleset-conditions:
+      type: object
+      properties:
+        separate:
+          type: string
+    BaseReaction:
+      type: object
+      properties:
+        +1:
+          type: string
+    ExtendedReaction:
+      allOf:
+        - $ref: "#/components/schemas/BaseReaction"
+        - type: object
+          properties:
+            -1:
+              type: string
+    InlineRoot:
+      type: object
+      properties:
+        child:
+          type: object
+          properties:
+            inline:
+              type: string
+    InlineRootChild:
+      type: object
+      properties:
+        named:
+          type: string
+    string:
+      type: object
+      properties:
+        this:
+          type: string
+        this_:
+          type: string
+    string_:
+      type: object
+    state-name:
+      type: string
+      enum: [ready, sent]
+    state_name:
+      type: string
+      enum: [draft, queued]
+    StateRequest:
+      type: object
+      properties:
+        state:
+          $ref: "#/components/schemas/state_name"
+    ItemHolder:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/item-name"
+              - $ref: "#/components/schemas/item_name"
+            discriminator:
+              propertyName: kind
+              mapping:
+                first: "#/components/schemas/item-name"
+                second: "#/components/schemas/item_name"
+    NullableItemHolder:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/item-name"
+              - $ref: "#/components/schemas/item_name"
+            discriminator:
+              propertyName: kind
+              mapping:
+                first: "#/components/schemas/item-name"
+                second: "#/components/schemas/item_name"
+    item-name:
+      type: object
+      properties:
+        kind:
+          type: string
+        firstValue:
+          type: string
+    item_name:
+      type: object
+      properties:
+        kind:
+          type: string
+        secondValue:
+          type: string

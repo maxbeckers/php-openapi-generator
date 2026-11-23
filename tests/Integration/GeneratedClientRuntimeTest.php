@@ -133,6 +133,67 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     #[DataProvider('adapters')]
+    public function testRawAndMultipartRequestBodiesAreEncodedForEveryAdapter(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'request-representations.yaml');
+        $client = $this->instantiateClient($adapter);
+
+        $this->queueResponse(204, [], '');
+        $markdown = "# Binary-safe markdown\n\x00";
+        $client->uploadRawMarkdown($markdown);
+        self::assertSame('text/markdown', $this->requests[0]['headers']['content-type'] ?? null);
+        self::assertSame($markdown, $this->requests[0]['body']);
+
+        $this->queueResponse(204, [], '');
+        $binary = "\x00\xFF\x10\x80";
+        $client->uploadBinary($binary);
+        self::assertSame('application/octet-stream', $this->requests[1]['headers']['content-type'] ?? null);
+        self::assertSame($binary, $this->requests[1]['body']);
+
+        $this->queueResponse(204, [], '');
+        $upload = ($this->model('MultipartUpload'))::fromArray([
+            'file' => $binary,
+            'purpose' => 'fine-tune',
+            'labels' => ['training', 'private'],
+        ]);
+        $client->uploadMultipart($upload);
+
+        $request = $this->requests[2];
+        self::assertMatchesRegularExpression('/^multipart\\/form-data; boundary=([-A-Za-z0-9]+)$/', $request['headers']['content-type'] ?? '');
+        self::assertStringContainsString('Content-Disposition: form-data; name="file"; filename="file"', $request['body']);
+        self::assertStringContainsString("Content-Type: application/pdf\r\n\r\n" . $binary . "\r\n", $request['body']);
+        self::assertStringContainsString("Content-Disposition: form-data; name=\"purpose\"\r\nContent-Type: text/plain\r\n\r\nfine-tune\r\n", $request['body']);
+        self::assertStringContainsString("Content-Disposition: form-data; name=\"labels\"\r\nContent-Type: text/plain\r\n\r\ntraining\r\n", $request['body']);
+        self::assertStringContainsString("Content-Disposition: form-data; name=\"labels\"\r\nContent-Type: text/plain\r\n\r\nprivate\r\n", $request['body']);
+        self::assertStringNotContainsString('name="note"', $request['body']);
+        self::assertStringEndsWith('--' . explode('=', $request['headers']['content-type'])[1] . "--\r\n", $request['body']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testScalarTypeUnionsWorkForParametersRequestsAndResponses(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'type-unions.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Union');
+        $this->queueResponse(200, self::JSON, '12');
+
+        self::assertSame(12, $client->echoUnion(3, 'request'));
+        self::assertSame('"request"', $this->requests[0]['body']);
+        self::assertStringContainsString('selector=3', $this->requests[0]['url']);
+
+        $this->queueResponse(200, self::JSON, '"response"');
+        self::assertSame('response', $client->echoUnion('three', 12));
+        self::assertSame('12', $this->requests[1]['body']);
+
+        $this->queueResponse(200, self::JSON, '[]');
+        try {
+            $client->echoUnion('three', 'request');
+            self::fail('Responses outside the declared type union must be rejected.');
+        } catch (\UnexpectedValueException) {
+            self::assertTrue(true);
+        }
+    }
+
+    #[DataProvider('adapters')]
     public function testSuccessResponsesAreHydratedByStatusCode(HttpClientAdapter $adapter): void
     {
         $client = $this->createClient($adapter);
@@ -558,7 +619,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         return match ($adapter) {
             HttpClientAdapter::SymfonyHttpClient => new $clientClass($this->symfonyClient(), self::BASE_URL, ...$extra),
             HttpClientAdapter::Guzzle => new $clientClass($this->guzzleClient(), self::BASE_URL, ...$extra),
-            HttpClientAdapter::Psr18 => $api === 'Widgets'
+            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union'], true)
                 ? new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), new HttpFactory(), ...$extra)
                 : new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), ...$extra),
         };
@@ -670,12 +731,13 @@ final class GeneratedClientRuntimeTest extends TestCase
         ValidationStrategy $strategy,
         bool $typedErrors = false,
         bool $generateSecuritySchemes = true,
+        string $fixture = 'client-runtime.yaml',
     ): void {
         $this->namespace = 'Generated\\ClientRuntime' . bin2hex(random_bytes(6));
         $validate = $strategy !== ValidationStrategy::None;
 
         $config = new GeneratorConfig();
-        $config->specFile = 'client-runtime.yaml';
+        $config->specFile = $fixture;
         $config->modelNamespace = $this->namespace . '\\Model';
         $config->modelOutputDir = 'Model';
         $config->apiNamespace = $this->namespace . '\\Api';

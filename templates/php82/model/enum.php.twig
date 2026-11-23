@@ -9,7 +9,7 @@ namespace {{ schema.namespace }};
 
 {% if schema.schema.description is not null or schema.schema.deprecated %}
 /**
-{% if schema.schema.description is not null %} * {{ schema.schema.description|raw }}
+{% if schema.schema.description is not null %} * {{ schema.schema.description|php_doc|raw }}
 {% endif %}{% if schema.schema.deprecated %} * @deprecated
 {% endif %}
  */
@@ -20,8 +20,13 @@ enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
     case {{ case.caseName }} = {% if isIntEnum %}{{ case.value }}{% else %}{{ case.value|php_export }}{% endif %};
 {% endfor %}
 
-    public static function fromArray(mixed $value): {{ config.enumUnknownDefault.value == 'throw' ? schema.className : '?' ~ schema.className }}
+    public static function fromArray(mixed $value): {{ config.enumUnknownDefault.value == 'throw' and not schema.schema.nullable ? schema.className : '?' ~ schema.className }}
     {
+{% if schema.schema.nullable %}
+        if ($value === null) {
+            return null;
+        }
+{% endif %}
 {% if isIntEnum %}
         if (!is_int($value) && !is_string($value)) {
 {% if config.enumUnknownDefault.value == 'throw' %}

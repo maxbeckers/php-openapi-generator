@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Unit\Generator;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyNaming;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class NamingStrategyTest extends TestCase
@@ -61,6 +62,165 @@ class NamingStrategyTest extends TestCase
         self::assertSame('class_', $naming->propertyName('class'));
         self::assertSame('list_', $naming->propertyName('list'));
         self::assertSame('match_', $naming->propertyName('match'));
+    }
+
+    public function testCollisionDisambiguationIsOrderIndependentAndAvoidsGeneratedNames(): void
+    {
+        $naming = $this->makeNaming(PropertyNaming::CamelCase);
+        $generatedCandidate = 'Generated__' . substr(hash('sha256', 'first'), 0, 8);
+        $candidates = [
+            'first' => 'Generated',
+            'second' => 'Generated',
+            'already-generated' => $generatedCandidate,
+        ];
+
+        $resolved = $naming->makeUniqueNames($candidates, true);
+        $reversed = $naming->makeUniqueNames(array_reverse($candidates, true), true);
+        ksort($resolved);
+        ksort($reversed);
+
+        self::assertSame($resolved, $reversed);
+        self::assertCount(3, array_unique(array_map('strtolower', $resolved)));
+    }
+
+    public function testPropertyCollisionNamesAreStableForEveryNamingMode(): void
+    {
+        foreach (PropertyNaming::cases() as $mode) {
+            $naming = $this->makeNaming($mode);
+            $wireNames = ['+1', '-1', 'class', 'class_', 'this', 'this_', 'unchanged'];
+            $resolved = $naming->propertyNames($wireNames);
+            $reversed = $naming->propertyNames(array_reverse($wireNames));
+            ksort($resolved);
+            ksort($reversed);
+            self::assertSame($resolved, $reversed);
+            self::assertCount(count($wireNames), array_unique($resolved));
+            self::assertSame('unchanged', $resolved['unchanged']);
+            self::assertNotContains('this', $resolved);
+        }
+    }
+
+    public function testReservedTypeNamesAreEscapedBeforeDisambiguation(): void
+    {
+        $naming = $this->makeNaming(PropertyNaming::CamelCase);
+        self::assertSame('String_', $naming->className('string'));
+        self::assertSame('Self_', $naming->enumName('self'));
+        self::assertSame('ObjectInterface', $naming->interfaceName('object'));
+        self::assertSame('this_', $naming->propertyName('this'));
+    }
+
+    public function testReadableCollisionNamesFollowPropertyCasing(): void
+    {
+        $names = ['+1', '-1', 'record-id', 'record_id', 'class', 'class_'];
+        $camel = $this->makeNaming(PropertyNaming::CamelCase)->propertyNames($names);
+        self::assertSame('plus1', $camel['+1']);
+        self::assertSame('minus1', $camel['-1']);
+        self::assertSame('recordIdHyphenated', $camel['record-id']);
+        self::assertSame('recordIdUnderscored', $camel['record_id']);
+        self::assertSame('classReserved', $camel['class']);
+        self::assertSame('classUnderscored', $camel['class_']);
+        $snake = $this->makeNaming(PropertyNaming::SnakeCase)->propertyNames(['record-id', 'record_id']);
+        self::assertSame('record_id_hyphenated', $snake['record-id']);
+        self::assertSame('record_id_underscored', $snake['record_id']);
+    }
+
+    public function testReadableAlternativesDoNotRenameAnExistingOrdinaryName(): void
+    {
+        $names = $this->makeNaming(PropertyNaming::CamelCase)->propertyNames(['+1', '-1', 'plus1', 'record-id', 'record_id', 'recordIdHyphenated']);
+        self::assertSame('plus1', $names['plus1']);
+        self::assertSame('recordIdHyphenated', $names['recordIdHyphenated']);
+        self::assertCount(count($names), array_unique($names));
+    }
+
+    public function testHashesAreUsedOnlyAfterReadableAlternativesAreExhausted(): void
+    {
+        $naming = $this->makeNaming(PropertyNaming::CamelCase);
+        $names = $naming->propertyNames(['!!!', '???']);
+        self::assertSame('bangBangBang', $names['!!!']);
+        self::assertSame('questionQuestionQuestion', $names['???']);
+        $names = $naming->propertyNames([':', ';']);
+        self::assertSame('value__' . substr(hash('sha256', ':'), 0, 8), $names[':']);
+        self::assertSame('value__' . substr(hash('sha256', ';'), 0, 8), $names[';']);
+    }
+
+    public function testExactOverridesHavePriorityOverAutomaticNames(): void
+    {
+        $names = $this->makeNaming(PropertyNaming::CamelCase)->propertyNames(
+            ['record-id', 'record_id', 'externalRecordId'],
+            ['record-id' => 'externalRecordId', 'record_id' => 'databaseRecordId'],
+        );
+        self::assertSame('externalRecordId', $names['record-id']);
+        self::assertSame('databaseRecordId', $names['record_id']);
+        self::assertNotSame('externalRecordId', $names['externalRecordId']);
+    }
+
+    public function testConflictingOverridesAreRejected(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Conflicting x-php-name');
+        $this->makeNaming(PropertyNaming::CamelCase)->propertyNames(['a', 'b'], ['a' => 'same', 'b' => 'same']);
+    }
+
+    #[DataProvider('invalidOverrides')]
+    public function testInvalidOverrideIsRejected(mixed $name, bool $className): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->makeNaming(PropertyNaming::CamelCase)->validateOverride($name, $className);
+    }
+
+    /** @return iterable<string, array{mixed, bool}> */
+    public static function invalidOverrides(): iterable
+    {
+        yield 'punctuation' => ['not-a-php-name', false];
+        yield 'empty' => ['', false];
+        yield 'wrong type' => [42, false];
+        yield 'null' => [null, true];
+        yield 'this property' => ['this', false];
+        yield 'reserved keyword' => ['class', true];
+        yield 'reserved type' => ['string', true];
+        yield 'magic constant' => ['__CLASS__', true];
+        yield 'property magic constant' => ['__PROPERTY__', true];
+        yield 'compiler halt' => ['__halt_compiler', true];
+    }
+
+    public function testCaseOnlyClassCollisionsUseReadableNames(): void
+    {
+        $naming = $this->makeNaming(PropertyNaming::CamelCase);
+        $names = $naming->makeUniqueNames(['User' => 'User', 'user' => 'User', 'USER' => 'USER'], true);
+        self::assertSame('UserMixedCase', $names['User']);
+        self::assertSame('UserLowercase', $names['user']);
+        self::assertSame('USERUppercase', $names['USER']);
+    }
+
+    public function testHashFallbackExtendsWhenTheShortHashIsAlreadyOccupied(): void
+    {
+        $naming = $this->makeNaming(PropertyNaming::CamelCase);
+        $hash = hash('sha256', ':');
+        $existing = 'Value__' . substr($hash, 0, 8);
+        $names = $naming->makeUniqueNames([':' => 'Value', ';' => 'Value', 'existing' => $existing], true);
+        self::assertSame($existing, $names['existing']);
+        self::assertSame('Value__' . substr($hash, 0, 16), $names[':']);
+    }
+
+    public function testPunctuationUnicodeAndEmptyNamesStayValidAndUnique(): void
+    {
+        foreach (PropertyNaming::cases() as $mode) {
+            $names = $this->makeNaming($mode)->propertyNames(['', ':', ';', "\xc3\xa9", "\xc3\xb6", 'a-b', 'a--b', 'a_b', '123']);
+            self::assertCount(count($names), array_unique($names));
+            foreach ($names as $name) {
+                self::assertMatchesRegularExpression('/^[a-zA-Z_][a-zA-Z0-9_]*$/D', $name);
+            }
+        }
+    }
+
+    public function testSymbolClassAlternativesPreserveConfiguredEnumSuffix(): void
+    {
+        $config = new GeneratorConfig();
+        $config->classPrefix = 'Api';
+        $config->classSuffix = 'Dto';
+        $config->enumSuffix = 'Enum';
+        $naming = new NamingStrategy($config);
+        $names = $naming->makeUniqueNames(['+1' => $naming->enumName('+1'), '-1' => $naming->enumName('-1')], true);
+        self::assertSame(['ApiPlus1Enum', 'ApiMinus1Enum'], array_values($names));
     }
 
     // -------------------------------------------------------------------------

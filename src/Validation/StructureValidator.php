@@ -55,7 +55,9 @@ final class StructureValidator
                 $this->error($diagnostics, Diagnostic::append($pointer, '$ref'), 'Expected a non-empty reference string.', $document, $source);
             }
 
-            return;
+            if (count($node) === 1) {
+                return;
+            }
         }
 
         $strings = ['description', 'summary'];
@@ -108,6 +110,17 @@ final class StructureValidator
                 $maps = ['content' => 'media'];
                 break;
             case 'media':
+                $objects = ['schema' => 'schema'];
+                $maps = ['encoding' => 'encoding'];
+                break;
+            case 'encoding':
+                $strings = ['contentType', 'style'];
+                $booleans = ['explode', 'allowReserved'];
+                $maps = ['headers' => 'header'];
+                break;
+            case 'header':
+                $strings = ['description', 'style'];
+                $booleans = ['required', 'deprecated', 'explode'];
                 $objects = ['schema' => 'schema'];
                 break;
             case 'scheme':

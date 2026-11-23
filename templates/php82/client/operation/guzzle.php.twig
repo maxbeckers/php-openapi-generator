@@ -1,9 +1,45 @@
         $options = [];
 {% if op.requestBodyType is not null and op.requestBodyRequired %}
-        $options[RequestOptions::JSON] = $body->toRequestArray();
+{% if op.requestBodyEncoding == 'json' %}
+        $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression() }};
+{% if op.requestBodyContentType != 'application/json' %}
+        $headers = isset($headers) ? $headers : [];
+        $headers['Content-Type'] = {{ (op.requestBodyContentType ?? 'application/json')|php_export|raw }};
+        $options[RequestOptions::HEADERS] = $headers;
+{% endif %}
+{% elseif op.requestBodyEncoding == 'raw' %}
+        $options[RequestOptions::BODY] = {{ op.requestBodyWireExpression() }};
+        $headers = isset($headers) ? $headers : [];
+        $headers['Content-Type'] = {{ op.requestBodyContentType|php_export|raw }};
+        $options[RequestOptions::HEADERS] = $headers;
+{% elseif op.requestBodyEncoding == 'multipart' %}
+        $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export|raw }});
+        $options[RequestOptions::BODY] = $encodedBody['body'];
+        $headers = isset($headers) ? $headers : [];
+        $headers['Content-Type'] = $encodedBody['contentType'];
+        $options[RequestOptions::HEADERS] = $headers;
+{% endif %}
 {% elseif op.requestBodyType is not null %}
         if ($body !== null) {
-            $options[RequestOptions::JSON] = $body->toRequestArray();
+{% if op.requestBodyEncoding == 'json' %}
+            $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression() }};
+{% if op.requestBodyContentType != 'application/json' %}
+            $headers = isset($headers) ? $headers : [];
+            $headers['Content-Type'] = {{ (op.requestBodyContentType ?? 'application/json')|php_export|raw }};
+            $options[RequestOptions::HEADERS] = $headers;
+{% endif %}
+{% elseif op.requestBodyEncoding == 'raw' %}
+            $options[RequestOptions::BODY] = {{ op.requestBodyWireExpression() }};
+            $headers = isset($headers) ? $headers : [];
+            $headers['Content-Type'] = {{ op.requestBodyContentType|php_export|raw }};
+            $options[RequestOptions::HEADERS] = $headers;
+{% elseif op.requestBodyEncoding == 'multipart' %}
+            $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export|raw }});
+            $options[RequestOptions::BODY] = $encodedBody['body'];
+            $headers = isset($headers) ? $headers : [];
+            $headers['Content-Type'] = $encodedBody['contentType'];
+            $options[RequestOptions::HEADERS] = $headers;
+{% endif %}
         }
 {% endif %}
 {% if hasHeaders %}
