@@ -51,7 +51,7 @@ readonly class OpenApiService
      * @param string $configDir absolute directory containing the config file
      *                          (used to resolve relative paths in the config)
      */
-    public function generate(GeneratorConfig $config, string $configDir): DiagnosticBag
+    public function generate(GeneratorConfig $config, string $configDir, bool $adopt = false): DiagnosticBag
     {
         $diagnostics = new DiagnosticBag();
         $files = $this->prepare($config, $configDir, $diagnostics);
@@ -59,7 +59,7 @@ readonly class OpenApiService
             throw new ValidationException($diagnostics);
         }
         $outputDir = $this->resolvePath($config->outputDir, $configDir);
-        $this->fileWriter->writeAll($outputDir, $files);
+        $this->fileWriter->writeAll($outputDir, $files, $adopt);
 
         return $diagnostics;
     }
@@ -74,6 +74,20 @@ readonly class OpenApiService
         $this->prepare($config, $configDir, $diagnostics);
 
         return $diagnostics;
+    }
+
+    /**
+     * @return array{DiagnosticBag, list<string>}
+     */
+    public function check(GeneratorConfig $config, string $configDir): array
+    {
+        $diagnostics = new DiagnosticBag();
+        $files = $this->prepare($config, $configDir, $diagnostics);
+        if ($diagnostics->hasErrors()) {
+            return [$diagnostics, []];
+        }
+
+        return [$diagnostics, $this->fileWriter->check($this->resolvePath($config->outputDir, $configDir), $files)];
     }
 
     /** @return array<string, string> */
@@ -288,7 +302,7 @@ readonly class OpenApiService
     }
 
     /**
-     * Remove all generated files in the configured output directory.
+     * Remove owned, unmodified generated files in the configured output directory.
      */
     public function clean(GeneratorConfig $config, string $configDir): void
     {

@@ -216,6 +216,9 @@ final class GenerationSnapshotTest extends TestCase
                 continue;
             }
             $relativePath = substr($file->getPathname(), strlen(rtrim($directory, '/\\')) + 1);
+            if ($relativePath === \MaxBeckers\OpenApiGenerator\FileWriter\FileWriter::MANIFEST) {
+                continue;
+            }
             $content = file_get_contents($file->getPathname());
             self::assertNotFalse($content);
             $files[str_replace('\\', '/', $relativePath)] = self::normalizeGenerationMetadata($content);

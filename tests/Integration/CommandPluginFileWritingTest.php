@@ -13,7 +13,12 @@ use MaxBeckers\OpenApiGenerator\Command\CleanCommand;
 use MaxBeckers\OpenApiGenerator\Command\GenerateCommand;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\ConfigFileLoader;
+use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Plugin\ComposerPlugin;
+use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionContext;
+use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionPluginInterface;
+use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionResult;
+use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -112,13 +117,15 @@ final class CommandPluginFileWritingTest extends TestCase
         $this->writeConfig();
         $outputDir = $this->tempDir . DIRECTORY_SEPARATOR . 'generated';
         self::assertTrue(mkdir($outputDir . DIRECTORY_SEPARATOR . 'nested', 0777, true));
-        file_put_contents($outputDir . DIRECTORY_SEPARATOR . 'nested' . DIRECTORY_SEPARATOR . 'generated.php', 'generated');
+        (new FileWriter())->writeAll($outputDir, ['nested/generated.php' => 'generated']);
+        file_put_contents($outputDir . DIRECTORY_SEPARATOR . 'nested' . DIRECTORY_SEPARATOR . 'notes.txt', 'user data');
         $outsideFile = $this->tempDir . DIRECTORY_SEPARATOR . 'keep.txt';
         file_put_contents($outsideFile, 'keep');
 
         $tester = new CommandTester(new CleanCommand());
         self::assertSame(Command::SUCCESS, $tester->execute(['--config' => $this->configPath()]));
         self::assertFileDoesNotExist($outputDir . DIRECTORY_SEPARATOR . 'nested' . DIRECTORY_SEPARATOR . 'generated.php');
+        self::assertFileExists($outputDir . DIRECTORY_SEPARATOR . 'nested' . DIRECTORY_SEPARATOR . 'notes.txt');
         self::assertFileExists($outsideFile);
 
         self::assertSame(Command::SUCCESS, $tester->execute(['--config' => $this->configPath()]));
@@ -162,6 +169,211 @@ final class CommandPluginFileWritingTest extends TestCase
 
         self::assertSame('second', file_get_contents($outputDir . DIRECTORY_SEPARATOR . 'nested' . DIRECTORY_SEPARATOR . 'Model.php'));
         self::assertFileExists($staleFile);
+    }
+
+    public function testUnownedFilesRequireExplicitAdoption(): void
+    {
+        $outputDir = $this->tempDir . DIRECTORY_SEPARATOR . 'output';
+        self::assertTrue(mkdir($outputDir));
+        $path = $outputDir . DIRECTORY_SEPARATOR . 'model.php';
+        file_put_contents($path, 'user data');
+        $writer = new FileWriter();
+
+        try {
+            $writer->writeAll($outputDir, ['other.php' => 'other', 'model.php' => 'generated']);
+            self::fail('Unowned collision should fail.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('unowned file', $e->getMessage());
+        }
+        self::assertSame('user data', file_get_contents($path));
+        self::assertFileDoesNotExist($outputDir . DIRECTORY_SEPARATOR . 'other.php');
+
+        $writer->clean($outputDir);
+        self::assertFileExists($path);
+        $writer->writeAll($outputDir, ['model.php' => 'generated'], true);
+        self::assertSame('generated', file_get_contents($path));
+        $writer->clean($outputDir);
+        self::assertFileDoesNotExist($path);
+    }
+
+    public function testModifiedOwnedFilesAreProtectedFromGenerateAndClean(): void
+    {
+        $outputDir = $this->tempDir . DIRECTORY_SEPARATOR . 'output';
+        $writer = new FileWriter();
+        $writer->writeAll($outputDir, ['model.php' => 'generated']);
+        $path = $outputDir . DIRECTORY_SEPARATOR . 'model.php';
+        file_put_contents($path, 'modified');
+
+        foreach ([
+            static fn () => $writer->writeAll($outputDir, ['model.php' => 'new'], true),
+            static fn () => $writer->clean($outputDir),
+        ] as $action) {
+            try {
+                $action();
+                self::fail('Modified generated file should be protected.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('modified generated file', $e->getMessage());
+            }
+            self::assertSame('modified', file_get_contents($path));
+        }
+    }
+
+    public function testGenerateCommandAdoptsOnlyWithExplicitOption(): void
+    {
+        $this->writeConfig();
+        $path = $this->tempDir . DIRECTORY_SEPARATOR . 'generated' . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Order.php';
+        self::assertTrue(mkdir(dirname($path), 0777, true));
+        file_put_contents($path, 'existing');
+        $tester = new CommandTester(new GenerateCommand());
+        self::assertSame(Command::FAILURE, $tester->execute(['--config' => $this->configPath()]));
+        self::assertSame('existing', file_get_contents($path));
+        self::assertSame(Command::SUCCESS, $tester->execute(['--config' => $this->configPath(), '--adopt' => true]));
+        self::assertStringContainsString('class Order', (string) file_get_contents($path));
+    }
+
+    public function testCheckIsReadOnlyAndReportsMissingChangedAndStaleOwnedFiles(): void
+    {
+        $this->writeConfig();
+        $tester = new CommandTester(new GenerateCommand());
+        $options = ['--config' => $this->configPath()];
+        self::assertSame(Command::FAILURE, $tester->execute($options + ['--check' => true]));
+        self::assertStringContainsString('Missing: ', $tester->getDisplay());
+        $directory = $this->tempDir . DIRECTORY_SEPARATOR . 'generated';
+        self::assertDirectoryDoesNotExist($directory);
+
+        self::assertSame(Command::SUCCESS, $tester->execute($options));
+        $manifest = $directory . DIRECTORY_SEPARATOR . FileWriter::MANIFEST;
+        $before = file_get_contents($manifest);
+        $model = $directory . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Order.php';
+        $original = file_get_contents($model);
+        self::assertNotFalse($original);
+        self::assertSame(Command::SUCCESS, $tester->execute($options + ['--check' => true]));
+        self::assertSame($before, file_get_contents($manifest));
+        self::assertSame($original, file_get_contents($model));
+
+        file_put_contents($model, $original . "// modified\n");
+        self::assertSame(Command::FAILURE, $tester->execute($options + ['--check' => true]));
+        self::assertStringContainsString('Changed: Model/Order.php', $tester->getDisplay());
+        self::assertStringContainsString('Modified since generation: Model/Order.php', $tester->getDisplay());
+        self::assertSame($original . "// modified\n", file_get_contents($model));
+        self::assertSame($before, file_get_contents($manifest));
+        self::assertSame(Command::INVALID, $tester->execute($options + ['--check' => true, '--adopt' => true]));
+    }
+
+    public function testCheckIgnoresOnlyTimestampAndReportsStaleAndUnownedPaths(): void
+    {
+        $outputDir = $this->tempDir . DIRECTORY_SEPARATOR . 'output';
+        $writer = new FileWriter();
+        $original = " * @generated by maxbeckers/php-openapi-generator 1.0 (2026-01-01T00:00:00+00:00)\n";
+        $later = " * @generated by maxbeckers/php-openapi-generator 1.0 (2026-01-02T00:00:00+00:00)\n";
+        $writer->writeAll($outputDir, ['model.php' => $original, 'stale.php' => 'stale']);
+        file_put_contents($outputDir . DIRECTORY_SEPARATOR . 'user.php', 'user');
+        self::assertSame(
+            ['Stale owned path: stale.php', 'Unowned: user.php'],
+            $writer->check($outputDir, ['model.php' => $later, 'user.php' => 'user']),
+        );
+        self::assertSame(
+            ['Changed: model.php', 'Stale owned path: stale.php'],
+            $writer->check($outputDir, ['model.php' => str_replace('1.0', '2.0', $later)]),
+        );
+    }
+
+    public function testInvalidManifestPreventsCleanupAndGeneration(): void
+    {
+        $outputDir = $this->tempDir . DIRECTORY_SEPARATOR . 'output';
+        self::assertTrue(mkdir($outputDir));
+        file_put_contents($outputDir . DIRECTORY_SEPARATOR . FileWriter::MANIFEST, '{bad');
+        file_put_contents($outputDir . DIRECTORY_SEPARATOR . 'user.php', 'user');
+        $writer = new FileWriter();
+        foreach ([
+            static fn () => $writer->clean($outputDir),
+            static fn () => $writer->writeAll($outputDir, ['other.php' => 'other']),
+            static fn () => $writer->check($outputDir, ['other.php' => 'other']),
+        ] as $action) {
+            try {
+                $action();
+                self::fail('Invalid ownership manifest should fail.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('Invalid ownership manifest', $e->getMessage());
+            }
+        }
+        self::assertFileExists($outputDir . DIRECTORY_SEPARATOR . 'user.php');
+        self::assertFileDoesNotExist($outputDir . DIRECTORY_SEPARATOR . 'other.php');
+    }
+
+    public function testCheckExecutesPluginsWithoutCreatingOutput(): void
+    {
+        $this->writeConfig();
+        $config = (new ConfigFileLoader())->load($this->configPath());
+        $called = false;
+        $config->addPropertyPlugin(new class ($called) implements PropertyExtensionPluginInterface {
+            public function __construct(private bool &$called)
+            {
+            }
+
+            public function process(PropertyExtensionContext $context): ?PropertyExtensionResult
+            {
+                $this->called = true;
+
+                return null;
+            }
+        });
+        [$diagnostics, $differences] = (new OpenApiService(new OpenApiLoader(), new FileWriter()))->check($config, $this->tempDir);
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertTrue($called);
+        self::assertNotEmpty($differences);
+        self::assertDirectoryDoesNotExist($this->tempDir . DIRECTORY_SEPARATOR . 'generated');
+    }
+
+    public function testComposerHookDoesNotAdoptUnownedFiles(): void
+    {
+        $this->writeConfig();
+        $path = $this->tempDir . DIRECTORY_SEPARATOR . 'generated' . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Order.php';
+        self::assertTrue(mkdir(dirname($path), 0777, true));
+        file_put_contents($path, 'existing');
+        [$plugin, $event, $io] = $this->createComposerPlugin();
+        $io->expects(self::once())->method('writeError')->with(self::stringContains('unowned file'));
+        $plugin->onPostAutoloadDump($event);
+        self::assertSame('existing', file_get_contents($path));
+    }
+
+    public function testGeneratedPathSymlinkIsRejected(): void
+    {
+        $outputDir = $this->tempDir . DIRECTORY_SEPARATOR . 'output';
+        $outside = $this->tempDir . DIRECTORY_SEPARATOR . 'outside';
+        self::assertTrue(mkdir($outputDir));
+        self::assertTrue(mkdir($outside));
+        if (!@symlink($outside, $outputDir . DIRECTORY_SEPARATOR . 'link')) {
+            self::markTestSkipped('Creating symlinks is unavailable.');
+        }
+        try {
+            (new FileWriter())->writeAll($outputDir, ['link/file.php' => 'generated']);
+            self::fail('Symlink should be rejected.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Symlinks are not allowed', $e->getMessage());
+        } finally {
+            unlink($outputDir . DIRECTORY_SEPARATOR . 'link');
+        }
+        self::assertFileDoesNotExist($outside . DIRECTORY_SEPARATOR . 'file.php');
+    }
+
+    public function testHardLinkedFileIsNotAdopted(): void
+    {
+        $outputDir = $this->tempDir . DIRECTORY_SEPARATOR . 'output';
+        self::assertTrue(mkdir($outputDir));
+        $outside = $this->tempDir . DIRECTORY_SEPARATOR . 'outside.php';
+        $linked = $outputDir . DIRECTORY_SEPARATOR . 'linked.php';
+        file_put_contents($outside, 'user data');
+        if (!@link($outside, $linked)) {
+            self::markTestSkipped('Creating hard links is unavailable.');
+        }
+        try {
+            (new FileWriter())->writeAll($outputDir, ['linked.php' => 'generated'], true);
+            self::fail('Hard link should be rejected.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Hard-linked', $e->getMessage());
+        }
+        self::assertSame('user data', file_get_contents($outside));
     }
 
     public function testFileWriterRejectsPathsOutsideOutputDirectoryAndReportsFailures(): void

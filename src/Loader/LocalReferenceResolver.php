@@ -17,6 +17,11 @@ class LocalReferenceResolver
     /** @var array<string, array<string, mixed>> */
     private array $documentCache = [];
 
+    /** @var array<string, string> Bundled source name => virtual path */
+    private array $bundledPaths = [];
+    /** @var array<string, string> Virtual path => bundled source name */
+    private array $bundledNames = [];
+
     /** @var array<string, array<string, mixed>> */
     private array $imports = [];
 
@@ -25,6 +30,9 @@ class LocalReferenceResolver
 
     /** @var array<string, string> Canonical schema target => local component key */
     private array $schemaTargets = [];
+
+    /** @var array<string, string> Bundled non-component schema target => root component name */
+    private array $bundledSchemaAliases = [];
 
     /** @var array<string, mixed> */
     private array $rootDocument = [];
@@ -40,21 +48,48 @@ class LocalReferenceResolver
     {
     }
 
+    private function loadBundledDocuments(): void
+    {
+        if (!array_key_exists('x-openapi-generator-bundle', $this->rootDocument)) {
+            return;
+        }
+        $bundle = $this->rootDocument['x-openapi-generator-bundle'];
+        if (!is_array($bundle) || !isset($bundle['documents']) || !is_array($bundle['documents']) || $bundle['documents'] === []) {
+            throw new ReferenceResolutionException('Invalid x-openapi-generator-bundle documents.');
+        }
+        foreach ($bundle['documents'] as $name => $document) {
+            $name = (string) $name;
+            if (!is_array($document) || $name === '' || str_starts_with($name, '/')
+                || str_contains($name, '\\') || str_contains($name, "\0")
+                || in_array('..', explode('/', $name), true)) {
+                throw new ReferenceResolutionException('Invalid x-openapi-generator-bundle document entry.');
+            }
+            $virtual = $this->rootPath . DIRECTORY_SEPARATOR . '.openapi-bundle-' . hash('sha256', $name);
+            $this->bundledPaths[$name] = $virtual;
+            $this->bundledNames[$virtual] = $name;
+            $this->documentCache[$virtual] = $document;
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
     public function resolve(string $path): array
     {
         $this->documentCache = [];
+        $this->bundledPaths = [];
+        $this->bundledNames = [];
         $this->imports = [];
         $this->componentSources = [];
         $this->schemaTargets = [];
+        $this->bundledSchemaAliases = [];
         $this->sources = [];
         $this->rootDocument = [];
 
         $this->rootPath = $this->canonicalPath($path, null, true);
         $this->rootDirectory = dirname($this->rootPath);
         $this->rootDocument = $this->loadDocument($this->rootPath);
+        $this->loadBundledDocuments();
         $this->sources[''] = [$this->rootPath, ''];
         if ($this->diagnostics !== null) {
             (new StructureValidator())->validate($this->rootDocument, $this->diagnostics, $this->rootPath);
@@ -123,6 +158,12 @@ class LocalReferenceResolver
         while (true) {
             if (isset($this->sources[$prefix])) {
                 [$document, $original] = $this->sources[$prefix];
+
+                if (isset($this->bundledNames[$document])) {
+                    $original = '/x-openapi-generator-bundle/documents/'
+                        . $this->encodePointerToken($this->bundledNames[$document]) . $original;
+                    $document = $this->rootPath;
+                }
 
                 return [$document, $original . substr($pointer, strlen($prefix))];
             }
@@ -443,6 +484,10 @@ class LocalReferenceResolver
         $targetId = $targetPath . '#' . $fragment;
         $component = $this->componentFromFragment($fragment);
 
+        if (isset($this->bundledNames[$documentPath]) && $targetPath === $this->rootPath && $component !== null) {
+            return ['$ref' => '#' . implode('/', array_map(rawurlencode(...), explode('/', $fragment)))];
+        }
+
         if ($component !== null) {
             [$category, $name] = $component;
             if ($category === 'schemas') {
@@ -509,6 +554,12 @@ class LocalReferenceResolver
             return ['$ref' => $localReference];
         }
 
+        if ($this->referenceContext($location) === 'schema' && count($location) > 3
+            && isset($this->bundledSchemaAliases[$targetId])
+        ) {
+            return ['$ref' => '#/components/schemas/' . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
+        }
+
         $this->assertNoCycle($targetId, $activeReferences);
         $this->recordSource($location, $targetPath, $fragment);
 
@@ -525,6 +576,38 @@ class LocalReferenceResolver
         $hashPosition = strpos($reference, '#');
         $filePart = $hashPosition === false ? $reference : substr($reference, 0, $hashPosition);
         $fragment = $hashPosition === false ? '' : substr($reference, $hashPosition + 1);
+
+        if ($filePart === '' && $this->bundledPaths !== []) {
+            if (preg_match('/%(?![0-9A-Fa-f]{2})/', $fragment) === 1) {
+                throw new ReferenceResolutionException('Invalid percent-encoding in bundle reference: ' . $reference);
+            }
+            $decoded = rawurldecode($fragment);
+            if ($decoded !== '' && !str_starts_with($decoded, '/')) {
+                throw new ReferenceResolutionException('Invalid JSON Pointer fragment in bundle reference: ' . $reference);
+            }
+            $prefix = '/x-openapi-generator-bundle/documents/';
+            if (str_starts_with($decoded, $prefix)) {
+                $parts = explode('/', substr($decoded, strlen($prefix)));
+                $encodedName = array_shift($parts);
+                if (preg_match('/~(?![01])/', $encodedName) === 1) {
+                    throw new ReferenceResolutionException('Invalid bundle reference: ' . $reference);
+                }
+                $name = str_replace(['~1', '~0'], ['/', '~'], $encodedName);
+                if (!isset($this->bundledPaths[$name])) {
+                    throw new ReferenceResolutionException('Unknown bundle document in reference: ' . $reference);
+                }
+                $targetPath = $this->bundledPaths[$name];
+                $pointer = $parts === [] ? '' : '/' . implode('/', $parts);
+
+                return [$targetPath === $documentPath ? '' : str_replace('%', '%25', $targetPath), $pointer];
+            }
+            if (isset($this->bundledNames[$documentPath])) {
+                return [str_replace('%', '%25', $this->rootPath), $decoded];
+            }
+        }
+        if ($filePart !== '' && $this->bundledPaths !== []) {
+            throw new ReferenceResolutionException('External references in bundled specifications are not supported: ' . $reference);
+        }
 
         if ($filePart !== '' && preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:/', $filePart) === 1
             && preg_match('/^[A-Za-z]:[\\\\\/]/', $filePart) !== 1
@@ -672,6 +755,12 @@ class LocalReferenceResolver
                 }
                 $targetComponent = $this->componentFromFragment($fragment);
 
+                if ($category === 'schemas' && isset($this->bundledNames[$targetPath]) && $targetComponent === null) {
+                    $targetId = $targetPath . '#' . $fragment;
+                    $existing = $this->bundledSchemaAliases[$targetId] ?? (string) $name;
+                    $this->bundledSchemaAliases[$targetId] = strcmp($existing, (string) $name) <= 0 ? $existing : (string) $name;
+                }
+
                 if ($filePart === '' || $targetComponent === null || $targetComponent[0] !== (string) $category
                     || ($category !== 'schemas' && $targetComponent[1] !== (string) $name)
                 ) {
@@ -707,7 +796,7 @@ class LocalReferenceResolver
             $identities[$identity] = $targetId;
             $candidates[$identity] = $name;
             $segments = explode('/', $relative);
-            $segments[count($segments) - 1] = pathinfo($path, PATHINFO_FILENAME);
+            $segments[count($segments) - 1] = pathinfo($relative, PATHINFO_FILENAME);
             $prefix = '';
             foreach (array_reverse($segments) as $segment) {
                 if ($segment === '..' || $segment === '') {
@@ -773,6 +862,9 @@ class LocalReferenceResolver
 
     private function relativeDocumentPath(string $path): string
     {
+        if (isset($this->bundledNames[$path])) {
+            return $this->bundledNames[$path];
+        }
         $root = explode('/', str_replace('\\', '/', $this->rootDirectory));
         $parts = explode('/', str_replace('\\', '/', $path));
         while ($root !== [] && $parts !== [] && $root[0] === $parts[0]) {
@@ -823,6 +915,9 @@ class LocalReferenceResolver
         $candidate = $this->isAbsolutePath($path) || $baseDirectory === null
             ? $path
             : $baseDirectory . DIRECTORY_SEPARATOR . $path;
+        if (isset($this->bundledNames[$candidate])) {
+            return $candidate;
+        }
         $canonical = realpath($candidate);
 
         if ($canonical === false || !is_file($canonical)) {

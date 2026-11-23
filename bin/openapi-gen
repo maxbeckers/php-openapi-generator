@@ -24,7 +24,9 @@ if (!$autoloaderFound) {
 }
 
 use MaxBeckers\OpenApiGenerator\Command\CleanCommand;
+use MaxBeckers\OpenApiGenerator\Command\BundleCommand;
 use MaxBeckers\OpenApiGenerator\Command\GenerateCommand;
+use MaxBeckers\OpenApiGenerator\Command\OverlayCommand;
 use MaxBeckers\OpenApiGenerator\Command\ValidateCommand;
 use Symfony\Component\Console\Application;
 
@@ -32,5 +34,7 @@ $application = new Application('openapi-gen', '1.0.0');
 $application->addCommand(new GenerateCommand());
 $application->addCommand(new CleanCommand());
 $application->addCommand(new ValidateCommand());
+$application->addCommand(new OverlayCommand());
+$application->addCommand(new BundleCommand());
 $application->setDefaultCommand('generate');
 $application->run();

@@ -26,6 +26,8 @@ Use these guides to integrate `maxbeckers/php-openapi-generator` into your own p
 
 ## Advanced Topics
 
+- [Applying overlays](./overlays.md)
+- [Bundling local references](./bundling.md)
 - [Validation Strategies](./validation.md)
 - [Extension Plugins (`x-*`)](./plugins.md)
 - [Readonly Model Classes](./readonly-classes.md)

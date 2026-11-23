@@ -24,6 +24,8 @@ class GenerateCommand extends Command
     protected function configure(): void
     {
         $this->addOption('strict', null, InputOption::VALUE_NONE, 'Treat preflight compatibility warnings as errors');
+        $this->addOption('adopt', null, InputOption::VALUE_NONE, 'Adopt and overwrite existing unowned files at generated paths');
+        $this->addOption('check', null, InputOption::VALUE_NONE, 'Compare generated output without writing files');
         $this->addOption(
             'config',
             'c',
@@ -112,13 +114,24 @@ class GenerateCommand extends Command
         }
 
         $validating = $this->isValidationOnly();
-        $output->writeln($validating ? '<info>Validating OpenAPI input...</info>' : '<info>Generating OpenAPI models...</info>');
+        $checking = (bool) $input->getOption('check');
+        if (($validating && ($checking || $input->getOption('adopt'))) || ($checking && $input->getOption('adopt'))) {
+            $output->writeln('<error>--check and --adopt cannot be combined, and neither is available for validate.</error>');
+
+            return Command::INVALID;
+        }
+        $output->writeln($validating ? '<info>Validating OpenAPI input...</info>' : ($checking ? '<info>Checking generated files...</info>' : '<info>Generating OpenAPI models...</info>'));
 
         try {
             $service = new OpenApiService(new OpenApiLoader(), new FileWriter());
-            $diagnostics = $validating
-                ? $service->validate($config, dirname($configFile))
-                : $service->generate($config, dirname($configFile));
+            $differences = [];
+            if ($checking) {
+                [$diagnostics, $differences] = $service->check($config, dirname($configFile));
+            } else {
+                $diagnostics = $validating
+                    ? $service->validate($config, dirname($configFile))
+                    : $service->generate($config, dirname($configFile), (bool) $input->getOption('adopt'));
+            }
             foreach ($diagnostics->all() as $diagnostic) {
                 $output->writeln(OutputFormatter::escape((string) $diagnostic));
             }
@@ -127,7 +140,15 @@ class GenerateCommand extends Command
 
                 return Command::FAILURE;
             }
-            $output->writeln($validating ? '<info>Validation passed.</info>' : '<info>Done.</info>');
+            foreach ($differences as $difference) {
+                $output->writeln(OutputFormatter::escape($difference));
+            }
+            if ($differences !== []) {
+                $output->writeln('<error>Generated output differs.</error>');
+
+                return Command::FAILURE;
+            }
+            $output->writeln($validating ? '<info>Validation passed.</info>' : ($checking ? '<info>Generated output is up to date.</info>' : '<info>Done.</info>'));
         } catch (\Throwable $e) {
             $output->writeln('<error>' . ($validating ? 'Validation' : 'Generation') . ' failed: ' . OutputFormatter::escape($e->getMessage()) . '</error>');
             if ($output->isVerbose()) {

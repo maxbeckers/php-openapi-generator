@@ -14,7 +14,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'clean', description: 'Remove all generated PHP model files')]
+#[AsCommand(name: 'clean', description: 'Remove owned, unmodified generated files')]
 class CleanCommand extends Command
 {
     protected function configure(): void

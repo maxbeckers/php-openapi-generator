@@ -96,7 +96,8 @@ php generate.php
 composer.phar update
 ```
 
-Files in `generated/` are always overwritten. Files in `src/` are yours — they are
+Owned, unmodified files in `generated/` are overwritten on regeneration.
+Unowned or modified files there are protected. Files in `src/` are yours — they are
 never touched by the generator.
 
 ## Status codes

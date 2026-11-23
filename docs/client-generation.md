@@ -65,7 +65,10 @@ Shared behavior:
   enums by their backing value
 - array query parameters follow OpenAPI `style`/`explode`: `form` + explode
   (default, `tag=a&tag=b`), `form` without explode (`ids=1,2`),
-  `spaceDelimited` (`a%20b`), `pipeDelimited` (`a%7Cb`) and `deepObject`
+  `spaceDelimited` (`a%20b`) and `pipeDelimited` (`a%7Cb`)
+- the client query serializer also has a `deepObject` array branch; object
+  parameter mapping and server-side deep-object parsing have not been verified
+  as complete OpenAPI `deepObject` support
 - header parameters are sent as request headers and cookie parameters are
   URL-encoded into the `Cookie` header
 - JSON request DTOs are serialized with `toRequestArray()` and sent using the
