@@ -117,9 +117,12 @@ class TemplateEngine
         $lines = [];
         foreach ($value as $key => $item) {
             $exportedKey = is_int($key) ? (string) $key : var_export($key, true);
-            $exportedValue = is_array($item)
-                ? $this->exportPhpArray($item, $depth + 1)
-                : var_export($item, true);
+            $exportedValue = match (true) {
+                is_array($item) => $this->exportPhpArray($item, $depth + 1),
+                $item === null => 'null',
+                is_bool($item) => $item ? 'true' : 'false',
+                default => var_export($item, true),
+            };
             $lines[] = str_repeat(' ', 8 + $depth * 4) . $exportedKey . ' => ' . $exportedValue . ',';
         }
 

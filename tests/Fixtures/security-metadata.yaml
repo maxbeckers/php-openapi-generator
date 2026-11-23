@@ -1,0 +1,83 @@
+openapi: "3.1.0"
+info:
+  title: Security Metadata
+  version: "1.0"
+security:
+  - oauth: [read:items, write:items]
+    apiKey: []
+  - openId: [profile]
+paths:
+  /items:
+    get:
+      operationId: listItems
+      responses:
+        "204":
+          description: OK
+    post:
+      operationId: createItems
+      security:
+        - oauth: [write:items]
+        - apiKey: []
+          openId: [email]
+      responses:
+        "204":
+          description: OK
+  /public:
+    get:
+      operationId: publicItems
+      security: []
+      responses:
+        "204":
+          description: OK
+  /optional:
+    get:
+      security:
+        - {}
+        - oauth: [read:items]
+      responses:
+        "204":
+          description: OK
+  /notice:
+    post:
+      operationId: postNotice
+      responses:
+        "204":
+          description: OK
+webhooks:
+  /notice:
+    post:
+      operationId: noticeWebhook
+      security:
+        - apiKey: []
+      responses:
+        "204":
+          description: OK
+  inherited:
+    post:
+      operationId: inheritedWebhook
+      responses:
+        "204":
+          description: OK
+components:
+  schemas:
+    OperationSecurityMetadata:
+      type: object
+      properties:
+        value:
+          type: string
+  securitySchemes:
+    oauth:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://example.test/token
+          scopes:
+            read:items: Read items
+            write:items: Write items
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    openId:
+      type: openIdConnect
+      openIdConnectUrl: https://example.test/.well-known/openid-configuration

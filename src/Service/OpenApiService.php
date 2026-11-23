@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Service;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
@@ -13,6 +14,7 @@ use MaxBeckers\OpenApiGenerator\Generator\ModelGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\OperationContextBuilder;
 use MaxBeckers\OpenApiGenerator\Generator\OperationFilter;
+use MaxBeckers\OpenApiGenerator\Generator\OperationSecurityMetadataGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
 use MaxBeckers\OpenApiGenerator\Generator\ServerGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\TemplateEngine;
@@ -181,7 +183,7 @@ readonly class OpenApiService
             $groups = $opBuilder->build($spec);
             foreach ($groups as $group) {
                 $suffixes = $config->generationTarget === GenerationTarget::Client ? ['Client', 'ClientInterface'] : ['Interface'];
-                if ($config->generationTarget === GenerationTarget::Server && $config->frameworkTarget->value !== 'none') {
+                if ($config->generationTarget === GenerationTarget::Server && in_array($config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel], true)) {
                     $suffixes[] = 'Controller';
                     if ($config->frameworkTarget->value === 'laravel') {
                         $suffixes[] = 'Routes';
@@ -190,6 +192,9 @@ readonly class OpenApiService
                 foreach ($suffixes as $suffix) {
                     $this->addSymbol($symbols, $group->namespace . '\\' . $group->className . $suffix, $diagnostics);
                 }
+            }
+            if ($config->generationTarget === GenerationTarget::Server && $config->frameworkTarget === FrameworkTarget::Psr15 && isset($groups[0])) {
+                $this->addSymbol($symbols, $groups[0]->namespace . '\\Psr15Router', $diagnostics);
             }
             $webhooks = $opBuilder->buildWebhooks($spec);
             if ($webhooks !== null) {
@@ -230,6 +235,14 @@ readonly class OpenApiService
             if ($webhooks !== null) {
                 $webhookGen = new WebhookGenerator($config, $templateEngine);
                 foreach ($webhookGen->generate($webhooks) as $path => $content) {
+                    $this->addFile($files, $filePaths, $path, $content, $diagnostics);
+                }
+            }
+            $metadataNamespace = $groups[0]->namespace ?? $webhooks?->namespace;
+            if ($metadataNamespace !== null) {
+                $this->addSymbol($symbols, $metadataNamespace . '\\OperationSecurityMetadata', $diagnostics);
+                $metadataGenerator = new OperationSecurityMetadataGenerator($config, $templateEngine);
+                foreach ($metadataGenerator->generate($spec, $metadataNamespace) as $path => $content) {
                     $this->addFile($files, $filePaths, $path, $content, $diagnostics);
                 }
             }

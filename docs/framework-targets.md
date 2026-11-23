@@ -9,6 +9,7 @@
 | `FrameworkTarget::None` | `*ApiInterface` | No | No | Plain PHP, custom stacks, PSR-based frameworks |
 | `FrameworkTarget::Symfony` | `*ApiInterface` | Yes (`#[Route]` actions) | No | Symfony apps |
 | `FrameworkTarget::Laravel` | `*ApiInterface` | Yes (request/response actions) | Yes (`*ApiRoutes`) | Laravel apps |
+| `FrameworkTarget::Psr15` | `*ApiInterface` | PSR-15 `Psr15Router` | Built-in router | PSR-7/PSR-15 applications |
 
 ## Shared Model Output
 
@@ -25,6 +26,7 @@ See [Readonly Model Classes](./readonly-classes.md).
 - Choose `None` if you want only contracts and implement HTTP handling yourself.
 - Choose `Symfony` if you want generated route attributes and controller action wrappers.
 - Choose `Laravel` if you want generated action wrappers plus route helper registration (great for Laravel teams adopting contract-first APIs without heavy platform frameworks).
+- Choose `Psr15` for a standalone PSR-15 handler backed by your implementations of the generated API interfaces.
 
 ## Common Configuration
 
@@ -33,7 +35,7 @@ use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 
 $config->generationTarget = GenerationTarget::Server;
-$config->frameworkTarget = FrameworkTarget::Symfony; // none|symfony|laravel
+$config->frameworkTarget = FrameworkTarget::Symfony; // none|symfony|laravel|psr15
 ```
 
 ## Detailed Guides
@@ -41,3 +43,4 @@ $config->frameworkTarget = FrameworkTarget::Symfony; // none|symfony|laravel
 - [Plain PHP (`FrameworkTarget::None`)](./framework-targets/plain-php.md)
 - [Symfony Target](./framework-targets/symfony.md)
 - [Laravel Target](./framework-targets/laravel.md)
+- [PSR-15 Target](./framework-targets/psr15.md)

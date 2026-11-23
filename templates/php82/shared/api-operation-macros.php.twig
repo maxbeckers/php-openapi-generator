@@ -1,6 +1,7 @@
-{% macro renderDocblock(op, indent) %}
+{% macro renderDocblock(op, indent, includeBody = false) %}
 {% set documentedParams = op.allParams()|filter(p => p.docType is not null or p.deprecated) %}
-{% if op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty %}
+{% set bodyDocType = includeBody ? op.requestBodyDocType() : null %}
+{% if op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null %}
 {{ indent }}/**
 {% if op.deprecated %}
 {{ indent }} * @deprecated
@@ -18,6 +19,9 @@
 {% set returnDocType = 'list<' ~ ('\\' in itemType ? '\\' : '') ~ itemType ~ '>' ~ (op.returnsNullable ? '|null' : '') %}
 {% endif %}
 {% set maxDocTypeLength = returnDocType is not null ? returnDocType|length : 0 %}
+{% if bodyDocType is not null and bodyDocType|length > maxDocTypeLength %}
+{% set maxDocTypeLength = bodyDocType|length %}
+{% endif %}
 {% for p in documentedParams %}
 {% set paramDocType = p.docType ?? p.signatureType() %}
 {% if paramDocType|length > maxDocTypeLength %}
@@ -27,6 +31,9 @@
 {% for p in documentedParams %}
 {% set paramDocType = p.docType ?? p.signatureType() %}
 {{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(paramDocType)|raw }} ${{ p.name }}{% if p.deprecated %} (deprecated: "{{ p.wireName }}"){% endif %}{{ "\n" }}{% endfor %}
+{% if bodyDocType is not null %}
+{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(bodyDocType)|raw }} $body
+{% endif %}
 {% if returnDocType is not null %}
 {{ indent }} * @return {{ returnDocType|raw }}
 {% endif %}

@@ -132,6 +132,10 @@ disables authentication. For each request, the first requirement alternative
 whose credentials are all set is applied; if none matches (or `{}` is listed),
 the request is sent without credentials.
 
+For the complete effective security requirements, including OAuth scopes and
+anonymous alternatives, see [Operation Security Metadata](./configuration-reference.md#operation-security-metadata).
+This metadata is independent of client credential generation.
+
 ## Typed Error Responses
 
 With `$config->typedErrorResponses = true`, non-2xx responses throw

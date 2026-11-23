@@ -23,6 +23,9 @@ $generatedDirectories = [];
 
 foreach (FrameworkTarget::cases() as $framework) {
     foreach (ValidationStrategy::cases() as $validation) {
+        if ($framework === FrameworkTarget::Psr15 && $validation === ValidationStrategy::LaravelValidation) {
+            continue;
+        }
         $case = 'server-' . $framework->value . '-' . $validation->value;
         $generatedDirectories[] = generateCombination(
             $service,
@@ -163,6 +166,22 @@ foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel] as $framework) {
             null,
             $validation,
             'client-runtime.yaml',
+        );
+    }
+}
+
+foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod, ValidationStrategy::SymfonyConstraints] as $validation) {
+    foreach (['client-runtime.yaml', 'psr15-runtime.yaml'] as $fixture) {
+        $generatedDirectories[] = generateCombination(
+            $service,
+            $projectRoot,
+            $outputRoot,
+            'server-psr15-' . $validation->value . '-' . basename($fixture, '.yaml'),
+            GenerationTarget::Server,
+            FrameworkTarget::Psr15,
+            null,
+            $validation,
+            $fixture,
         );
     }
 }
@@ -311,6 +330,7 @@ function printTemplateMap(array $directories): void
                 str_ends_with($relativePath, 'Controller.php') => 'templates/php82/server/controller.php.twig + templates/php82/server/controller/'
                         . explode('-', str_replace('server-runtime-', 'server-', $case))[1] . '-action.php.twig',
                 str_ends_with($relativePath, 'Routes.php') => 'templates/php82/server/laravel-routes.php.twig',
+                str_ends_with($relativePath, 'Psr15Router.php') => 'templates/php82/server/psr15-router.php.twig',
                 str_ends_with($relativePath, 'Interface.php') => 'templates/php82/server/interface.php.twig',
                 default => 'unmapped',
             };

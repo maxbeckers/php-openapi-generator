@@ -1,0 +1,192 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+{% import 'shared/payload-validation-macros.php.twig' as validation %}
+{% set hasRequestBodies = false %}
+{% set hasResponsePayloads = false %}
+{% set hasParams = false %}
+{% set hasQueryParams = false %}
+{% set hasJsonBodies = false %}
+{% set hasRawBodies = false %}
+{% set hasMultipartBodies = false %}
+{% set hasEnumBodies = false %}
+{% set hasPathParams = routes|filter(route => route.names is not empty)|length > 0 %}
+{% for group in groups %}
+{% for op in group.operations %}
+{% set hasRequestBodies = hasRequestBodies or op.requestBodyType is not null %}
+{% set hasResponsePayloads = hasResponsePayloads or op.returnType != 'void' %}
+{% set hasParams = hasParams or op.allParams() is not empty %}
+{% set hasQueryParams = hasQueryParams or op.queryParams is not empty %}
+{% set hasJsonBodies = hasJsonBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'json') %}
+{% set hasRawBodies = hasRawBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'raw') %}
+{% set hasMultipartBodies = hasMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'multipart') %}
+{% set hasEnumBodies = hasEnumBodies or op.requestBodyIsEnum %}
+{% endfor %}
+{% endfor %}
+{% set nativeRequest = config.validationStrategy.name == 'NativeMethod' and config.validateServerRequest and hasRequestBodies %}
+{% set nativeResponse = config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse and hasResponsePayloads %}
+{% set symfonyRequest = config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerRequest and hasRequestBodies %}
+{% set symfonyResponse = config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerResponse and hasResponsePayloads %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ groups[0].namespace }};
+
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+{% if hasMultipartBodies %}
+use Psr\Http\Message\UploadedFileInterface;
+{% endif %}
+use Psr\Http\Server\RequestHandlerInterface;
+{% if symfonyRequest or symfonyResponse %}
+use Symfony\Component\Validator\Validation;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
+{% endif %}
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+final class Psr15Router implements RequestHandlerInterface
+{
+    private const ROUTES = {{ routes|php_export_array }};
+
+{% if symfonyRequest or symfonyResponse %}
+    private readonly ValidatorInterface $validator;
+
+{% endif %}
+    public function __construct(
+        private readonly ResponseFactoryInterface $responseFactory,
+{% for group in groups %}
+        private readonly {{ group.className }}Interface $api{{ loop.index0 }},
+{% endfor %}
+        private readonly bool $useNotFoundResponses = false,
+{% if symfonyRequest or symfonyResponse %}
+        ?ValidatorInterface $validator = null,
+{% endif %}
+{% if symfonyRequest or symfonyResponse %}
+    ) {
+        $this->validator = $validator ?? Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+    }
+{% else %}
+    ) {}
+{% endif %}
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $path = $request->getUri()->getPath();
+        $method = strtoupper($request->getMethod());
+        $matchedPath = null;
+        $allowed = [];
+        foreach (self::ROUTES as $route) {
+            if (($matchedPath !== null && $matchedPath !== $route['path']) || preg_match($route['pattern'], $path, $matches) !== 1) {
+                continue;
+            }
+            $matchedPath = $route['path'];
+            $allowed[] = $route['method'];
+            if ($method === $route['method']) {
+                $parameters = [];
+{% if hasPathParams %}
+                foreach ($route['names'] as $index => $name) {
+                    if (!isset($matches[$index + 1])) {
+                        throw new \LogicException('Route capture does not match its parameter list.');
+                    }
+                    $parameters[$name] = rawurldecode($matches[$index + 1]);
+                }
+{% endif %}
+
+                return match ($route['id']) {
+{% for group in groups %}
+{% set groupIndex = loop.index0 %}
+{% for op in group.operations %}
+                    '{{ groupIndex }}_{{ loop.index0 }}' => $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $parameters),
+{% endfor %}
+{% endfor %}
+                };
+            }
+        }
+
+        if (!$this->useNotFoundResponses) {
+            return $this->responseFactory->createResponse(501);
+        }
+        if ($matchedPath === null) {
+            return $this->responseFactory->createResponse(404);
+        }
+
+        return $this->responseFactory->createResponse(405)->withHeader('Allow', implode(', ', array_unique($allowed)));
+    }
+
+{% for group in groups %}
+{% set groupIndex = loop.index0 %}
+{% for op in group.operations %}
+    /**
+     * @param array<string, string> $pathParameters
+     */
+    private function operation{{ groupIndex }}_{{ loop.index0 }}(ServerRequestInterface $request, array $pathParameters): ResponseInterface
+    {
+{% if op.allParams() is not empty or op.requestBodyType is not null %}
+        try {
+{% for p in op.allParams() %}
+{% if p.in == 'path' %}
+{% set raw = '$pathParameters[' ~ (p.wireName|php_export) ~ '] ?? null' %}
+{% elseif p.in == 'query' %}
+{% set raw = '$this->queryValues($request, ' ~ (p.wireName|php_export) ~ ')' %}
+{% elseif p.in == 'header' %}
+{% set raw = '$request->hasHeader(' ~ (p.wireName|php_export) ~ ') ? $request->getHeaderLine(' ~ (p.wireName|php_export) ~ ') : null' %}
+{% else %}
+{% set raw = '$request->getCookieParams()[' ~ (p.wireName|php_export) ~ '] ?? null' %}
+{% endif %}
+            $arg{{ loop.index0 }} = $this->parseParameter({{ raw|raw }}, {{ p.wireName|php_export|raw }}, {{ p.valueType|php_export|raw }}, {{ p.required ? 'true' : 'false' }}, {{ p.isArray() ? 'true' : 'false' }}, {% if p.isArray() and not p.isMultiValueQuery() %}{{ p.arrayDelimiter()|php_export|raw }}{% else %}null{% endif %});
+{% endfor %}
+{% if op.requestBodyType is not null %}
+{% include 'server/psr15-request-body.php.twig' %}
+{% endif %}
+        } catch (\InvalidArgumentException|\JsonException|\ValueError|\TypeError $exception) {
+            return $this->errorResponse(400, $exception->getMessage());
+        }
+{% endif %}
+{% if op.requestBodyType is not null and (nativeRequest or symfonyRequest) %}
+        try {
+            $this->validate{{ nativeRequest ? 'Native' : 'Symfony' }}RequestPayload($body);
+        } catch (\InvalidArgumentException $exception) {
+            return $this->errorResponse(422, $exception->getMessage());
+        }
+{% endif %}
+
+{% if op.returnType != 'void' %}
+        $result = {% else %}        {% endif %}$this->api{{ groupIndex }}->{{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}$arg{{ loop.index0 }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}$body{% endif %});
+{% if op.returnType == 'void' %}
+
+        return $this->responseFactory->createResponse({{ op.successCodes[0] ?? 204 }});
+{% else %}
+{% if op.returnsNullable %}
+        if ($result === null) {
+            return $this->responseFactory->createResponse({{ op.emptySuccessCodes()[0] ?? op.primarySuccessCode() }});
+        }
+{% endif %}
+{% if nativeResponse or symfonyResponse %}
+        $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result);
+{% endif %}
+        $status = {{ op.primarySuccessCode() }};
+{% if op.returnTypes|length > 1 and not op.returnsArray %}
+{% for code, type in op.successResponses %}
+{% if type is not null and '\\' in type and '|' not in type and not (type ends with '[]') and code matches '/^[0-9]+$/' and code != op.primarySuccessCode() %}
+        if ($result instanceof {{ type|php_fqcn }}) {
+            $status = {{ code }};
+        }
+{% endif %}
+{% endfor %}
+{% endif %}
+
+        return $this->jsonResponse($result, $status);
+{% endif %}
+    }
+
+{% endfor %}
+{% endfor %}
+{% if nativeRequest or nativeResponse %}
+{{ validation.renderNativePayloadMethod('    ', false, nativeRequest, nativeResponse) }}
+{% endif %}
+{% if symfonyRequest or symfonyResponse %}
+{{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse) }}
+{% endif %}
+{% include 'server/psr15-helpers.php.twig' %}
+}

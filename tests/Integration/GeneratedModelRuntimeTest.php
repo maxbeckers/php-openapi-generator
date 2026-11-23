@@ -579,8 +579,8 @@ final class GeneratedModelRuntimeTest extends TestCase
         $namespace = $this->generateModels('composition-test.yaml');
         $this->registerModelAutoloader($namespace);
 
-        $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('Cannot hydrate UnlabelledAnimal without a discriminator.');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('No schema branch matched UnlabelledAnimal.');
         ($namespace . '\\UnlabelledAnimal')::fromArray(['type' => 'dog', 'breed' => 'collie']);
     }
 

@@ -38,7 +38,7 @@ the generator and the shipped templates require PHP 8.2 or newer.
 ## Server vs Client Generation
 
 - `$config->generationTarget = GenerationTarget::Server|Client`
-- `$config->frameworkTarget = FrameworkTarget::None|Symfony|Laravel` (server mode)
+- `$config->frameworkTarget = FrameworkTarget::None|Symfony|Laravel|Psr15` (server mode)
 - `$config->httpClient = HttpClientAdapter::SymfonyHttpClient|Guzzle|Psr18` (client mode)
 
 ## Model Generation Options
@@ -205,6 +205,30 @@ Generate only selected operations and their reachable schema graph:
 - `$config->includeOperationIds`, `$config->excludeOperationIds`
 - `$config->includePaths`, `$config->excludePaths`
 
+## Operation Security Metadata
+
+When API or webhook operations are generated, the API namespace also contains
+`OperationSecurityMetadata::OPERATIONS`. It is a dependency-free PHP array
+with separate `paths` and `webhooks` maps, keyed by the original path or
+webhook name and then by lowercase HTTP method:
+
+```php
+$entry = \Generated\Api\OperationSecurityMetadata::OPERATIONS['paths']['/pets']['get'];
+// ['operationId' => 'listPets', 'security' => [['oauth' => ['pets:read']]]]
+```
+
+`operationId` is the original OpenAPI value, or `null` if absent. `security` is
+the effective requirement: operation-level security overrides document-level
+security. The outer list represents alternatives (OR), and each map groups
+schemes that must be used together (AND), with their declared scope lists.
+An empty `security` list disables security; an empty map (`[]` in PHP) within
+that list is an anonymous alternative. Filtering applies to both maps.
+
+The map describes requirements only: it does not authenticate or authorize
+requests. It is generated for clients and all server targets independently of
+`generateSecuritySchemes`, and includes schemes regardless of client support.
+It is not emitted for model-only generation or when no operations remain.
+
 ## Plugin and Runtime Controls
 
 - `$config->autoGenerate` (run on Composer hook)
@@ -265,7 +289,7 @@ return $config;
 
 - `--config=<path>`
 - `--target=server|client`
-- `--framework=none|symfony|laravel`
+- `--framework=none|symfony|laravel|psr15`
 - `--http-client=symfony|guzzle|psr18`
 
 ## Complete Option List

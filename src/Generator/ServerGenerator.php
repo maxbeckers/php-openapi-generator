@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ApiGroupContext;
 
 /**
@@ -38,7 +39,7 @@ readonly class ServerGenerator
             $files[$interfaceFile] = $interfaceContent;
 
             // Abstract controller (only when frameworkTarget != None)
-            if ($this->config->frameworkTarget->value !== 'none') {
+            if (in_array($this->config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel], true)) {
                 $controllerContent = $this->templateEngine->render('server/controller.php.twig', [
                     'config'        => $this->config,
                     'group'         => $group,
@@ -55,6 +56,10 @@ readonly class ServerGenerator
                 $routesFile = $this->outputPath($group->className . 'Routes.php');
                 $files[$routesFile] = $routesContent;
             }
+        }
+
+        if ($this->config->frameworkTarget === FrameworkTarget::Psr15 && $groups !== []) {
+            $files[$this->outputPath('Psr15Router.php')] = (new Psr15ServerGenerator($this->config, $this->templateEngine))->generate($groups);
         }
 
         return $files;

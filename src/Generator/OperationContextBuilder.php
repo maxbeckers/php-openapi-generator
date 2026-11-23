@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ApiGroupContext;
@@ -98,6 +99,12 @@ readonly class OperationContextBuilder
                 }
                 if ($op->requestBodyType !== null && str_contains($op->requestBodyType, '\\')) {
                     foreach (explode('|', $op->requestBodyType) as $type) {
+                        if ($this->config->generationTarget === GenerationTarget::Server
+                            && $this->config->frameworkTarget === FrameworkTarget::Psr15
+                            && str_ends_with($type, '[]')
+                        ) {
+                            continue;
+                        }
                         if (str_contains($type, '\\')) {
                             $imports->add($type);
                             $interfaceImports->add($type);
@@ -304,6 +311,7 @@ readonly class OperationContextBuilder
             requestBodyContentType: $requestBodyContentType,
             requestBodyEncoding: $requestBodyEncoding,
             requestBodyMultipartFields: $requestBodyMultipartFields,
+            requestBodyIsEnum: $requestBodyType !== null && $this->isEnumType(str_ends_with($requestBodyType, '[]') ? substr($requestBodyType, 0, -2) : $requestBodyType, $components),
         );
     }
 

@@ -61,6 +61,9 @@ class WebhookGenerationTest extends TestCase
             $diagnostics = $service->generate($config, $directory);
             self::assertNotContains('feature.unsupported', array_column($diagnostics->all(), 'code'));
             self::assertFileExists($config->outputDir . DIRECTORY_SEPARATOR . 'Server' . DIRECTORY_SEPARATOR . 'WebhookProviderInterface.php');
+            $metadata = file_get_contents($config->outputDir . DIRECTORY_SEPARATOR . 'Server' . DIRECTORY_SEPARATOR . 'OperationSecurityMetadata.php');
+            self::assertIsString($metadata);
+            self::assertStringContainsString("'security' => []", $metadata);
 
             $config->generationTarget = GenerationTarget::Client;
             $service->generate($config, $directory);

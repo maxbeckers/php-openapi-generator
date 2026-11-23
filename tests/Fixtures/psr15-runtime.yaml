@@ -1,0 +1,112 @@
+openapi: "3.0.0"
+info:
+  title: PSR-15 runtime
+  version: "1.0"
+paths:
+  /items/{itemId}:
+    get:
+      operationId: findItem
+      tags: [items]
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Item
+          content:
+            application/json:
+              schema:
+                type: string
+  /items/fixed:
+    post:
+      operationId: fixedItem
+      tags: [items]
+      responses:
+        "204":
+          description: Done
+  /raw:
+    post:
+      operationId: raw
+      tags: [items]
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+      responses:
+        "204":
+          description: Done
+  /upload:
+    post:
+      operationId: upload
+      tags: [items]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/Upload"
+      responses:
+        "204":
+          description: Done
+  /states:
+    post:
+      operationId: setStates
+      tags: [items]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/State"
+      responses:
+        "204":
+          description: Done
+  /state:
+    post:
+      operationId: setState
+      tags: [items]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/State"
+      responses:
+        "204":
+          description: Done
+  /numbers:
+    post:
+      operationId: setNumbers
+      tags: [items]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: integer
+      responses:
+        "204":
+          description: Done
+components:
+  schemas:
+    State:
+      type: string
+      enum: [open, closed]
+    Upload:
+      type: object
+      required: [file, label]
+      properties:
+        file:
+          type: string
+          format: binary
+        label:
+          type: string

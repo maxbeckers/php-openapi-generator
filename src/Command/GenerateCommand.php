@@ -46,7 +46,7 @@ class GenerateCommand extends Command
             'framework',
             null,
             InputOption::VALUE_OPTIONAL,
-            'Framework target for server: none, symfony, laravel (overrides config)',
+            'Framework target for server: none, symfony, laravel, psr15 (overrides config)',
         );
     }
 
@@ -100,7 +100,7 @@ class GenerateCommand extends Command
         if ($frameworkOption !== null) {
             $fw = FrameworkTarget::tryFrom($frameworkOption);
             if ($fw === null) {
-                $output->writeln('<error>Invalid --framework value "' . $frameworkOption . '". Expected: none, symfony, or laravel.</error>');
+                $output->writeln('<error>Invalid --framework value "' . $frameworkOption . '". Expected: none, symfony, laravel, or psr15.</error>');
 
                 return Command::INVALID;
             }

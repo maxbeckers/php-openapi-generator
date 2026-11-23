@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Integration;
 use MaxBeckers\OpenApiGenerator\Command\GenerateCommand;
 use MaxBeckers\OpenApiGenerator\Command\ValidateCommand;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
@@ -67,6 +68,29 @@ final class PreflightValidationTest extends TestCase
             '/paths/~1pets~1~0active/post',
         ], array_column($diagnostics->all(), 'pointer'));
         self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
+    }
+
+    public function testPsr15RejectsAmbiguousPathsAndIncompatibleConfiguration(): void
+    {
+        $this->config->frameworkTarget = FrameworkTarget::Psr15;
+        $this->config->generateFromArray = false;
+        $this->config->validationStrategy = ValidationStrategy::LaravelValidation;
+        $this->config->validateServerRequest = true;
+        $spec = $this->spec();
+        $spec['paths']['/pets/{id}'] = $spec['paths']['/pets'];
+        $spec['paths']['/pets/{name}'] = $spec['paths']['/pets'];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $codes = array_column($diagnostics->all(), 'code');
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('config.psr15-mapping', $codes);
+        self::assertContains('config.validation-incompatible', $codes);
+        $this->config->generateFromArray = true;
+        $this->config->validationStrategy = ValidationStrategy::None;
+        $this->config->validateServerRequest = false;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains('route.ambiguous', array_column($diagnostics->all(), 'code'));
     }
 
     public function testRequestMediaAlternativesAndUnsupportedMultipartEncodingAreBlocking(): void

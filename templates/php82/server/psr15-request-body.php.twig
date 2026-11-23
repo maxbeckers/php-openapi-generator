@@ -1,0 +1,98 @@
+{% if op.requestBodyEncoding == 'multipart' %}
+            $data = $this->multipartBody($request, {{ op.requestBodyRequired ? 'true' : 'false' }});
+{% elseif op.requestBodyEncoding == 'raw' %}
+            $data = $this->rawBody($request, {{ op.requestBodyContentType|php_export|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }});
+{% else %}
+            $data = $this->jsonBody($request, {{ op.requestBodyRequired ? 'true' : 'false' }});
+{% endif %}
+{% if op.requestBodyIsModel() %}
+{% set class = op.requestBodyType|php_fqcn %}
+            if ($data === null) {
+{% if op.requestBodyRequired %}
+                throw new \InvalidArgumentException('Request body must not be null.');
+{% else %}
+                $body = null;
+{% endif %}
+{% if op.requestBodyIsEnum %}
+            } else {
+                $body = $this->requireEnumValue({{ class }}::fromArray($data));
+{% else %}
+            } else {
+                if (!is_array($data)) {
+                    throw new \InvalidArgumentException('Request body must be an object or array.');
+                }
+                $body = {{ class }}::fromRequestArray($data);
+{% endif %}
+            }
+{% elseif op.requestBodyType ends with '[]' and '\\' in op.requestBodyType %}
+{% set class = op.requestBodyType|slice(0, -2)|php_fqcn %}
+            if ($data !== null && (!is_array($data) || !array_is_list($data))) {
+                throw new \InvalidArgumentException('Request body must be an array.');
+            }
+{% if op.requestBodyRequired %}
+            if ($data === null) {
+                throw new \InvalidArgumentException('Request body must not be null.');
+            }
+{% endif %}
+            $body = {% if not op.requestBodyRequired %}$data === null ? null : {% endif %}array_map({% if not op.requestBodyIsEnum %}static {% endif %}function (mixed $item): {{ class }} {
+{% if op.requestBodyIsEnum %}
+                return $this->requireEnumValue({{ class }}::fromArray($item));
+{% else %}
+                if (!is_array($item)) {
+                    throw new \InvalidArgumentException('Request body items must be objects.');
+                }
+
+                return {{ class }}::fromRequestArray($item);
+{% endif %}
+            }, $data);
+{% else %}
+            $body = $data;
+{% set checks = [] %}
+{% for type in op.requestBodyType|split('|') %}
+{% if type == 'string' %}{% set checks = checks|merge(['is_string($body)']) %}
+{% elseif type == 'int' %}{% set checks = checks|merge(['is_int($body)']) %}
+{% elseif type == 'float' %}{% set checks = checks|merge(['is_int($body) || is_float($body)']) %}
+{% elseif type == 'bool' %}{% set checks = checks|merge(['is_bool($body)']) %}
+{% elseif type == 'array' %}{% set checks = checks|merge(['is_array($body)']) %}
+{% elseif type ends with '[]' %}{% set checks = checks|merge(['is_array($body) && array_is_list($body)']) %}
+{% elseif type == 'null' %}{% set checks = checks|merge(['$body === null']) %}
+{% endif %}
+{% endfor %}
+{% if not op.requestBodyRequired %}{% set checks = checks|merge(['$body === null']) %}{% endif %}
+{% if checks is not empty %}
+            if (!({{ checks|join(' || ')|raw }})) {
+                throw new \InvalidArgumentException('Request body does not match the declared schema types.');
+            }
+{% endif %}
+{% if op.requestBodyType in ['string[]', 'int[]', 'float[]', 'bool[]'] %}
+{% if not op.requestBodyRequired %}
+            if ($body !== null) {
+{% endif %}
+{% if op.requestBodyRequired %}
+            foreach ($body as $item) {
+{% else %}
+                foreach ($body as $item) {
+{% endif %}
+{% if op.requestBodyType == 'string[]' %}
+{% set itemCheck = '!is_string($item)' %}
+{% elseif op.requestBodyType == 'int[]' %}
+{% set itemCheck = '!is_int($item)' %}
+{% elseif op.requestBodyType == 'float[]' %}
+{% set itemCheck = '!is_float($item) && !is_int($item)' %}
+{% else %}
+{% set itemCheck = '!is_bool($item)' %}
+{% endif %}
+{% if op.requestBodyRequired %}
+                if ({{ itemCheck|raw }}) {
+                    throw new \InvalidArgumentException('Request body contains an invalid array item.');
+                }
+            }
+{% else %}
+                    if ({{ itemCheck|raw }}) {
+                        throw new \InvalidArgumentException('Request body contains an invalid array item.');
+                    }
+                }
+            }
+{% endif %}
+{% endif %}
+{% endif %}

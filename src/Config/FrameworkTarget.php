@@ -14,4 +14,7 @@ enum FrameworkTarget: string
 
     /** Laravel: adds Request/JsonResponse controller glue and route registration helpers */
     case Laravel = 'laravel';
+
+    /** PSR-15 request handler with a self-contained router */
+    case Psr15 = 'psr15';
 }

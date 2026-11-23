@@ -71,6 +71,7 @@ readonly class OperationContext
         public ?string $requestBodyContentType = null,
         public string $requestBodyEncoding = 'json',
         public array $requestBodyMultipartFields = [],
+        public bool $requestBodyIsEnum = false,
     ) {
     }
 
@@ -337,6 +338,30 @@ readonly class OperationContext
             && str_contains($this->requestBodyType, '\\')
             && !str_contains($this->requestBodyType, '|')
             && !str_ends_with($this->requestBodyType, '[]');
+    }
+
+    public function requestBodyDocType(): ?string
+    {
+        if ($this->requestBodyType === null || (!str_contains($this->requestBodyType, '[]') && !in_array('array', explode('|', $this->requestBodyType), true))) {
+            return null;
+        }
+        $types = array_map(static function (string $type): string {
+            if ($type === 'array') {
+                return 'array<array-key, mixed>';
+            }
+            if (str_ends_with($type, '[]')) {
+                $item = substr($type, 0, -2);
+
+                return 'list<' . (str_contains($item, '\\') ? '\\' : '') . $item . '>';
+            }
+
+            return (str_contains($type, '\\') ? '\\' : '') . $type;
+        }, explode('|', $this->requestBodyType));
+        if (!$this->requestBodyRequired && !in_array('null', $types, true)) {
+            $types[] = 'null';
+        }
+
+        return implode('|', $types);
     }
 
     public function requestBodyWireExpression(bool $nullable = false): string

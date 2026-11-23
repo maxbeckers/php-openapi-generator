@@ -1,0 +1,228 @@
+{% if hasQueryParams %}
+    /**
+     * @return list<string>
+     */
+    private function queryValues(ServerRequestInterface $request, string $name): array
+    {
+        if ($request->getUri()->getQuery() === '') {
+            $raw = $request->getQueryParams()[$name] ?? null;
+            $values = is_array($raw) ? $raw : [$raw];
+
+            return array_values(array_map('strval', array_filter($values, 'is_scalar')));
+        }
+        $values = [];
+        foreach (explode('&', $request->getUri()->getQuery()) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            if ($key === $name || $key === $name . '[]') {
+                $values[] = urldecode($value);
+            }
+        }
+
+        return $values;
+    }
+
+{% endif %}
+{% if hasParams %}
+    /**
+     * @param non-empty-string|null $delimiter
+     */
+    private function parseParameter(mixed $raw, string $name, string $type, bool $required, bool $array, ?string $delimiter): mixed
+    {
+        $values = is_array($raw) ? $raw : [$raw];
+        $values = array_values(array_map('strval', array_filter($values, 'is_scalar')));
+        if ($values === []) {
+            if ($required) {
+                throw new \InvalidArgumentException(sprintf('Missing required parameter "%s".', $name));
+            }
+
+            return null;
+        }
+        if (!$array) {
+            return $this->castParameter($values[count($values) - 1], $name, $type);
+        }
+        if ($delimiter !== null) {
+            $items = [];
+            foreach ($values as $value) {
+                foreach ($value === '' ? [] : explode($delimiter, $value) as $item) {
+                    $items[] = $item;
+                }
+            }
+            $values = $items;
+        }
+
+        return array_map(fn(string $value): mixed => $this->castParameter($value, $name, $type), $values);
+    }
+
+    private function castParameter(string $value, string $name, string $type): mixed
+    {
+        foreach (explode('|', $type) as $member) {
+            $result = match ($member) {
+                'string' => $value,
+                'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE),
+                'float' => filter_var($value, FILTER_VALIDATE_FLOAT, FILTER_NULL_ON_FAILURE),
+                'bool' => filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+                'date' => \DateTimeImmutable::createFromFormat('!Y-m-d', $value) ?: null,
+                'date-time' => \DateTimeImmutable::createFromFormat(\DateTimeInterface::RFC3339, $value)
+                    ?: \DateTimeImmutable::createFromFormat(\DateTimeInterface::RFC3339_EXTENDED, $value)
+                    ?: null,
+                default => null,
+            };
+            if ($result instanceof \DateTimeImmutable) {
+                $errors = \DateTimeImmutable::getLastErrors();
+                if ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) {
+                    $result = null;
+                }
+            }
+            if ($result === null && is_subclass_of($member, \BackedEnum::class)) {
+                foreach ($member::cases() as $case) {
+                    if ((string) $case->value === $value) {
+                        $result = $case;
+                        break;
+                    }
+                }
+            }
+            if ($result !== null) {
+                return $result;
+            }
+        }
+
+        throw new \InvalidArgumentException(sprintf('Invalid value for parameter "%s".', $name));
+    }
+
+{% endif %}
+{% if hasJsonBodies %}
+    private function jsonBody(ServerRequestInterface $request, bool $required): mixed
+    {
+        $content = (string) $request->getBody();
+        if (trim($content) === '') {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        return json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+{% endif %}
+{% if hasRawBodies %}
+    private function rawBody(ServerRequestInterface $request, string $contentType, bool $required): ?string
+    {
+        $content = (string) $request->getBody();
+        if ($content === '') {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+        $this->assertContentType($request, $contentType);
+
+        return $content;
+    }
+
+{% endif %}
+{% if hasMultipartBodies %}
+    /**
+     * @return array<array-key, mixed>|null
+     */
+    private function multipartBody(ServerRequestInterface $request, bool $required): ?array
+    {
+        $parsed = $request->getParsedBody();
+        if ($parsed !== null && !is_array($parsed)) {
+            throw new \InvalidArgumentException('Multipart request body must be an array.');
+        }
+        $data = array_replace_recursive($parsed ?? [], $request->getUploadedFiles());
+        if ($data === []) {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+        $this->assertContentType($request, 'multipart/form-data');
+
+        return $this->normalizeUploads($data);
+    }
+
+    /**
+     * @param  array<array-key, mixed> $data
+     * @return array<array-key, mixed>
+     */
+    private function normalizeUploads(array $data): array
+    {
+        foreach ($data as $key => $value) {
+            if ($value instanceof UploadedFileInterface) {
+                if ($value->getError() !== UPLOAD_ERR_OK) {
+                    throw new \InvalidArgumentException('Unable to read uploaded request file.');
+                }
+                $data[$key] = (string) $value->getStream();
+            } elseif (is_array($value)) {
+                $data[$key] = $this->normalizeUploads($value);
+            }
+        }
+
+        return $data;
+    }
+
+{% endif %}
+{% if hasRawBodies or hasMultipartBodies %}
+    private function assertContentType(ServerRequestInterface $request, string $expected): void
+    {
+        $actual = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
+        if ($actual !== strtolower(trim(explode(';', $expected, 2)[0]))) {
+            throw new \InvalidArgumentException(sprintf('Expected Content-Type "%s", got "%s".', $expected, $actual === '' ? '(missing)' : $actual));
+        }
+    }
+
+{% endif %}
+{% if hasParams or hasRequestBodies %}
+    private function errorResponse(int $status, string $message): ResponseInterface
+    {
+        return $this->jsonResponse(['error' => $message], $status);
+    }
+
+{% endif %}
+{% if hasEnumBodies %}
+    /**
+     * @template T of \BackedEnum
+     * @param  T|null $value
+     * @return T
+     */
+    private function requireEnumValue(?\BackedEnum $value): \BackedEnum
+    {
+        if ($value === null) {
+            throw new \InvalidArgumentException('Invalid request body enum value.');
+        }
+
+        return $value;
+    }
+
+{% endif %}
+{% if hasParams or hasRequestBodies or hasResponsePayloads %}
+    private function jsonResponse(mixed $value, int $status): ResponseInterface
+    {
+        $normalize = static function (mixed $item) use (&$normalize): mixed {
+            if ($item instanceof \BackedEnum) {
+                return $item->value;
+            }
+            if (is_object($item) && method_exists($item, 'toResponseArray')) {
+                return $normalize($item->toResponseArray());
+            }
+            if (is_array($item)) {
+                return array_map($normalize, $item);
+            }
+
+            return $item;
+        };
+        $response = $this->responseFactory->createResponse($status)->withHeader('Content-Type', 'application/json');
+        $response->getBody()->write(json_encode($normalize($value), JSON_THROW_ON_ERROR));
+
+        return $response;
+    }
+{% endif %}

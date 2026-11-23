@@ -84,10 +84,22 @@ final class PreflightValidator
         ) {
             $diagnostics->add(new Diagnostic(
                 'config.validation-incompatible',
-                $config->strictSpecValidation ? 'error' : 'warning',
+                $config->strictSpecValidation || ($config->generationTarget === GenerationTarget::Server && $config->frameworkTarget === FrameworkTarget::Psr15) ? 'error' : 'warning',
                 '/validationStrategy',
                 'Laravel runtime validation is only wired into Laravel server controllers.',
                 'Select a compatible strategy or Laravel server target.',
+                '(configuration)',
+            ));
+        }
+        if ($config->generationTarget === GenerationTarget::Server && $config->frameworkTarget === FrameworkTarget::Psr15
+            && (!$config->generateFromArray || !$config->generateToArray)
+        ) {
+            $diagnostics->add(new Diagnostic(
+                'config.psr15-mapping',
+                'error',
+                '/generateFromArray',
+                'PSR-15 request and response mapping requires generated DTO hydration and serialization helpers.',
+                'Enable generateFromArray and generateToArray.',
                 '(configuration)',
             ));
         }
@@ -223,7 +235,17 @@ final class PreflightValidator
         }
         $groups = [];
         $methods = [];
+        $psr15Paths = [];
         foreach ($spec->paths as $path => $item) {
+            if ($config->generationTarget === GenerationTarget::Server && $config->frameworkTarget === FrameworkTarget::Psr15) {
+                $normalizedPath = preg_replace('/\{[^{}]+\}/', '{}', $path);
+                if ($normalizedPath !== null && isset($psr15Paths[$normalizedPath]) && $psr15Paths[$normalizedPath] !== $path) {
+                    $report('route.ambiguous', Diagnostic::append('/paths', $path), 'Paths have indistinguishable templates: ' . $psr15Paths[$normalizedPath] . ' and ' . $path . '.', 'Use distinct path templates.', true);
+                }
+                if ($normalizedPath !== null) {
+                    $psr15Paths[$normalizedPath] = $path;
+                }
+            }
             foreach ($item->getOperations() as $method => $operation) {
                 $pointer = Diagnostic::append('/paths', $path) . '/' . $method;
                 $operationRaw = $raw['paths'][$path][$method] ?? [];

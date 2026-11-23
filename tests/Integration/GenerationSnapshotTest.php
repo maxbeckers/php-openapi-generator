@@ -145,6 +145,9 @@ final class GenerationSnapshotTest extends TestCase
 
         foreach (FrameworkTarget::cases() as $framework) {
             foreach (ValidationStrategy::cases() as $validation) {
+                if ($framework === FrameworkTarget::Psr15 && $validation === ValidationStrategy::LaravelValidation) {
+                    continue;
+                }
                 $case = 'server-' . $framework->value . '-' . $validation->value;
                 $config = self::baseConfig();
                 $config->generationTarget = GenerationTarget::Server;
