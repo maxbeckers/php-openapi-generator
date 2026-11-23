@@ -9,6 +9,7 @@ use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
+use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentation;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
@@ -331,10 +332,51 @@ final class PreflightValidator
                     if ((string) $status === '2XX') {
                         $report('feature.success-range', Diagnostic::append($pointer . '/responses', (string) $status), 'Success status ranges are not mapped faithfully by the current generator.', 'Declare exact success statuses.');
                     }
+                    $responseSchema = null;
                     foreach ($response->content as $type => $media) {
-                        if ($type !== 'application/json') {
-                            $report('representation.response', Diagnostic::append($responsePointer . '/content', $type), 'The generated response mapper only selects application/json.', 'Use application/json or handle this representation outside the generated client.');
+                        $contentPointer = Diagnostic::append($responsePointer . '/content', $type);
+                        $normalizedType = ResponseRepresentation::normalize($type);
+                        if (preg_match('/^[A-Za-z0-9!#$&^_.+*-]+\/[A-Za-z0-9!#$&^_.+*-]+$/', $normalizedType) !== 1) {
+                            $report('representation.response', $contentPointer, 'Response Content-Type is invalid.', 'Use a valid media type.', true);
+                            continue;
                         }
+
+                        $kind = ResponseRepresentation::kind($type);
+                        if ($kind === 'stream') {
+                            $report('representation.response', $contentPointer, 'Server-sent events require the separate streaming response API.', 'Use a non-streaming response representation or consume SSE with a dedicated client.', true);
+                            continue;
+                        }
+                        if ($config->generationTarget === GenerationTarget::Server && $kind !== 'json') {
+                            $report('representation.response', $contentPointer, 'Generated server adapters currently serialize response bodies as JSON.', 'Use a JSON response representation for server generation.', true);
+                        }
+
+                        $rawMedia = $this->nodeAt($raw, $contentPointer);
+                        $rawSchema = is_array($rawMedia) && is_array($rawMedia['schema'] ?? null)
+                            ? $rawMedia['schema']
+                            : [];
+                        $resolvedSchema = $this->resolveLocalSchema($rawSchema, $raw);
+                        $schemaType = $resolvedSchema['type'] ?? null;
+                        if ($kind !== 'json' && $schemaType !== null && $schemaType !== 'string') {
+                            $report(
+                                'representation.response',
+                                $contentPointer,
+                                'Text and binary response bodies are mapped to PHP strings.',
+                                'Declare a string response schema or use a JSON representation for structured data.',
+                                true,
+                            );
+                        }
+
+                        $schemaKey = json_encode($rawSchema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                        if ($responseSchema !== null && $responseSchema !== $schemaKey) {
+                            $report(
+                                'representation.response',
+                                $contentPointer,
+                                'Alternative response representations must declare the same schema.',
+                                'Use the same response schema for every media type, or split the representations into separate operations.',
+                                true,
+                            );
+                        }
+                        $responseSchema ??= $schemaKey;
                     }
                     $this->checkFeatures($this->nodeAt($raw, $responsePointer), $responsePointer, $report, false, $raw['components']['schemas'] ?? []);
                 }

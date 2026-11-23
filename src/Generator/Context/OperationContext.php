@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Generator\Context;
 
 use MaxBeckers\OpenApiGenerator\Generator\HttpStatus;
+use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentation;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 
 /**
@@ -100,7 +101,6 @@ readonly class OperationContext
     public function errorModelArms(): array
     {
         $exact = [];
-        $ranges = [];
         $default = [];
         foreach ($this->errorResponses as $code => $type) {
             if ($type === null) {
@@ -118,7 +118,7 @@ readonly class OperationContext
             }
         }
 
-        return [...$exact, ...$ranges, ...$default];
+        return [...$exact, ...$default];
     }
 
     /**
@@ -165,6 +165,64 @@ readonly class OperationContext
         }
 
         return $codes;
+    }
+
+    /**
+     * The unique representations advertised to the server for this operation.
+     *
+     * @return list<string>
+     */
+    public function responseContentTypes(): array
+    {
+        $contentTypes = [];
+        foreach ($this->operation->responses as $response) {
+            foreach (array_keys($response->content) as $contentType) {
+                $normalized = ResponseRepresentation::normalize((string) $contentType);
+                if ($normalized !== '' && !in_array($normalized, $contentTypes, true)) {
+                    $contentTypes[] = $normalized;
+                }
+            }
+        }
+
+        return $contentTypes;
+    }
+
+    public function responseAcceptHeader(): string
+    {
+        return implode(', ', $this->responseContentTypes());
+    }
+
+    /**
+     * @return list<array{string, string|null}>
+     */
+    public function responseEncodingArms(): array
+    {
+        $exact = [];
+        $ranges = [];
+        $default = [];
+        foreach ($this->operation->responses as $status => $response) {
+            if ($response->content === []) {
+                continue;
+            }
+            $kinds = array_values(array_unique(array_map(
+                static fn (string $contentType): string => ResponseRepresentation::kind($contentType),
+                array_keys($response->content),
+            )));
+            $encoding = count($kinds) === 1 && $kinds[0] !== 'stream' ? $kinds[0] : null;
+            $status = (string) $status;
+            if (ctype_digit($status)) {
+                if ((int) $status < 200 || (int) $status >= 300) {
+                    continue;
+                }
+                $exact[] = ['$statusCode === ' . (int) $status, $encoding];
+            } elseif (preg_match('/^[1-5]XX$/i', $status) === 1) {
+                continue;
+            } elseif ($status === 'default') {
+                $default[] = ['true', $encoding];
+            }
+        }
+
+        return [...$exact, ...$ranges, ...$default];
     }
 
     /**

@@ -31,7 +31,13 @@ generated/
 - nullable query params are omitted from the final request
 - request bodies use generated `toArray()` output
 - response payloads are mapped back via generated `fromArray()` methods
+- all adapters send the same `Accept` header for declared response representations and return
+  text/binary response bodies as byte-preserving PHP strings
+- `application/*+json` responses (including vendor and problem JSON) use the JSON decoder;
+  media-type parameters are ignored when selecting the decoder
 - `void` operations still execute HTTP calls and skip response deserialization
+- SSE remains unsupported rather than being buffered into a string; generated server adapters
+  continue to return JSON and reject non-JSON response contracts during preflight
 
 ## Typical Configuration
 

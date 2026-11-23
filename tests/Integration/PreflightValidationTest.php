@@ -107,6 +107,65 @@ final class PreflightValidationTest extends TestCase
         self::assertTrue($diagnostics->hasErrors());
     }
 
+    public function testStreamingAndNonJsonServerResponsesRemainExplicitlyUnsupported(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Server;
+        $spec = $this->spec();
+        $spec['paths']['/stream'] = [
+            'get' => [
+                'responses' => [
+                    '200' => [
+                        'description' => 'Event stream',
+                        'content' => ['text/event-stream' => ['schema' => ['type' => 'string']]],
+                    ],
+                ],
+            ],
+        ];
+        $spec['paths']['/raw'] = [
+            'get' => [
+                'responses' => [
+                    '200' => [
+                        'description' => 'Text response',
+                        'content' => ['text/plain' => ['schema' => ['type' => 'string']]],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $responseDiagnostics = array_values(array_filter(
+            $diagnostics->all(),
+            static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.response',
+        ));
+
+        self::assertCount(2, $responseDiagnostics);
+        $messages = implode(' ', array_column($responseDiagnostics, 'message'));
+        self::assertStringContainsString('streaming response API', $messages);
+        self::assertStringContainsString('serialize response bodies as JSON', $messages);
+    }
+
+    public function testResponseAlternativesWithDifferentSchemasBlockGeneration(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['responses']['200']['content'] = [
+            'application/json' => ['schema' => ['$ref' => '#/components/schemas/Pet']],
+            'text/plain' => ['schema' => ['type' => 'string']],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $responseDiagnostics = array_values(array_filter(
+            $diagnostics->all(),
+            static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.response',
+        ));
+
+        self::assertCount(1, $responseDiagnostics);
+        self::assertStringContainsString('must declare the same schema', $responseDiagnostics[0]->message);
+        self::assertTrue($diagnostics->hasErrors());
+    }
+
     public function testGenerationDoesNotChangeExistingFilesOnInvalidInput(): void
     {
         $this->writeSpec($this->spec());

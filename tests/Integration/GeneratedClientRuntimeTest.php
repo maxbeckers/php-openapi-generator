@@ -239,6 +239,69 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertTrue($pong->ok);
     }
 
+    #[DataProvider('adapters')]
+    public function testVendorJsonTextBinaryAndErrorResponses(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient(
+            $adapter,
+            ValidationStrategy::None,
+            typedErrors: true,
+            fixture: 'response-representations.yaml',
+        );
+        $client = $this->instantiateClient($adapter);
+
+        $this->queueResponse(200, ['Content-Type' => 'Application/Vnd.Example.Widget+Json; Charset=UTF-8'], '{"id":"w1","name":"Vendor"}');
+        $widget = $client->getVendorJson();
+        self::assertInstanceOf($this->model('Widget'), $widget);
+        self::assertSame('Vendor', $widget->name);
+        self::assertSame(
+            'application/vnd.example.widget+json, application/problem+json',
+            $this->requests[0]['headers']['accept'] ?? null,
+        );
+
+        $this->queueResponse(200, ['Content-Type' => 'Text/HTML; Charset=UTF-8'], '<h1>hello</h1>');
+        self::assertSame('<h1>hello</h1>', $client->getText());
+        self::assertSame('text/html', $this->requests[1]['headers']['accept'] ?? null);
+
+        $this->queueResponse(200, [], '<h1>header omitted</h1>');
+        self::assertSame('<h1>header omitted</h1>', $client->getText());
+
+        $binary = "\x00\xFF\x10\x80";
+        $this->queueResponse(200, ['Content-Type' => 'application/octet-stream'], $binary);
+        self::assertSame($binary, $client->getBinary());
+        self::assertSame('application/octet-stream', $this->requests[3]['headers']['accept'] ?? null);
+
+        $this->queueResponse(200, ['Content-Type' => 'text/plain; charset=utf-8'], 'plain value');
+        self::assertSame('plain value', $client->getMultiRepresentation());
+        self::assertSame('application/json, text/plain', $this->requests[4]['headers']['accept'] ?? null);
+
+        $this->queueResponse(200, [], 'ambiguous');
+        try {
+            $client->getMultiRepresentation();
+            self::fail('An ambiguous response representation requires Content-Type.');
+        } catch (\UnexpectedValueException $exception) {
+            self::assertStringContainsString('Content-Type is required', $exception->getMessage());
+        }
+
+        $this->queueResponse(404, ['Content-Type' => 'application/problem+json; charset=utf-8'], '{"title":"Missing","status":404}');
+        try {
+            $client->getVendorJson();
+            self::fail('Expected a typed vendor-JSON API exception.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame($this->model('Problem'), $exception->payload::class);
+            self::assertSame('Missing', $exception->payload->title);
+        }
+
+        $this->queueResponse(404, ['Content-Type' => 'text/plain'], 'plain error');
+        try {
+            $client->getTextError();
+            self::fail('Expected a text API exception.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('plain error', $exception->payload);
+            self::assertSame('plain error', $exception->responseBody);
+        }
+    }
+
     /**
      * @return iterable<string, array{HttpClientAdapter, int}>
      */
@@ -293,7 +356,7 @@ final class GeneratedClientRuntimeTest extends TestCase
                 'getWidget',
                 ['Content-Type' => 'text/html; charset=UTF-8'],
                 '<html></html>',
-                'Expected a JSON response for operation "getWidget", got content type "text/html; charset=UTF-8".',
+                'Expected a declared response Content-Type for operation "getWidget", got content type "text/html; charset=UTF-8".',
             ];
             yield $adapter->value . ' scalar instead of object' => [
                 $adapter,
@@ -558,7 +621,7 @@ final class GeneratedClientRuntimeTest extends TestCase
             self::fail('Expected an API exception.');
         } catch (\RuntimeException $exception) {
             self::assertSame($this->namespace . '\\Api\\Exception\\NotFoundException', $exception::class);
-            self::assertNull($exception->payload);
+            self::assertSame('not found', $exception->payload);
             self::assertSame('not found', $exception->responseBody);
         }
     }

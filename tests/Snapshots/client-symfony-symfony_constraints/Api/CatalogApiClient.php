@@ -30,14 +30,78 @@ final class CatalogApiClient implements CatalogApiClientInterface
         }
     }
 
-    private function decodeJsonResponse(string $contentType, string $body, string $operationId): mixed
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function responseContentTypeMatches(string $contentType, array $declaredContentTypes): bool
     {
-        if ($contentType !== '' && !str_contains(strtolower($contentType), 'json')) {
-            throw new \UnexpectedValueException(sprintf(
-                'Expected a JSON response for operation "%s", got content type "%s".',
-                $operationId,
-                $contentType,
-            ));
+        $actual = strtolower(trim(explode(';', $contentType, 2)[0]));
+        $actualParts = explode('/', $actual, 2);
+        if (count($actualParts) !== 2) {
+            return false;
+        }
+
+        foreach ($declaredContentTypes as $declaredContentType) {
+            $declaredParts = explode('/', strtolower($declaredContentType), 2);
+            if (count($declaredParts) === 2
+                && ($declaredParts[0] === '*' || $declaredParts[0] === $actualParts[0])
+                && ($declaredParts[1] === '*' || $declaredParts[1] === $actualParts[1])
+            ) {
+                return true;
+            }
+        }
+
+        if ($actualParts[0] === 'application'
+            && ($actualParts[1] === 'json' || str_ends_with($actualParts[1], '+json'))
+        ) {
+            foreach ($declaredContentTypes as $declaredContentType) {
+                $declaredMediaType = strtolower(trim(explode(';', $declaredContentType, 2)[0]));
+                if ($declaredMediaType === 'application/json'
+                    || (str_starts_with($declaredMediaType, 'application/') && str_ends_with($declaredMediaType, '+json'))
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function decodeResponseBody(
+        string $contentType,
+        string $body,
+        string $operationId,
+        ?string $defaultEncoding,
+        array $declaredContentTypes,
+    ): mixed {
+        if ($contentType === '') {
+            if ($defaultEncoding === null) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Response Content-Type is required to select a representation for operation "%s".',
+                    $operationId,
+                ));
+            }
+            $encoding = $defaultEncoding;
+        } else {
+            if (!$this->responseContentTypeMatches($contentType, $declaredContentTypes)) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                    $operationId,
+                    $contentType,
+                ));
+            }
+            $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            $encoding = $mediaType === 'application/json'
+                || (str_starts_with($mediaType, 'application/') && str_ends_with($mediaType, '+json'))
+                ? 'json'
+                : (str_starts_with($mediaType, 'text/') ? 'text' : 'binary');
+        }
+
+        if ($encoding !== 'json') {
+            return $body;
         }
 
         try {
@@ -104,13 +168,22 @@ final class CatalogApiClient implements CatalogApiClientInterface
     public function listCatalogItems(): array
     {
         $url = rtrim($this->baseUrl, '/') . '/catalog/items';
+        $headers = [];
+        $headers['Accept'] = 'application/json';
         $response = $this->httpClient->request(
             'GET',
             $url,
+            [
+                'headers' => $headers,
+            ],
         );
         $statusCode = $response->getStatusCode();
         $this->assertSuccessfulStatus($statusCode, 'listCatalogItems');
-        $data = $this->decodeJsonResponse($response->getHeaders(false)['content-type'][0] ?? '', $response->getContent(false), 'listCatalogItems');
+        $defaultEncoding = match (true) {
+            $statusCode === 200 => 'json',
+            default => null,
+        };
+        $data = $this->decodeResponseBody($response->getHeaders(false)['content-type'][0] ?? '', $response->getContent(false), 'listCatalogItems', $defaultEncoding, ['application/json']);
         if (!is_array($data) || !array_is_list($data)) {
             throw new \UnexpectedValueException('Expected a JSON array response for listCatalogItems.');
         }

@@ -11,10 +11,10 @@ use MaxBeckers\OpenApiGenerator\Generator\Context\OperationContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ParameterContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\SecuritySchemeContext;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
-use MaxBeckers\OpenApiGenerator\Spec\MediaType;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 use MaxBeckers\OpenApiGenerator\Spec\Parameter;
+use MaxBeckers\OpenApiGenerator\Spec\Response;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
 /**
@@ -459,13 +459,14 @@ readonly class OperationContextBuilder
 
             if ($isSuccess) {
                 $successCodes[] = $code;
-                $mediaType = $response->content['application/json'] ?? null;
-                $successResponses[$code] = $this->resolveResponseType($mediaType, $components);
-                $nullableSuccessPayload = $nullableSuccessPayload
-                    || ($mediaType?->schema !== null && $this->isNullableSchema($mediaType->schema, $components));
+                $successResponses[$code] = $this->resolveResponseType($response, $components);
+                foreach ($response->content as $mediaType) {
+                    $nullableSuccessPayload = $nullableSuccessPayload
+                        || ($mediaType->schema !== null && $this->isNullableSchema($mediaType->schema, $components));
+                }
             } else {
                 $errorCodes[] = $code;
-                $errorType = $this->resolveResponseType($response->content['application/json'] ?? null, $components);
+                $errorType = $this->resolveJsonResponseType($response, $components);
                 $errorResponses[$code] = $errorType !== null && str_contains($errorType, '\\') && !str_ends_with($errorType, '[]')
                     ? $errorType
                     : null;
@@ -475,10 +476,12 @@ readonly class OperationContextBuilder
         // Without explicit 2xx responses, the `default` response describes successful responses too.
         if ($successResponses === [] && isset($operation->responses['default'])) {
             unset($errorResponses['default']);
-            $mediaType = $operation->responses['default']->content['application/json'] ?? null;
-            $successResponses['default'] = $this->resolveResponseType($mediaType, $components);
-            $nullableSuccessPayload = $mediaType?->schema !== null
-                && $this->isNullableSchema($mediaType->schema, $components);
+            $response = $operation->responses['default'];
+            $successResponses['default'] = $this->resolveResponseType($response, $components);
+            foreach ($response->content as $mediaType) {
+                $nullableSuccessPayload = $nullableSuccessPayload
+                    || ($mediaType->schema !== null && $this->isNullableSchema($mediaType->schema, $components));
+            }
         }
 
         $uniqueTypes = array_values(array_unique(array_filter(
@@ -512,15 +515,33 @@ readonly class OperationContextBuilder
         return [$returnType, $returnsArray, $successCodes, $errorCodes, $successResponses, $uniqueTypes, $returnsNullable, $errorResponses];
     }
 
-    private function resolveResponseType(?MediaType $mediaType, Components $components): ?string
+    private function resolveResponseType(Response $response, Components $components): ?string
     {
-        if ($mediaType?->schema === null) {
-            return null;
+        foreach ($response->content as $contentType => $mediaType) {
+            if ($mediaType->schema !== null) {
+                $type = $this->schemaToPhpType($mediaType->schema, $components);
+
+                return $type === 'mixed' ? null : $type;
+            }
+            if (ResponseRepresentation::kind($contentType) !== 'json') {
+                return 'string';
+            }
         }
 
-        $type = $this->schemaToPhpType($mediaType->schema, $components);
+        return null;
+    }
 
-        return $type === 'mixed' ? null : $type;
+    private function resolveJsonResponseType(Response $response, Components $components): ?string
+    {
+        foreach ($response->content as $contentType => $mediaType) {
+            if ($mediaType->schema !== null && ResponseRepresentation::kind($contentType) === 'json') {
+                $type = $this->schemaToPhpType($mediaType->schema, $components);
+
+                return $type === 'mixed' ? null : $type;
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -186,10 +186,21 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 
 {% endif %}
 {% if config.typedErrorResponses %}
+    private function isJsonContentType(string $contentType): bool
+    {
+        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+
+        return $mediaType === 'application/json'
+            || (str_starts_with($mediaType, 'application/') && str_ends_with($mediaType, '+json'));
+    }
+
     private function decodeErrorPayload(string $contentType, string $body): mixed
     {
-        if ($body === '' || ($contentType !== '' && !str_contains(strtolower($contentType), 'json'))) {
+        if ($body === '') {
             return null;
+        }
+        if ($contentType !== '' && !$this->isJsonContentType($contentType)) {
+            return $body;
         }
 
         try {
@@ -293,14 +304,78 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% endif %}
 
 {% if hasResponsePayloads %}
-    private function decodeJsonResponse(string $contentType, string $body, string $operationId): mixed
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function responseContentTypeMatches(string $contentType, array $declaredContentTypes): bool
     {
-        if ($contentType !== '' && !str_contains(strtolower($contentType), 'json')) {
-            throw new \UnexpectedValueException(sprintf(
-                'Expected a JSON response for operation "%s", got content type "%s".',
-                $operationId,
-                $contentType,
-            ));
+        $actual = strtolower(trim(explode(';', $contentType, 2)[0]));
+        $actualParts = explode('/', $actual, 2);
+        if (count($actualParts) !== 2) {
+            return false;
+        }
+
+        foreach ($declaredContentTypes as $declaredContentType) {
+            $declaredParts = explode('/', strtolower($declaredContentType), 2);
+            if (count($declaredParts) === 2
+                && ($declaredParts[0] === '*' || $declaredParts[0] === $actualParts[0])
+                && ($declaredParts[1] === '*' || $declaredParts[1] === $actualParts[1])
+            ) {
+                return true;
+            }
+        }
+
+        if ($actualParts[0] === 'application'
+            && ($actualParts[1] === 'json' || str_ends_with($actualParts[1], '+json'))
+        ) {
+            foreach ($declaredContentTypes as $declaredContentType) {
+                $declaredMediaType = strtolower(trim(explode(';', $declaredContentType, 2)[0]));
+                if ($declaredMediaType === 'application/json'
+                    || (str_starts_with($declaredMediaType, 'application/') && str_ends_with($declaredMediaType, '+json'))
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function decodeResponseBody(
+        string $contentType,
+        string $body,
+        string $operationId,
+        ?string $defaultEncoding,
+        array $declaredContentTypes,
+    ): mixed {
+        if ($contentType === '') {
+            if ($defaultEncoding === null) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Response Content-Type is required to select a representation for operation "%s".',
+                    $operationId,
+                ));
+            }
+            $encoding = $defaultEncoding;
+        } else {
+            if (!$this->responseContentTypeMatches($contentType, $declaredContentTypes)) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                    $operationId,
+                    $contentType,
+                ));
+            }
+            $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            $encoding = $mediaType === 'application/json'
+                || (str_starts_with($mediaType, 'application/') && str_ends_with($mediaType, '+json'))
+                ? 'json'
+                : (str_starts_with($mediaType, 'text/') ? 'text' : 'binary');
+        }
+
+        if ($encoding !== 'json') {
+            return $body;
         }
 
         try {
@@ -405,7 +480,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         $url = rtrim($this->baseUrl, '/') . {{ op.phpPath }}{% if hasQuery %} . ($queryString === '' ? '' : '?' . $queryString){% endif %};
 {% set hasSecurityCookies = isSecured and 'apiKey:cookie' in opSecurityKinds %}
 {% set hasCookies = op.cookieParams is not empty or hasSecurityCookies %}
-{% set hasHeaders = op.headerParams is not empty or hasCookies or isSecured %}
+{% set hasHeaders = op.headerParams is not empty or hasCookies or isSecured or op.responseAcceptHeader() != '' %}
 {% if op.headerParams is not empty %}
         $headers = array_filter([
 {% for p in op.headerParams %}
@@ -462,6 +537,12 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             $headers['Cookie'] = implode('; ', $cookies);
 {% endif %}
         }
+{% endif %}
+{% if op.responseAcceptHeader() != '' %}
+{% if op.headerParams is empty and not hasCookies and not isSecured %}
+        $headers = [];
+{% endif %}
+        $headers['Accept'] = {{ op.responseAcceptHeader()|php_export|raw }};
 {% endif %}
 {% if config.httpClient.value == 'symfony' %}
 {% include 'client/operation/symfony.php.twig' %}

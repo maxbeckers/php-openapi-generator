@@ -55,8 +55,9 @@ Generated client methods usually follow this flow:
 
 1. Build URL from `baseUrl` (trailing slashes are trimmed) and URL-encoded path values.
 2. Build the query string and body payload from typed inputs.
-3. Execute HTTP request with selected adapter.
-4. Decode the JSON response and map it back into generated DTOs via `fromResponseArray()`.
+3. Advertise the operation's declared response media types with `Accept`, then execute with the selected adapter.
+4. Decode JSON-compatible responses and map DTOs via `fromResponseArray()`; text and binary
+   responses are returned as PHP strings containing the response bytes.
 
 Shared behavior:
 
@@ -77,6 +78,16 @@ Shared behavior:
   metadata is honored. Null/omitted properties are skipped.
 - multipart encoding uses in-memory byte strings and a generated boundary, so
   the generated client does not take ownership of caller streams or resources
+- `application/json` and `application/*+json` responses are decoded as JSON;
+  media type parameters and casing do not affect selection
+- `text/*` responses and non-JSON binary media types are returned as
+  byte-preserving PHP strings without transcoding; they are not streams or files
+- multiple response media types are advertised together and the response
+  `Content-Type` selects JSON versus raw-body decoding. Alternatives must
+  declare the same schema.
+- if a response omits `Content-Type`, decoding uses that status's declared
+  representation when unambiguous; alternatives within the selected response
+  require the header
 - a request body declaring multiple media types is rejected with a blocking
   preflight diagnostic because the generated method has no content-type
   selector; unsupported representations and multipart encoding options are
@@ -92,8 +103,11 @@ Shared behavior:
   the success payload
 - non-2xx responses throw a `RuntimeException` identifying the operation and
   HTTP status code (see [Typed Error Responses](#typed-error-responses))
-- non-JSON content types, invalid JSON and unexpected JSON shapes throw an
-  `UnexpectedValueException` identifying the operation
+- invalid JSON, missing ambiguous `Content-Type` headers and unexpected JSON
+  shapes throw an `UnexpectedValueException` identifying the operation
+- server-sent events remain unsupported until a dedicated incremental API
+  defines cancellation, failure and resource-lifetime behavior. Server targets
+  continue to emit JSON and reject non-JSON response contracts during preflight.
 - `format: date` / `format: date-time` parameters are typed
   `\DateTimeInterface` and sent as `Y-m-d` / RFC 3339
 
@@ -127,7 +141,8 @@ per documented status code, such as `NotFoundException` or
 standard reason phrase). The exception exposes `statusCode`, `operationId`,
 `responseBody` and `payload`. When the error response documents a JSON model
 (by exact code, `4XX`/`5XX` range or `default`), `payload` is the hydrated
-model; otherwise it is the decoded JSON or `null`.
+model; otherwise it is the decoded JSON value, raw text/binary body, or `null`
+for an empty body.
 
 ```php
 try {

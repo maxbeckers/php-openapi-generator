@@ -47,9 +47,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Record"
-            text/plain:
-              schema:
-                type: string
         "204":
           description: No content
     put:

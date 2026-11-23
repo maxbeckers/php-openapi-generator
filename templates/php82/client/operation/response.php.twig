@@ -26,13 +26,22 @@
 {% if op.returnType == 'void' %}
         // {{ op.successCodes|join(', ') }}
 {% else %}
+{% set encodingArms = op.responseEncodingArms() %}
 {% set emptyCodes = op.emptySuccessCodes() %}
 {% if emptyCodes is not empty %}
         if (in_array($statusCode, [{{ emptyCodes|join(', ') }}], true)) {
             return null;
         }
 {% endif %}
-        $data = $this->decodeJsonResponse({{ responseContentType }}, {{ responseBody }}, '{{ op.operationId }}');
+        $defaultEncoding = match (true) {
+{% for arm in encodingArms %}
+            {{ arm[0] }} => {{ arm[1]|php_export|raw }},
+{% endfor %}
+{% if encodingArms|filter(arm => arm[0] == 'true') is empty %}
+            default => null,
+{% endif %}
+        };
+        $data = $this->decodeResponseBody({{ responseContentType }}, {{ responseBody }}, '{{ op.operationId }}', $defaultEncoding, [{{ op.responseContentTypes()|map(contentType => contentType|php_export)|join(', ')|raw }}]);
 {% if op.returnsNullable %}
         if ($data === null) {
             return null;
