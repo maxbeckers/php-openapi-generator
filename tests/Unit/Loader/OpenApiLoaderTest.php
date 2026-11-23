@@ -53,6 +53,36 @@ class OpenApiLoaderTest extends TestCase
         self::assertSame('pets', $spec->tags[0]->name);
     }
 
+    public function testOpenApi32LoadsQueryAndTagMetadataWithoutChangingOlderVersions(): void
+    {
+        $spec = $this->loader->loadFile(__DIR__ . '/../../Fixtures/openapi-32-query.yaml');
+        self::assertSame('Catalog', $spec->tags[1]->parent);
+        self::assertSame('nav', $spec->tags[1]->kind);
+        self::assertSame('search', $spec->paths['/search']->query?->operationId);
+
+        $older = $this->loader->load([
+            'openapi' => '3.1.0',
+            'tags' => [['name' => 'Widgets', 'parent' => 'Catalog', 'kind' => 'nav']],
+            'paths' => ['/search' => ['query' => ['operationId' => 'search']]],
+        ]);
+        self::assertNull($older->tags[0]->parent);
+        self::assertNull($older->tags[0]->kind);
+        self::assertNull($older->paths['/search']->query);
+    }
+
+    public function testOpenApi32LoadsQueryWebhooksAndMergesPathParameters(): void
+    {
+        $spec = $this->loader->load([
+            'openapi' => '3.2.0',
+            'webhooks' => ['onSearch' => [
+                'parameters' => [['name' => 'locale', 'in' => 'query', 'schema' => ['type' => 'string']]],
+                'query' => ['operationId' => 'onSearch', 'responses' => ['204' => ['description' => 'OK']]],
+            ]],
+        ]);
+        self::assertSame('onSearch', $spec->webhooks['onSearch']->query?->operationId);
+        self::assertSame('locale', $spec->webhooks['onSearch']->query?->parameters[0]->name);
+    }
+
     public function testComponentsSchemasAreHydrated(): void
     {
         $spec = $this->loader->loadFile($this->petstoreFixture);

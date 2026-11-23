@@ -50,6 +50,7 @@ class LocalReferenceResolver
         $this->componentSources = [];
         $this->schemaTargets = [];
         $this->sources = [];
+        $this->rootDocument = [];
 
         $this->rootPath = $this->canonicalPath($path, null, true);
         $this->rootDirectory = dirname($this->rootPath);
@@ -227,7 +228,7 @@ class LocalReferenceResolver
             if (count($node) > 1) {
                 $siblings = $node;
                 unset($siblings['$ref']);
-                $is31 = preg_match('/^3\.1\./', (string) ($this->rootDocument['openapi'] ?? '')) === 1;
+                $is31 = preg_match('/^3\.[12]\./', (string) ($this->rootDocument['openapi'] ?? '')) === 1;
                 if (!$is31 || ($context !== 'schema' && array_diff(array_keys($siblings), ['summary', 'description']) !== [])) {
                     throw new ReferenceResolutionException(sprintf(
                         'Unsupported $ref siblings at %s. OpenAPI 3.1 allows schema keywords beside a schema $ref, and summary/description beside a Reference Object.',
@@ -351,6 +352,7 @@ class LocalReferenceResolver
                 },
                 'path' => match ($token) {
                     'get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace' => 'operation',
+                    'query' => preg_match('/^3\.2\.\d+$/', (string) ($this->rootDocument['openapi'] ?? '')) === 1 ? 'operation' : 'data',
                     'parameters' => 'parameter-list',
                     default => 'data',
                 },
@@ -620,6 +622,13 @@ class LocalReferenceResolver
     {
         if (!isset($this->documentCache[$path])) {
             $this->documentCache[$path] = $this->parseDocument($path);
+        }
+
+        if ($path !== $this->rootPath
+            && preg_match('/^3\.2\.\d+$/', (string) ($this->rootDocument['openapi'] ?? '')) === 1
+            && array_key_exists('$self', $this->documentCache[$path])
+        ) {
+            throw new ReferenceResolutionException(sprintf('OpenAPI 3.2 $self is not supported in referenced document "%s".', $path));
         }
 
         return $this->documentCache[$path];

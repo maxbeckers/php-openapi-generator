@@ -15,7 +15,11 @@ final class {{ group.className }}Routes
     public static function register(string $controller = {{ group.className }}Controller::class): void
     {
 {% for op in group.operations %}
+{% if op.httpMethod == 'query' %}
+        Route::match(['QUERY'], {{ op.path|php_export }}, [$controller, {{ (op.operationId ~ 'Action')|php_export }}]);
+{% else %}
         Route::{{ op.httpMethod }}({{ op.path|php_export }}, [$controller, {{ (op.operationId ~ 'Action')|php_export }}]);
+{% endif %}
 {% endfor %}
     }
 }

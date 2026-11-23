@@ -587,6 +587,91 @@ final class PreflightValidationTest extends TestCase
         self::assertTrue($this->service->validate($this->config, $this->directory)->hasErrors());
     }
 
+    public function testOpenApi32UnsupportedFeaturesBlockEvenWithoutStrictMode(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.2.0';
+        $spec['$self'] = 'https://example.test/api';
+        $spec['components']['schemas']['Pet']['discriminator'] = ['propertyName' => 'kind', 'defaultMapping' => 'Pet'];
+        $spec['paths']['/pets']['additionalOperations'] = ['CUSTOM' => ['responses' => ['204' => ['description' => 'OK']]]];
+        $spec['paths']['/pets']['get']['parameters'] = [['name' => 'query', 'in' => 'querystring', 'content' => ['application/json' => ['schema' => ['type' => 'object']]]]];
+        $media = &$spec['paths']['/pets']['get']['responses']['200']['content']['application/json'];
+        $media['itemSchema'] = ['type' => 'string'];
+        $media['itemEncoding'] = [];
+        $media['prefixEncoding'] = [];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertSame([
+            '/$self',
+            '/components/schemas/Pet/discriminator/defaultMapping',
+            '/paths/~1pets/additionalOperations',
+            '/paths/~1pets/get/parameters/0/in',
+            '/paths/~1pets/get/responses/200/content/application~1json/itemEncoding',
+            '/paths/~1pets/get/responses/200/content/application~1json/itemSchema',
+            '/paths/~1pets/get/responses/200/content/application~1json/prefixEncoding',
+        ], array_column($diagnostics->all(), 'pointer'));
+        self::assertSame(['feature.openapi32'], array_values(array_unique(array_column($diagnostics->all(), 'code'))));
+        self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
+    }
+
+    public function testOpenApi32ReferenceSiblingAnnotationsAndExampleDataRemainSupported(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.2.0';
+        $spec['components']['schemas']['Alias'] = [
+            '$ref' => '#/components/schemas/Pet',
+            'description' => 'Alias',
+            'example' => ['defaultMapping' => 'data', 'itemSchema' => ['in' => 'querystring']],
+        ];
+        $this->writeSpec($spec);
+        $this->config->strictSpecValidation = true;
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+    }
+
+    public function testOpenApi32RejectsSelfInExternalDocuments(): void
+    {
+        file_put_contents($this->directory . DIRECTORY_SEPARATOR . 'models.json', json_encode([
+            '$self' => 'https://example.test/models',
+            'schemas' => ['Pet' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]]],
+        ], JSON_THROW_ON_ERROR));
+        $spec = $this->spec();
+        $spec['openapi'] = '3.2.0';
+        $spec['components']['schemas']['Pet'] = ['$ref' => 'models.json#/schemas/Pet'];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertStringContainsString('OpenAPI 3.2 $self is not supported', implode("\n", array_map('strval', $diagnostics->all())));
+    }
+
+    public function testOpenApi32SequentialMediaAreNotMisinterpretedAsBufferedStrings(): void
+    {
+        foreach (['application/jsonl', 'application/x-ndjson', 'application/json-seq', 'application/geo+json-seq', 'text/event-stream', 'multipart/mixed'] as $type) {
+            $spec = $this->spec();
+            $spec['openapi'] = '3.2.0';
+            $spec['paths']['/pets']['get']['responses']['200']['content'] = [$type => ['schema' => ['type' => 'string']]];
+            $this->writeSpec($spec);
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+            self::assertTrue($diagnostics->hasErrors(), $type);
+            self::assertContains('feature.openapi32', array_column($diagnostics->all(), 'code'), $type);
+        }
+    }
+
+    public function testOpenApi32TagMetadataTypesAreValidated(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.2.0';
+        $spec['tags'] = [['name' => 'Pets', 'parent' => [], 'kind' => true]];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertSame(['/tags/0/kind', '/tags/0/parent'], array_column($diagnostics->all(), 'pointer'));
+    }
+
     public function testAdvancedSchemaDiagnosticsDependOnRuntimeValidationStrategy(): void
     {
         $spec = $this->spec();

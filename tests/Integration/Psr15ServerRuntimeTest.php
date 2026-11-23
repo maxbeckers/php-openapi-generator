@@ -50,6 +50,32 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(['id' => 'w1', 'name' => 'Widget'], json_decode((string) $response->getBody(), true));
     }
 
+    public function testOpenApi32QueryMethodRoutesAndMapsBody(): void
+    {
+        [$router, $widgets] = $this->router(fixture: 'openapi-32-query.yaml');
+        $result = $this->namespace . '\\Model\\SearchResult';
+        $widgets->expects(self::once())->method('search')
+            ->with(self::callback(static fn ($body): bool => $body->term === 'example'))
+            ->willReturn($result::fromArray(['value' => 'matched']));
+
+        $response = $router->handle(new ServerRequest('QUERY', '/search', ['Content-Type' => 'application/json'], '{"term":"example"}'));
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(['value' => 'matched'], json_decode((string) $response->getBody(), true));
+    }
+
+    public function testOpenApi32QueryAndGetShareAPath(): void
+    {
+        [$router, $widgets] = $this->router(useNotFoundResponses: true, fixture: 'openapi-32-query-same-path.yaml');
+        $widgets->expects(self::once())->method('listSearches');
+        $widgets->expects(self::once())->method('search')->with('example');
+
+        self::assertSame(204, $router->handle(new ServerRequest('GET', '/search'))->getStatusCode());
+        self::assertSame(204, $router->handle(new ServerRequest('QUERY', '/search', ['Content-Type' => 'application/json'], '"example"'))->getStatusCode());
+        $response = $router->handle(new ServerRequest('POST', '/search'));
+        self::assertSame(405, $response->getStatusCode());
+        self::assertSame('GET, QUERY', $response->getHeaderLine('Allow'));
+    }
+
     public function testJsonBodyHydrationAndBadRequests(): void
     {
         [$router, $widgets] = $this->router(ValidationStrategy::NativeMethod);

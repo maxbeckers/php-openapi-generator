@@ -149,8 +149,8 @@ final class PreflightValidator
             [$document, $pointer] = $source($pointer);
             $diagnostics->add(new Diagnostic($code, $blocking || $config->strictSpecValidation ? 'error' : 'warning', $pointer, $message, $hint, $document));
         };
-        if (preg_match('/^3\.(0|1)\.\d+$/', $spec->openapi) !== 1) {
-            $report('openapi.version', '/openapi', 'Only OpenAPI 3.0.x and 3.1.x are supported.', 'Convert the document to a supported OpenAPI version.');
+        if (preg_match('/^3\.(0|1|2)\.\d+$/', $spec->openapi) !== 1) {
+            $report('openapi.version', '/openapi', 'Only OpenAPI 3.0.x, 3.1.x and the supported subset of 3.2.x are supported.', 'Convert the document to a supported OpenAPI version.');
         }
         foreach (['title', 'version'] as $field) {
             if (($raw['info'][$field] ?? '') === '') {
@@ -186,7 +186,10 @@ final class PreflightValidator
                     $raw['components']['schemas'] ?? [],
                     $config->validationStrategy === ValidationStrategy::NativeMethod,
                 );
-                foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as $method) {
+                foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace', 'query'] as $method) {
+                    if ($method === 'query' && preg_match('/^3\.2\.\d+$/', $spec->openapi) !== 1) {
+                        continue;
+                    }
                     $operation = $webhook[$method] ?? null;
                     if (!is_array($operation)) {
                         continue;

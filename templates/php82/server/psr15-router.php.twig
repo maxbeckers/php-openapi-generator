@@ -77,7 +77,7 @@ final class Psr15Router implements RequestHandlerInterface
         $matchedPath = null;
         $allowed = [];
         foreach (self::ROUTES as $route) {
-            if (($matchedPath !== null && $matchedPath !== $route['path']) || preg_match($route['pattern'], $path, $matches) !== 1) {
+            if ({% if hasMultiplePaths %}($matchedPath !== null && $matchedPath !== $route['path']) || {% endif %}preg_match($route['pattern'], $path, $matches) !== 1) {
                 continue;
             }
             $matchedPath = $route['path'];
@@ -183,7 +183,11 @@ final class Psr15Router implements RequestHandlerInterface
 {% endfor %}
 {% endfor %}
 {% if nativeRequest or nativeResponse %}
+{% if nativeRequest and not nativeResponse %}
+{{ validation.renderNativePayloadMethod('    ', false, nativeRequest, nativeResponse)|trim("\n") }}
+{% else %}
 {{ validation.renderNativePayloadMethod('    ', false, nativeRequest, nativeResponse) }}
+{% endif %}
 {% endif %}
 {% if symfonyRequest or symfonyResponse %}
 {{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse) }}

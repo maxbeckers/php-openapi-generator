@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation;
 
+use MaxBeckers\OpenApiGenerator\Spec\PathItem;
+
 /**
  * Checks the shapes consumed by the typed loader, not the complete OpenAPI meta-schema.
  */
 final class StructureValidator
 {
-    private const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
+    private bool $openApi32 = false;
 
     /**
      * @param array<string, mixed> $data
@@ -17,6 +19,8 @@ final class StructureValidator
      */
     public function validate(array $data, DiagnosticBag $diagnostics, ?string $document = null, ?callable $source = null): void
     {
+        $version = $data['openapi'] ?? null;
+        $this->openApi32 = is_string($version) && preg_match('/^3\.2\.\d+$/', $version) === 1;
         $this->visit($data, 'document', '', $diagnostics, $document, $source);
     }
 
@@ -60,6 +64,57 @@ final class StructureValidator
             }
         }
 
+        if ($this->openApi32) {
+            $unsupported = match ($kind) {
+                'document' => ['$self'],
+                'path' => ['additionalOperations'],
+                'discriminator' => ['defaultMapping'],
+                'media', 'encoding' => ['itemSchema', 'itemEncoding', 'prefixEncoding'],
+                default => [],
+            };
+            foreach ($unsupported as $field) {
+                if (array_key_exists($field, $node)) {
+                    [$origin, $originalPointer] = $source !== null ? $source($pointer . '/' . $field) : [$document, $pointer . '/' . $field];
+                    $diagnostics->add(new Diagnostic(
+                        'feature.openapi32',
+                        'error',
+                        $originalPointer,
+                        'OpenAPI 3.2 ' . $field . ' is not supported.',
+                        'Remove this feature or use a supported representation.',
+                        $origin,
+                    ));
+                }
+            }
+            if ($kind === 'parameter' && ($node['in'] ?? null) === 'querystring') {
+                [$origin, $originalPointer] = $source !== null ? $source($pointer . '/in') : [$document, $pointer . '/in'];
+                $diagnostics->add(new Diagnostic(
+                    'feature.openapi32',
+                    'error',
+                    $originalPointer,
+                    'OpenAPI 3.2 querystring parameters are not supported.',
+                    'Use supported individual query parameters.',
+                    $origin,
+                ));
+            }
+            if ($kind === 'media') {
+                $encodedType = substr($pointer, (int) strrpos($pointer, '/') + 1);
+                $mediaType = strtolower(trim(explode(';', str_replace(['~1', '~0'], ['/', '~'], $encodedType), 2)[0]));
+                if (in_array($mediaType, ['application/jsonl', 'application/x-ndjson', 'application/json-seq', 'text/event-stream', 'multipart/mixed'], true)
+                    || str_ends_with($mediaType, '+json-seq')
+                ) {
+                    [$origin, $originalPointer] = $source !== null ? $source($pointer) : [$document, $pointer];
+                    $diagnostics->add(new Diagnostic(
+                        'feature.openapi32',
+                        'error',
+                        $originalPointer,
+                        'OpenAPI 3.2 sequential media types are not supported.',
+                        'Use a supported non-sequential representation.',
+                        $origin,
+                    ));
+                }
+            }
+        }
+
         $strings = ['description', 'summary'];
         $booleans = [];
         $objects = [];
@@ -81,12 +136,19 @@ final class StructureValidator
                 break;
             case 'tag':
                 $strings = ['name', 'description'];
+                if ($this->openApi32) {
+                    $strings[] = 'parent';
+                    $strings[] = 'kind';
+                }
                 break;
             case 'components':
                 $maps = ['schemas' => 'schema', 'parameters' => 'parameter', 'requestBodies' => 'body', 'responses' => 'response', 'securitySchemes' => 'scheme'];
                 break;
             case 'path':
-                $objects = array_fill_keys(self::METHODS, 'operation');
+                $objects = array_fill_keys(PathItem::METHODS, 'operation');
+                if (!$this->openApi32) {
+                    unset($objects['query']);
+                }
                 $lists = ['parameters' => 'parameter'];
                 break;
             case 'operation':

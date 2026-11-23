@@ -54,6 +54,7 @@ readonly class Psr15ServerGenerator
         return $this->templates->render('server/psr15-router.php.twig', [
             'groups' => $groups,
             'routes' => $routeData,
+            'hasMultiplePaths' => count(array_unique(array_column($routes, 'path'))) > 1,
             'config' => $this->config,
         ]);
     }

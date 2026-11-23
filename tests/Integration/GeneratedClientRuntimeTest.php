@@ -70,6 +70,22 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     #[DataProvider('adapters')]
+    public function testOpenApi32QueryMethodSendsBody(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'openapi-32-query.yaml');
+        $client = $this->instantiateClient($adapter);
+        $this->queueResponse(200, self::JSON, '{"value":"matched"}');
+
+        $input = ($this->model('SearchInput'))::fromArray(['term' => 'example']);
+        $result = $client->search($input);
+
+        self::assertSame('matched', $result->value);
+        self::assertSame('QUERY', $this->requests[0]['method']);
+        self::assertSame('https://api.example.test/v1/search', $this->requests[0]['url']);
+        self::assertSame(['term' => 'example'], json_decode($this->requests[0]['body'], true));
+    }
+
+    #[DataProvider('adapters')]
     public function testRequestLinePathQueryHeadersAndCookiesAreSerialized(HttpClientAdapter $adapter): void
     {
         $client = $this->createClient($adapter);

@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
+use MaxBeckers\OpenApiGenerator\Spec\PathItem;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
 /**
@@ -47,7 +48,7 @@ class OperationFilter
 
             $filteredItem = clone $pathItem;
 
-            foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as $method) {
+            foreach (PathItem::METHODS as $method) {
                 $op = $filteredItem->$method;
                 if ($op === null) {
                     continue;
@@ -69,7 +70,7 @@ class OperationFilter
             }
 
             $filteredItem = clone $pathItem;
-            foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as $method) {
+            foreach (PathItem::METHODS as $method) {
                 $op = $filteredItem->$method;
                 if ($op !== null && !$this->operationMatches($op, $includeTags, $excludeTags, $includeOperationIds, $excludeOperationIds)) {
                     $filteredItem->$method = null;

@@ -186,6 +186,45 @@ foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod, Validation
     }
 }
 
+foreach (FrameworkTarget::cases() as $framework) {
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'openapi32-query-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'openapi-32-query.yaml',
+    );
+}
+foreach (HttpClientAdapter::cases() as $adapter) {
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'openapi32-query-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'openapi-32-query.yaml',
+    );
+}
+
+$generatedDirectories[] = generateCombination(
+    $service,
+    $projectRoot,
+    $outputRoot,
+    'openapi32-query-same-path-psr15',
+    GenerationTarget::Server,
+    FrameworkTarget::Psr15,
+    null,
+    ValidationStrategy::NativeMethod,
+    'openapi-32-query-same-path.yaml',
+);
+
 $phpstan = $projectRoot . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR
     . 'phpstan' . DIRECTORY_SEPARATOR . 'phpstan' . DIRECTORY_SEPARATOR . 'phpstan.phar';
 $fixer = $projectRoot . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'bin'

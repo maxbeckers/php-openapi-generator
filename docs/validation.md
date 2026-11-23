@@ -6,6 +6,22 @@ Preflight checks inspect the specification and configuration before generated
 files are written. They are separate from runtime DTO validation and run even
 when `validationStrategy` is `None`.
 
+Preflight accepts OpenAPI 3.0.x, 3.1.x and a subset of 3.2.x; it is not
+complete OpenAPI or JSON Schema validation. The
+[OpenAPI 3.2.0 specification](https://spec.openapis.org/oas/v3.2.0.html)
+defines `QUERY` using an IETF draft (or its RFC successor); host infrastructure
+must allow that method. OpenAPI 3.2 `query` operations generate HTTP `QUERY`
+clients and server routes. The typed loader retains tag `parent` and `kind`,
+but grouping and filtering use explicit operation tags, not the tag hierarchy.
+Laravel may omit `QUERY` from automatic 405/OPTIONS responses; that behavior is
+controlled by the host framework.
+
+Preflight blocks discriminator `defaultMapping`, `querystring` parameters,
+`additionalOperations`, `$self`, known sequential media types such as JSON
+sequences and SSE, and the `itemSchema`, `itemEncoding` and `prefixEncoding`
+fields in OpenAPI 3.2 documents. These features are not implemented. Other
+existing capability limitations and strict-mode warnings still apply.
+
 ```bash
 vendor/bin/openapi-gen validate
 vendor/bin/openapi-gen validate --config=php-openapi-generator.php --strict
@@ -38,7 +54,8 @@ provenance explicitly say that the original source is unavailable.
 - **Always errors:** malformed loader input, unreadable documents, invalid local
   references, unsupported reference forms, boolean JSON Schemas unsupported by
   the loader, unsafe generated name/file/symbol collisions, malformed filter/
-  type-mapping entries, unsupported backed-enum values, and non-JSON request bodies.
+  type-mapping entries, unsupported backed-enum values, and unsupported OpenAPI
+  3.2 features listed above.
 - **Warnings by default:** unsupported OpenAPI versions, missing basic metadata
   or response declarations, unsupported schema keywords/type unions and
   response media types, invalid parameter/status declarations, and newly
@@ -58,7 +75,8 @@ conflicting explicit PHP name overrides fail. Unresolved collisions, including o
 enum case names, API tags, output paths and cross-target PHP symbols, remain
 blocking diagnostics. See [Type and Naming Controls](configuration-reference.md#type-and-naming-controls).
 
-Structural checks apply to the complete input. Generation-capability checks
+Structural checks, including unsupported OpenAPI 3.2 constructs, apply to the
+complete input, including operations excluded by filters. Generation-capability checks
 apply to retained operations and their selected component schemas after
 operation filtering, so unsupported representations in excluded operations do
 not block generation. Model-only generation does not apply API representation

@@ -1,0 +1,24 @@
+openapi: 3.2.0
+info:
+  title: QUERY and GET example
+  version: 1.0.0
+paths:
+  /search:
+    get:
+      operationId: listSearches
+      tags: [Widgets]
+      responses:
+        '204':
+          description: No content
+    query:
+      operationId: search
+      tags: [Widgets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: string
+      responses:
+        '204':
+          description: No content

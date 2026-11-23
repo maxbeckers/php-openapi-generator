@@ -98,7 +98,8 @@ class OpenApiLoader
         $spec->openapi = (string) ($data['openapi'] ?? '');
         $spec->info = $this->loadInfo($data['info'] ?? []);
         $spec->servers = $this->loadServers($data['servers'] ?? []);
-        $spec->tags = $this->loadTags($data['tags'] ?? []);
+        $supportsOpenApi32 = preg_match('/^3\.2\.\d+$/', $spec->openapi) === 1;
+        $spec->tags = $this->loadTags($data['tags'] ?? [], $supportsOpenApi32);
         $spec->security = $data['security'] ?? [];
         $spec->extensions = $this->extractExtensions($data);
 
@@ -108,14 +109,14 @@ class OpenApiLoader
             if (!is_array($pathData)) {
                 continue;
             }
-            $spec->paths[(string) $path] = $this->loadPathItem($pathData, $spec->components);
+            $spec->paths[(string) $path] = $this->loadPathItem($pathData, $spec->components, $supportsOpenApi32);
         }
 
         foreach ($data['webhooks'] ?? [] as $name => $pathData) {
             if (!is_array($pathData)) {
                 continue;
             }
-            $spec->webhooks[(string) $name] = $this->loadPathItem($pathData, $spec->components);
+            $spec->webhooks[(string) $name] = $this->loadPathItem($pathData, $spec->components, $supportsOpenApi32);
         }
 
         (new SchemaIntersectionResolver())->resolve($spec);
@@ -162,7 +163,7 @@ class OpenApiLoader
      *
      * @return Tag[]
      */
-    private function loadTags(array $data): array
+    private function loadTags(array $data, bool $supportsOpenApi32): array
     {
         $tags = [];
         foreach ($data as $item) {
@@ -172,6 +173,10 @@ class OpenApiLoader
             $tag = new Tag();
             $tag->name = (string) ($item['name'] ?? '');
             $tag->description = isset($item['description']) ? (string) $item['description'] : null;
+            if ($supportsOpenApi32) {
+                $tag->parent = isset($item['parent']) ? (string) $item['parent'] : null;
+                $tag->kind = isset($item['kind']) ? (string) $item['kind'] : null;
+            }
             $tag->extensions = $this->extractExtensions($item);
             $tags[] = $tag;
         }
@@ -385,7 +390,7 @@ class OpenApiLoader
     }
 
     /** @param array<string, mixed> $data */
-    private function loadPathItem(array $data, Components $components): PathItem
+    private function loadPathItem(array $data, Components $components, bool $supportsQuery): PathItem
     {
         $item = new PathItem();
         $item->summary = isset($data['summary']) ? (string) $data['summary'] : null;
@@ -398,7 +403,10 @@ class OpenApiLoader
             }
         }
 
-        foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as $method) {
+        foreach (PathItem::METHODS as $method) {
+            if ($method === 'query' && !$supportsQuery) {
+                continue;
+            }
             if (isset($data[$method]) && is_array($data[$method])) {
                 $op = $this->loadOperation($data[$method], $components);
                 $op->parameters = $this->mergeParameters($item->parameters, $op->parameters);

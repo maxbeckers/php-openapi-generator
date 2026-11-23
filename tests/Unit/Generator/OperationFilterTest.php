@@ -71,6 +71,22 @@ class OperationFilterTest extends TestCase
         self::assertNotContains('listCatalogItems', $ops);
     }
 
+    public function testOpenApi32QueryOperationsAreFilteredAndKeepReachableSchemas(): void
+    {
+        $spec = $this->loader->loadFile(__DIR__ . '/../../Fixtures/openapi-32-query.yaml');
+        $spec->webhooks['search-hook'] = $spec->paths['/search'];
+        $included = $this->filter->filter($spec, includeOperationIds: ['search']);
+        self::assertSame('search', $included->paths['/search']->query?->operationId);
+        self::assertSame('search', $included->webhooks['search-hook']->query?->operationId);
+        self::assertArrayHasKey('SearchInput', $included->components->schemas);
+        self::assertArrayHasKey('SearchResult', $included->components->schemas);
+
+        $excluded = $this->filter->filter($spec, excludeOperationIds: ['search']);
+        self::assertSame([], $excluded->paths);
+        self::assertSame([], $excluded->webhooks);
+        self::assertSame([], $excluded->components->schemas);
+    }
+
     public function testExcludeOperationIdsRemovesListed(): void
     {
         $spec = $this->loadFixture();
