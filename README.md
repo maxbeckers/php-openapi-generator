@@ -51,6 +51,12 @@ Because this package is a Composer plugin, allow it in `composer.json`:
 ```
 
 The CLI binary is available at `vendor/bin/openapi-gen`.
+Composer also installs `maxbeckers/php-openapi-tools`, which provides
+`vendor/bin/openapi-tools` for overlays and bundling.
+These commands implement documented offline, local-file subsets; they do not
+fetch remote documents or provide general URI and JSON Schema identity
+resolution. See the overlay and bundling guides for supported forms and
+blocking restrictions.
 
 ## Quick Start
 

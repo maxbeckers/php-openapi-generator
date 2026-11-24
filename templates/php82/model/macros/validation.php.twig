@@ -146,7 +146,7 @@
 {{ indent }}    $errors[] = '{{ prop.phpName }} must not be blank.';
 {{ indent }}}
 {% endif %}
-{% if isStringType and prop.schema.minLength is not null %}
+{% if isStringType and prop.schema.minLength is not null and prop.schema.minLength > 0 %}
 {{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}mb_strlen($this->{{ prop.phpName }}) < {{ prop.schema.minLength }}) {
 {{ indent }}    $errors[] = '{{ prop.phpName }} must have length >= {{ prop.schema.minLength }}.';
 {{ indent }}}
@@ -236,7 +236,7 @@
 {{ indent }}        continue;
 {{ indent }}    }
 {% endif %}
-{% if itemSchema.type == 'string' and itemSchema.minLength is not null %}
+{% if itemSchema.type == 'string' and itemSchema.minLength is not null and itemSchema.minLength > 0 %}
 {{ indent }}    if (mb_strlen($item) < {{ itemSchema.minLength }}) {
 {{ indent }}        $errors[] = '{{ prop.phpName }}.' . $index . ' must have length >= {{ itemSchema.minLength }}.';
 {{ indent }}    }

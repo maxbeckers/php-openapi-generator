@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Tests\Integration;
 
-use MaxBeckers\OpenApiGenerator\Command\BundleCommand;
+use MaxBeckers\OpenApiTools\Command\BundleCommand;
+use MaxBeckers\OpenApiTools\Document\BundleSourceMap;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\LocalReferenceResolver;
@@ -36,77 +37,6 @@ final class BundleCommandTest extends TestCase
             $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
         }
         rmdir($this->directory);
-    }
-
-    public function testBundlePreservesIdentityCyclesDataAndProvenance(): void
-    {
-        $root = $this->put('api.json', <<<'JSON'
-{"openapi":"3.1.0","info":{"title":"Test","version":"1"},"paths":{},"components":{"schemas":{"First":{"$ref":"one/models.json#/$defs/Node"},"Second":{"$ref":"two/models.json#/$defs/Node"}}},"x-data":{"$ref":"https://example.test/not-a-reference"}}
-JSON);
-        $this->put('one/models.json', <<<'JSON'
-{"$defs":{"Node":{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"},"other":{"$ref":"../two/models.json#/$defs/Node"}},"example":{"$ref":"literal"}}}}
-JSON);
-        $this->put('two/models.json', <<<'JSON'
-{"$defs":{"Node":{"type":"object","properties":{"back":{"$ref":"../one/models.json#/$defs/Node"}}}}}
-JSON);
-        $tester = new CommandTester(new BundleCommand());
-        $first = $this->directory . DIRECTORY_SEPARATOR . 'bundle1.json';
-        $second = $this->directory . DIRECTORY_SEPARATOR . 'bundle2.json';
-        foreach ([$first, $second] as $output) {
-            self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $output]), $tester->getDisplay());
-        }
-        self::assertSame(file_get_contents($first), file_get_contents($second));
-        $bundle = json_decode((string) file_get_contents($first), false, 512, JSON_THROW_ON_ERROR);
-        $one = $bundle->{'x-openapi-generator-bundle'}->documents->{'one/models.json'}->{'$defs'}->Node;
-        $two = $bundle->{'x-openapi-generator-bundle'}->documents->{'two/models.json'}->{'$defs'}->Node;
-        self::assertSame('#/x-openapi-generator-bundle/documents/one~1models.json/%24defs/Node', $bundle->components->schemas->First->{'$ref'});
-        self::assertSame($bundle->components->schemas->First->{'$ref'}, $one->properties->next->{'$ref'});
-        self::assertSame($bundle->components->schemas->Second->{'$ref'}, $one->properties->other->{'$ref'});
-        self::assertSame($bundle->components->schemas->First->{'$ref'}, $two->properties->back->{'$ref'});
-        self::assertSame('literal', $one->example->{'$ref'});
-        self::assertSame('https://example.test/not-a-reference', $bundle->{'x-data'}->{'$ref'});
-        self::assertSame(Command::FAILURE, $tester->execute(['input' => $root, 'output' => $root]));
-    }
-
-    public function testYamlAndEscapedPointerAreBundled(): void
-    {
-        $root = $this->put('api.yaml', <<<'YAML'
-openapi: 3.0.0
-info: {title: Test, version: "1"}
-paths: {}
-components:
-  schemas:
-    Escaped:
-      $ref: './models.json#/$defs/a~1b~0c'
-YAML);
-        $this->put('models.json', '{"$defs":{"a/b~c":{"type":"object","properties":{"empty":{"type":"object","properties":{}}}}}}');
-        $result = $this->directory . DIRECTORY_SEPARATOR . 'result.json';
-        $tester = new CommandTester(new BundleCommand());
-        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
-        $bundle = json_decode((string) file_get_contents($result), false, 512, JSON_THROW_ON_ERROR);
-        self::assertSame('#/x-openapi-generator-bundle/documents/models.json/%24defs/a~1b~0c', $bundle->components->schemas->Escaped->{'$ref'});
-        self::assertInstanceOf(\stdClass::class, $bundle->{'x-openapi-generator-bundle'}->documents->{'models.json'}->{'$defs'}->{'a/b~c'}->properties->empty->properties);
-    }
-
-    public function testUnsupportedAndUnsafeReferencesFailWithoutOutput(): void
-    {
-        $tester = new CommandTester(new BundleCommand());
-        $cases = [
-            '{"$ref":"https://example.test/schema.json"}',
-            '{"$ref":"../outside.json"}',
-            '{"$ref":"missing.json"}',
-            '{"$ref":"#/missing"}',
-            '{"$ref":"#anchor"}',
-            '{"$ref":"%68ttps%3A%2F%2Fexample.test/schema.json"}',
-            '{"$id":"relative","type":"object"}',
-            '{"discriminator":{"propertyName":"kind","mapping":{"a":"other.json"}}}',
-        ];
-        foreach ($cases as $index => $schema) {
-            $root = $this->put('input' . $index . '.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"A":' . $schema . '}}}');
-            $result = $this->directory . DIRECTORY_SEPARATOR . 'out' . $index . '.json';
-            self::assertSame(Command::FAILURE, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
-            self::assertFileDoesNotExist($result);
-        }
     }
 
     public function testBundlesExistingSplitSpecificationWithoutExternalPointers(): void
@@ -146,28 +76,6 @@ YAML);
         }
     }
 
-    public function testExternalReferenceToRootIsPreserved(): void
-    {
-        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"A":{"$ref":"model.json#/$defs/A"},"B":{"type":"string"}}}}');
-        $this->put('model.json', '{"$defs":{"A":{"type":"object","properties":{"b":{"$ref":"api.json#/components/schemas/B"}}}}}');
-        $result = dirname($root) . DIRECTORY_SEPARATOR . 'out.json';
-        $tester = new CommandTester(new BundleCommand());
-        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
-        $bundle = json_decode((string) file_get_contents($result), false, 512, JSON_THROW_ON_ERROR);
-        self::assertSame('#/components/schemas/B', $bundle->{'x-openapi-generator-bundle'}->documents->{'model.json'}->{'$defs'}->A->properties->b->{'$ref'});
-    }
-
-    public function testReferenceUnderNestedIdScopeFails(): void
-    {
-        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"A":{"$ref":"model.json#/$defs/A"}}}}');
-        $this->put('model.json', '{"$id":"other.json","$defs":{"A":{"type":"string"}}}');
-        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
-        $tester = new CommandTester(new BundleCommand());
-        self::assertSame(Command::FAILURE, $tester->execute(['input' => $root, 'output' => $result]));
-        self::assertStringContainsString('unsupported identity scope', $tester->getDisplay());
-        self::assertFileDoesNotExist($result);
-    }
-
     public function testRecursiveComponentBundleGeneratesModels(): void
     {
         $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"Node":{"$ref":"model.json#/components/schemas/Node"}}}}');
@@ -182,6 +90,255 @@ YAML);
         $model = $config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Node.php';
         self::assertFileExists($model);
         self::assertStringContainsString('?Node $next', (string) file_get_contents($model));
+    }
+
+    public function testBundledDiscriminatorMappingsGenerateSameModels(): void
+    {
+        $root = $this->put('api.json', <<<'JSON'
+{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{
+  "Pet":{"oneOf":[{"$ref":"models.json#/components/schemas/Cat"}],
+    "discriminator":{"propertyName":"kind","mapping":{"cat":"models.json#/components/schemas/Cat","dog":"models.json#/components/schemas/Dog"}}}
+}}}
+JSON);
+        $model = $this->put('models.json', '{"components":{"schemas":{"Cat":{"type":"object","properties":{"name":{"type":"string"}}},"Dog":{"type":"object","properties":{"age":{"type":"integer"}}}}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        $original = (new LocalReferenceResolver())->resolve($root);
+        unlink($root);
+        unlink($model);
+        $bundled = (new LocalReferenceResolver())->resolve($result);
+        self::assertSame($original['components'], $bundled['components']);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $config->outputDir = $this->directory . DIRECTORY_SEPARATOR . 'generated';
+        (new OpenApiService(new OpenApiLoader(), new FileWriter()))->generate($config, $this->directory);
+        $pet = $config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Pet.php';
+        self::assertFileExists($pet);
+        $contents = (string) file_get_contents($pet);
+        self::assertStringContainsString("'cat'", $contents);
+        self::assertStringContainsString("'dog'", $contents);
+    }
+
+    public function testBundledDiscriminatorInExternalSchemaResolvesWithoutSourceFiles(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"Pet":{"$ref":"models.json#/components/schemas/Pet"}}}}');
+        $model = $this->put('models.json', '{"components":{"schemas":{"Pet":{"oneOf":[{"$ref":"#/components/schemas/Cat"}],"discriminator":{"propertyName":"kind","mapping":{"cat":"#/components/schemas/Cat"}}},"Cat":{"type":"object","properties":{"name":{"type":"string"}}}}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        $original = (new LocalReferenceResolver())->resolve($root);
+        unlink($root);
+        unlink($model);
+        $bundled = (new LocalReferenceResolver())->resolve($result);
+        self::assertSame($original['components'], $bundled['components']);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $config->outputDir = $this->directory . DIRECTORY_SEPARATOR . 'generated';
+        (new OpenApiService(new OpenApiLoader(), new FileWriter()))->generate($config, $this->directory);
+        $pet = $config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Pet.php';
+        self::assertFileExists($pet);
+        self::assertStringContainsString("'cat'", (string) file_get_contents($pet));
+    }
+
+    public function testBundledWholeDocumentDiscriminatorTargetGeneratesWithoutSources(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"Pet":{"oneOf":[{"$ref":"schemas/cat.json"}],"discriminator":{"propertyName":"kind","mapping":{"cat":"schemas/cat.json"}}},"Cat":{"$ref":"schemas/cat.json"}}}}');
+        $cat = $this->put('schemas/cat.json', '{"type":"object","properties":{"name":{"type":"string"}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        unlink($cat);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $config->outputDir = $this->directory . DIRECTORY_SEPARATOR . 'generated';
+        (new OpenApiService(new OpenApiLoader(), new FileWriter()))->generate($config, $this->directory);
+        $pet = $config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Pet.php';
+        self::assertFileExists($pet);
+        self::assertStringContainsString("'cat'", (string) file_get_contents($pet));
+    }
+
+    public function testBundledWholeDocumentDiscriminatorTargetWithoutAliasIsRejected(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"Pet":{"discriminator":{"propertyName":"kind","mapping":{"cat":"./cat.json"}}}}}}');
+        $cat = $this->put('cat.json', '{"type":"object","properties":{"name":{"type":"string"}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        unlink($cat);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $diagnostics = (new OpenApiService(new OpenApiLoader(), new FileWriter()))->validate($config, $this->directory);
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertStringContainsString('needs a direct root components.schemas alias', implode("\n", array_map(strval(...), $diagnostics->all())));
+        $this->expectException(ReferenceResolutionException::class);
+        $this->expectExceptionMessage('needs a direct root components.schemas alias');
+        (new LocalReferenceResolver())->resolve($result);
+    }
+
+    public function testBundledEntryDocumentDiscriminatorTargetUsesRootSchemaAlias(): void
+    {
+        $root = $this->put('api.json', <<<'JSON'
+{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},
+ "x-cat":{"type":"object","properties":{"name":{"type":"string"},"next":{"$ref":"#/x-cat"}}},
+ "components":{"schemas":{
+   "Pet":{"oneOf":[{"$ref":"#/x-cat"}],"discriminator":{"propertyName":"kind","mapping":{"cat":"#/x-cat"}}},
+   "Cat":{"$ref":"#/x-cat"},
+   "External":{"$ref":"model.json#/Pet"}
+ }}}
+JSON);
+        $model = $this->put('model.json', '{"Pet":{"discriminator":{"propertyName":"kind","mapping":{"cat":"api.json#/x-cat"}}}}');
+        $bundle = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $bundle]), $tester->getDisplay());
+        unlink($root);
+        unlink($model);
+        $resolved = (new LocalReferenceResolver())->resolve($bundle);
+        self::assertSame('#/components/schemas/Cat', $resolved['components']['schemas']['Pet']['discriminator']['mapping']['cat']);
+        self::assertSame('#/components/schemas/Cat', $resolved['components']['schemas']['External']['discriminator']['mapping']['cat']);
+        self::assertSame('#/components/schemas/Cat', $resolved['components']['schemas']['Pet']['oneOf'][0]['$ref']);
+        self::assertSame('#/components/schemas/Cat', $resolved['components']['schemas']['Cat']['properties']['next']['$ref']);
+        $config = new GeneratorConfig();
+        $config->specFile = $bundle;
+        $config->outputDir = $this->directory . DIRECTORY_SEPARATOR . 'generated';
+        (new OpenApiService(new OpenApiLoader(), new FileWriter()))->generate($config, $this->directory);
+        $pet = $config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Pet.php';
+        $cat = $config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Cat.php';
+        self::assertFileExists($pet);
+        self::assertFileExists($cat);
+        self::assertStringContainsString("'cat'", (string) file_get_contents($pet));
+        self::assertStringContainsString('?Cat $next', (string) file_get_contents($cat));
+    }
+
+    public function testBundledEntryDocumentDiscriminatorTargetWithoutAliasIsRejected(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"x-cat":{"type":"object"},"components":{"schemas":{"Pet":{"discriminator":{"propertyName":"kind","mapping":{"cat":"#/x-cat"}}}}}}');
+        $bundle = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $bundle]), $tester->getDisplay());
+        unlink($root);
+        $this->expectException(ReferenceResolutionException::class);
+        $this->expectExceptionMessage('needs a direct root components.schemas alias');
+        (new LocalReferenceResolver())->resolve($bundle);
+    }
+
+    public function testBundledEntryDocumentSchemaAliasRetainsSourceProvenance(): void
+    {
+        $root = $this->put('api.yaml', <<<'YAML'
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths: {}
+x-cat:
+  type: object
+  properties:
+    age:
+      minimum: []
+components:
+  schemas:
+    Cat: {$ref: '#/x-cat'}
+YAML);
+        $bundle = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $bundle]), $tester->getDisplay());
+        unlink($root);
+        $config = new GeneratorConfig();
+        $config->specFile = $bundle;
+        $diagnostics = (new OpenApiService(new OpenApiLoader(), new FileWriter()))->validate($config, $this->directory);
+        self::assertTrue($diagnostics->hasErrors());
+        $items = array_values(array_filter($diagnostics->all(), static fn ($diagnostic): bool => $diagnostic->pointer === '/x-cat/properties/age/minimum'));
+        self::assertCount(1, $items);
+        self::assertSame(['source' => 'api.yaml', 'pointer' => '/x-cat/properties/age/minimum', 'line' => 8, 'column' => 7], $items[0]->origin);
+    }
+
+    public function testBundledEntryDocumentSchemaAliasSelectionIsDeterministic(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"x-cat":{"type":"object"},"components":{"schemas":{"Pet":{"discriminator":{"propertyName":"kind","mapping":{"cat":"#/x-cat"}}},"ZCat":{"$ref":"#/x-cat"},"ACat":{"$ref":"#/x-cat"}}}}');
+        $bundle = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $bundle]), $tester->getDisplay());
+        unlink($root);
+        $resolved = (new LocalReferenceResolver())->resolve($bundle);
+        self::assertSame('#/components/schemas/ACat', $resolved['components']['schemas']['Pet']['discriminator']['mapping']['cat']);
+        self::assertSame('object', $resolved['components']['schemas']['ACat']['type']);
+        self::assertSame('object', $resolved['components']['schemas']['ZCat']['type']);
+    }
+
+    public function testBundledNamedDiscriminatorUsesEntryDocumentSchema(): void
+    {
+        $root = $this->put('api.json', <<<'JSON'
+{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{
+  "Pet":{"$ref":"model.json#/components/schemas/Pet"},
+  "Cat":{"type":"object","properties":{"name":{"type":"string"}}},
+  "Version.1":{"type":"object","properties":{"age":{"type":"integer"}}}
+}}}
+JSON);
+        $model = $this->put('model.json', '{"components":{"schemas":{"Pet":{"oneOf":[{"$ref":"api.json#/components/schemas/Cat"},{"$ref":"api.json#/components/schemas/Version.1"}],"discriminator":{"propertyName":"kind","mapping":{"cat":"Cat","version":"Version.1"}}},"Cat":{"type":"integer"}}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        unlink($model);
+        $resolved = (new LocalReferenceResolver())->resolve($result);
+        self::assertSame(['cat' => '#/components/schemas/Cat', 'version' => '#/components/schemas/Version.1'], $resolved['components']['schemas']['Pet']['discriminator']['mapping']);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $config->outputDir = $this->directory . DIRECTORY_SEPARATOR . 'generated';
+        (new OpenApiService(new OpenApiLoader(), new FileWriter()))->generate($config, $this->directory);
+        $pet = $config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Pet.php';
+        self::assertFileExists($pet);
+        self::assertStringContainsString("'cat'", (string) file_get_contents($pet));
+        self::assertStringContainsString("'version'", (string) file_get_contents($pet));
+    }
+
+    public function testBundledOpenApi32DefaultMappingIsRejectedByGenerator(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.2.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"Pet":{"$ref":"models.yaml#/Pet"},"Fallback":{"type":"object"}}}}');
+        $model = $this->put('models.yaml', "Pet:\n  discriminator:\n    propertyName: kind\n    defaultMapping: Fallback\n");
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        unlink($model);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $diagnostics = (new OpenApiService(new OpenApiLoader(), new FileWriter()))->validate($config, $this->directory);
+        self::assertTrue($diagnostics->hasErrors());
+        $items = array_values(array_filter($diagnostics->all(), static fn ($diagnostic): bool => $diagnostic->code === 'feature.openapi32'));
+        self::assertCount(1, $items);
+        self::assertSame('/x-openapi-generator-bundle/documents/models.yaml/Pet/discriminator/defaultMapping', $items[0]->pointer);
+        self::assertSame(['source' => 'models.yaml', 'pointer' => '/Pet/discriminator/defaultMapping', 'line' => 4, 'column' => 5], $items[0]->origin);
+    }
+
+    public function testSchemaPropertyNamedRefResolvesEquallyFromSplitAndBundledDocuments(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"Holder":{"type":"object","properties":{"$ref":{"$ref":"model.json#/components/schemas/Node"},"other":{"type":"string"}}}}}}');
+        $model = $this->put('model.json', '{"components":{"schemas":{"Node":{"type":"object","properties":{"name":{"type":"string"}}}}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        $resolver = new LocalReferenceResolver();
+        $original = $resolver->resolve($root);
+        unlink($root);
+        unlink($model);
+        $bundled = $resolver->resolve($result);
+        self::assertSame($original['components'], $bundled['components']);
+        self::assertSame('#/components/schemas/Node', $bundled['components']['schemas']['Holder']['properties']['$ref']['$ref']);
+    }
+
+    public function testBundledOperationRefRemainsUsableWithoutOriginalFiles(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"links":{"Next":{"operationRef":"operations.json#/get"}}}}');
+        $operations = $this->put('operations.json', '{"get":{"operationId":"next","responses":{"200":{"description":"ok"}}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        unlink($operations);
+        $resolved = (new LocalReferenceResolver())->resolve($result);
+        self::assertSame('#/x-openapi-generator-bundle/documents/operations.json/get', $resolved['components']['links']['Next']['operationRef']);
+        self::assertSame('next', $resolved['x-openapi-generator-bundle']['documents']['operations.json']['get']['operationId']);
     }
 
     public function testBundlePreservesCollidingComponentIdentitiesAndSourceLocations(): void
@@ -202,6 +359,105 @@ YAML);
             $resolver->sourceLocation('/components/schemas/OneModelsUser/properties/first'),
         );
         self::assertSame($original['components'], $resolver->resolve($root)['components']);
+    }
+
+    public function testGeneratedSourcePointerCanBeMappedToOriginalYamlPosition(): void
+    {
+        $root = $this->put('api.yaml', "openapi: 3.1.0\ninfo: {title: Test, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Holder:\n      type: object\n      properties:\n        user:\n          \$ref: 'models.yaml#/components/schemas/User'\n");
+        $model = $this->put('models.yaml', "components:\n  schemas:\n    User:\n      type: object\n      properties:\n        name:\n          type: string\n");
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        unlink($model);
+        $resolver = new LocalReferenceResolver();
+        $resolved = $resolver->resolve($result);
+        $reference = $resolved['components']['schemas']['Holder']['properties']['user']['$ref'];
+        self::assertStringStartsWith('#/components/schemas/', $reference);
+        [$document, $pointer] = $resolver->sourceLocation(substr($reference, 1) . '/properties/name/type');
+        self::assertSame(realpath($result), $document);
+        $bundle = json_decode((string) file_get_contents($result), false, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(
+            ['source' => 'models.yaml', 'pointer' => '/components/schemas/User/properties/name/type', 'line' => 7, 'column' => 11],
+            (new BundleSourceMap())->locate($bundle, $pointer),
+        );
+    }
+
+    public function testSingleDocumentBundleCanBeGenerated(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"A":{"type":"object","properties":{"name":{"type":"string"}}}}}}');
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $config->outputDir = $this->directory . DIRECTORY_SEPARATOR . 'generated';
+        (new OpenApiService(new OpenApiLoader(), new FileWriter()))->generate($config, $this->directory);
+        self::assertFileExists($config->outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'A.php');
+    }
+
+    public function testSingleDocumentBundleRejectsExternalReferences(): void
+    {
+        $this->put('model.json', '{"A":{"type":"string"}}');
+        $input = $this->put('bundle.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"A":{"$ref":"model.json#/A"}}},"x-openapi-generator-bundle":{"rootSource":"api.json","documents":{}}}');
+        $this->expectException(ReferenceResolutionException::class);
+        $this->expectExceptionMessage('External references');
+        (new LocalReferenceResolver())->resolve($input);
+    }
+
+    public function testBundleDiagnosticsIncludeOriginalSourcePositions(): void
+    {
+        $root = $this->put('api.yaml', "openapi: 3.1.0\ninfo: {title: Test, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Pet:\n      \$ref: 'models.yaml#/Pet'\n");
+        $model = $this->put('models.yaml', "Pet:\n  type: object\n  properties:\n    id:\n      minimum: []\n");
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        unlink($root);
+        unlink($model);
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $diagnostics = (new OpenApiService(new OpenApiLoader(), new FileWriter()))->validate($config, $this->directory);
+        self::assertCount(1, $diagnostics->all());
+        $diagnostic = $diagnostics->all()[0];
+        self::assertSame(realpath($result), $diagnostic->document);
+        self::assertSame('/x-openapi-generator-bundle/documents/models.yaml/Pet/properties/id/minimum', $diagnostic->pointer);
+        self::assertSame(['source' => 'models.yaml', 'pointer' => '/Pet/properties/id/minimum', 'line' => 5, 'column' => 7], $diagnostic->origin);
+        self::assertStringContainsString('bundle source "models.yaml":5:7#"/Pet/properties/id/minimum"; informational', (string) $diagnostic);
+    }
+
+    public function testSingleDocumentPreflightDiagnosticIncludesOriginalSourcePosition(): void
+    {
+        $root = $this->put('api.json', "{\n  \"openapi\":\"3.1.0\",\n  \"info\":{\"title\":\"\",\"version\":\"1\"},\n  \"paths\":{}\n}");
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        $config = new GeneratorConfig();
+        $config->specFile = $result;
+        $diagnostics = (new OpenApiService(new OpenApiLoader(), new FileWriter()))->validate($config, $this->directory);
+        $items = array_values(array_filter($diagnostics->all(), static fn ($diagnostic): bool => $diagnostic->code === 'openapi.required'));
+        self::assertCount(1, $items);
+        self::assertSame(['source' => 'api.json', 'pointer' => '/info/title', 'line' => 3, 'column' => 11], $items[0]->origin);
+    }
+
+    public function testInvalidEmbeddedReferenceDiagnosticUsesRecordedPosition(): void
+    {
+        $root = $this->put('api.json', '{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{"A":{"$ref":"model.json#/$defs/A"}}}}');
+        $this->put('model.json', "{\n  \"\$defs\": {\"A\": {\"type\": \"object\", \"properties\": {\"bad\": {\"\$ref\": \"#/B\"}}}},\n  \"B\": {\"type\": \"string\"}\n}");
+        $result = $this->directory . DIRECTORY_SEPARATOR . 'out.json';
+        $tester = new CommandTester(new BundleCommand());
+        self::assertSame(Command::SUCCESS, $tester->execute(['input' => $root, 'output' => $result]), $tester->getDisplay());
+        $bundle = json_decode((string) file_get_contents($result), true, 512, JSON_THROW_ON_ERROR);
+        $bundle['x-openapi-generator-bundle']['documents']['model.json']['$defs']['A']['properties']['bad']['$ref'] = '#/%zz';
+        file_put_contents($result, json_encode($bundle, JSON_THROW_ON_ERROR));
+        $diagnostics = new DiagnosticBag();
+        self::assertNull((new OpenApiLoader())->inspectFile($result, $diagnostics));
+        self::assertCount(1, $diagnostics->all());
+        $diagnostic = $diagnostics->all()[0];
+        self::assertSame('/x-openapi-generator-bundle/documents/model.json/$defs/A/properties/bad/$ref', $diagnostic->pointer);
+        self::assertSame('model.json', $diagnostic->origin['source']);
+        self::assertSame('/$defs/A/properties/bad/$ref', $diagnostic->origin['pointer']);
+        self::assertSame(2, $diagnostic->origin['line']);
     }
 
     public function testExternalReferenceToRootResolvesWhenGenerating(): void

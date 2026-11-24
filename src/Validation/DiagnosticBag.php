@@ -32,8 +32,19 @@ final class DiagnosticBag
             if ($diagnostic->severity === 'error') {
                 return true;
             }
+
         }
 
         return false;
+    }
+
+    /** @param callable(Diagnostic): Diagnostic $mapper */
+    public function map(callable $mapper): void
+    {
+        $diagnostics = $this->diagnostics;
+        $this->diagnostics = [];
+        foreach ($diagnostics as $diagnostic) {
+            $this->add($mapper($diagnostic));
+        }
     }
 }

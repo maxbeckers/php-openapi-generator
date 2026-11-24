@@ -125,6 +125,7 @@ readonly class OpenApiService
         }
 
         $validator->validateSpec($spec, $this->loader->inspectedDocument(), $config, $diagnostics, $this->loader->sourceLocation(...));
+        $this->loader->annotateBundleDiagnostics($diagnostics);
         if ($diagnostics->hasErrors()) {
             return [];
         }

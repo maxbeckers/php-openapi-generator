@@ -62,10 +62,12 @@ class OpenApiLoader
 
             return null;
         }
+        $resolver->annotateBundleDiagnostics($diagnostics);
         if ($diagnostics->hasErrors()) {
             return null;
         }
         (new StructureValidator())->validate($raw, $diagnostics, $path, $resolver->sourceLocation(...));
+        $resolver->annotateBundleDiagnostics($diagnostics);
         if ($diagnostics->hasErrors()) {
             return null;
         }
@@ -85,6 +87,11 @@ class OpenApiLoader
     public function sourceLocation(string $pointer): array
     {
         return $this->inspectedResolver?->sourceLocation($pointer) ?? [null, $pointer];
+    }
+
+    public function annotateBundleDiagnostics(DiagnosticBag $diagnostics): void
+    {
+        $this->inspectedResolver?->annotateBundleDiagnostics($diagnostics);
     }
 
     /**

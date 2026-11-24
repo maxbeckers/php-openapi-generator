@@ -80,6 +80,22 @@ final class GeneratedValidationRuntimeTest extends TestCase
         self::assertInstanceOf(\DateTimeInterface::class, $dateTimeModel->occurredAt);
     }
 
+    public function testZeroMinimumLengthDoesNotGenerateImpossibleChecks(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::NativeMethod);
+        $payloadClass = $this->namespace . '\\ValidationPayload';
+        $payload = $payloadClass::fromArray(self::validPayload([
+            'unconstrainedLength' => '',
+            'unconstrainedLengthItems' => [''],
+        ]));
+
+        self::assertSame([], $payload->validate());
+        $source = (string) file_get_contents(
+            $this->generatedCodeOutputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'ValidationPayload.php',
+        );
+        self::assertStringNotContainsString('must have length >= 0.', $source);
+    }
+
     public function testNativeValidationEnforcesNegationConditionalsAndCompositionCardinality(): void
     {
         $this->generateValidationModels(ValidationStrategy::NativeMethod, 'advanced-schema-validation.yaml');
@@ -294,6 +310,8 @@ final class GeneratedValidationRuntimeTest extends TestCase
             'tags' => ['one', 'two'],
             'state' => 'active',
             'email' => 'ada@example.com',
+            'unconstrainedLength' => 'valid',
+            'unconstrainedLengthItems' => [],
             'identifier' => '550e8400-e29b-41d4-a716-446655440000',
             'birthDate' => '1990-02-03',
             'occurredAt' => '2026-09-29T10:15:30+00:00',

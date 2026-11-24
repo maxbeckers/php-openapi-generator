@@ -11,6 +11,8 @@ use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\StructureValidator;
+use MaxBeckers\OpenApiTools\Document\BundleSourceMap;
+use MaxBeckers\OpenApiTools\Document\ReferenceContext;
 
 class LocalReferenceResolver
 {
@@ -21,6 +23,7 @@ class LocalReferenceResolver
     private array $bundledPaths = [];
     /** @var array<string, string> Virtual path => bundled source name */
     private array $bundledNames = [];
+    private bool $isBundle = false;
 
     /** @var array<string, array<string, mixed>> */
     private array $imports = [];
@@ -54,9 +57,11 @@ class LocalReferenceResolver
             return;
         }
         $bundle = $this->rootDocument['x-openapi-generator-bundle'];
-        if (!is_array($bundle) || !isset($bundle['documents']) || !is_array($bundle['documents']) || $bundle['documents'] === []) {
+        if (!is_array($bundle) || !isset($bundle['documents']) || !is_array($bundle['documents'])
+            || ($bundle['documents'] === [] && (!isset($bundle['rootSource']) || !is_string($bundle['rootSource']) || $bundle['rootSource'] === ''))) {
             throw new ReferenceResolutionException('Invalid x-openapi-generator-bundle documents.');
         }
+        $this->isBundle = true;
         foreach ($bundle['documents'] as $name => $document) {
             $name = (string) $name;
             if (!is_array($document) || $name === '' || str_starts_with($name, '/')
@@ -79,6 +84,7 @@ class LocalReferenceResolver
         $this->documentCache = [];
         $this->bundledPaths = [];
         $this->bundledNames = [];
+        $this->isBundle = false;
         $this->imports = [];
         $this->componentSources = [];
         $this->schemaTargets = [];
@@ -174,6 +180,33 @@ class LocalReferenceResolver
         }
     }
 
+    public function annotateBundleDiagnostics(DiagnosticBag $diagnostics): void
+    {
+        if (!$this->isBundle) {
+            return;
+        }
+        $map = new BundleSourceMap();
+        $diagnostics->map(function (Diagnostic $diagnostic) use ($map): Diagnostic {
+            if ($diagnostic->document !== $this->rootPath || $diagnostic->origin !== null) {
+                return $diagnostic;
+            }
+            $origin = $map->locate($this->rootDocument, $diagnostic->pointer);
+            if ($origin === null) {
+                return $diagnostic;
+            }
+
+            return new Diagnostic(
+                $diagnostic->code,
+                $diagnostic->severity,
+                $diagnostic->pointer,
+                $diagnostic->message,
+                $diagnostic->hint,
+                $diagnostic->document,
+                $origin,
+            );
+        });
+    }
+
     /**
      * Parse one YAML or JSON document. Kept protected so alternate parsers and
      * cache assertions can be supplied without changing the loader API.
@@ -259,7 +292,7 @@ class LocalReferenceResolver
         if ($context === 'data') {
             return $node;
         }
-        if (isset($node['$ref'])) {
+        if (!ReferenceContext::isContainer($context) && isset($node['$ref'])) {
             if (!is_string($node['$ref']) || $node['$ref'] === '') {
                 throw new ReferenceResolutionException(
                     sprintf('Invalid $ref at %s: the reference must be a non-empty string.', $this->formatLocation($documentPath, $location)),
@@ -342,8 +375,18 @@ class LocalReferenceResolver
                 foreach ($value['mapping'] as $label => $reference) {
                     if (is_string($reference)) {
                         $reference = $this->discriminatorReference($reference, $documentPath);
-                        $mapping = $this->resolveNode(['$ref' => $reference], $documentPath, $location, $activeReferences);
-                        if (is_array($mapping) && isset($mapping['$ref'])) {
+                        $mapping = $this->resolveReference($reference, $documentPath, $location, $activeReferences, true);
+                        $resolvedReference = $mapping['$ref'] ?? null;
+                        $component = is_string($resolvedReference) && str_starts_with($resolvedReference, '#/')
+                            ? $this->componentFromFragment(rawurldecode(substr($resolvedReference, 1))) : null;
+                        if ($this->isBundle && ($component === null || $component[0] !== 'schemas')) {
+                            throw new ReferenceResolutionException(sprintf(
+                                'Bundled discriminator target "%s" at %s needs a direct root components.schemas alias.',
+                                $reference,
+                                $this->formatLocation($documentPath, [...$location, 'discriminator', 'mapping', (string) $label]),
+                            ));
+                        }
+                        if (is_string($resolvedReference)) {
                             $value['mapping'][$label] = $mapping['$ref'];
                         }
                     }
@@ -447,6 +490,7 @@ class LocalReferenceResolver
         string $documentPath,
         array $location,
         array $activeReferences,
+        bool $discriminatorTarget = false,
     ): array {
         [$filePart, $fragment] = $this->splitReference($reference, $documentPath, $location);
         $isExternal = $filePart !== '';
@@ -459,6 +503,20 @@ class LocalReferenceResolver
                     $reference,
                     get_debug_type($target),
                 ));
+            }
+            $targetId = $this->rootPath . '#' . $fragment;
+            if ($this->isBundle && $this->referenceContext($location) === 'schema'
+                && isset($this->bundledSchemaAliases[$targetId])
+            ) {
+                if ($discriminatorTarget || count($location) > 3) {
+                    return ['$ref' => '#/components/schemas/' . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
+                }
+                if (count($location) === 3 && $location[0] === 'components' && $location[1] === 'schemas') {
+                    $this->assertNoCycle($targetId, $activeReferences);
+                    $this->recordSource($location, $this->rootPath, $fragment);
+
+                    return $this->resolveNode($target, $this->rootPath, $location, [...$activeReferences, $targetId]);
+                }
             }
 
             return ['$ref' => $reference];
@@ -554,7 +612,7 @@ class LocalReferenceResolver
             return ['$ref' => $localReference];
         }
 
-        if ($this->referenceContext($location) === 'schema' && count($location) > 3
+        if ($this->referenceContext($location) === 'schema' && (count($location) > 3 || $discriminatorTarget)
             && isset($this->bundledSchemaAliases[$targetId])
         ) {
             return ['$ref' => '#/components/schemas/' . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
@@ -577,7 +635,7 @@ class LocalReferenceResolver
         $filePart = $hashPosition === false ? $reference : substr($reference, 0, $hashPosition);
         $fragment = $hashPosition === false ? '' : substr($reference, $hashPosition + 1);
 
-        if ($filePart === '' && $this->bundledPaths !== []) {
+        if ($filePart === '' && $this->isBundle) {
             if (preg_match('/%(?![0-9A-Fa-f]{2})/', $fragment) === 1) {
                 throw new ReferenceResolutionException('Invalid percent-encoding in bundle reference: ' . $reference);
             }
@@ -605,7 +663,7 @@ class LocalReferenceResolver
                 return [str_replace('%', '%25', $this->rootPath), $decoded];
             }
         }
-        if ($filePart !== '' && $this->bundledPaths !== []) {
+        if ($filePart !== '' && $this->isBundle) {
             throw new ReferenceResolutionException('External references in bundled specifications are not supported: ' . $reference);
         }
 
@@ -755,7 +813,9 @@ class LocalReferenceResolver
                 }
                 $targetComponent = $this->componentFromFragment($fragment);
 
-                if ($category === 'schemas' && isset($this->bundledNames[$targetPath]) && $targetComponent === null) {
+                if ($category === 'schemas' && $targetComponent === null
+                    && (isset($this->bundledNames[$targetPath]) || ($this->isBundle && $targetPath === $this->rootPath && $fragment !== ''))
+                ) {
                     $targetId = $targetPath . '#' . $fragment;
                     $existing = $this->bundledSchemaAliases[$targetId] ?? (string) $name;
                     $this->bundledSchemaAliases[$targetId] = strcmp($existing, (string) $name) <= 0 ? $existing : (string) $name;
@@ -826,7 +886,8 @@ class LocalReferenceResolver
         if (!is_array($node) || $this->referenceContext($location) === 'data') {
             return;
         }
-        if (isset($node['$ref']) && is_string($node['$ref'])) {
+        $context = $this->referenceContext($location);
+        if (!ReferenceContext::isContainer($context) && isset($node['$ref']) && is_string($node['$ref'])) {
             try {
                 [$filePart, $fragment] = $this->splitReference($node['$ref'], $documentPath, $location);
                 $path = $filePart === '' ? $documentPath : $this->canonicalPath(rawurldecode($filePart), dirname($documentPath));
@@ -847,7 +908,7 @@ class LocalReferenceResolver
                 // Resolution reports the failure at its original source.
             }
         }
-        if ($this->referenceContext($location) === 'schema' && isset($node['discriminator']['mapping']) && is_array($node['discriminator']['mapping'])) {
+        if ($context === 'schema' && isset($node['discriminator']['mapping']) && is_array($node['discriminator']['mapping'])) {
             foreach ($node['discriminator']['mapping'] as $reference) {
                 if (is_string($reference)) {
                     $reference = $this->discriminatorReference($reference, $documentPath);

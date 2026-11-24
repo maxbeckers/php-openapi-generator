@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Validation;
 
 final readonly class Diagnostic
 {
+    /** @param array{source: string, pointer: string, line: ?int, column: ?int}|null $origin */
     public function __construct(
         public string $code,
         public string $severity,
@@ -13,12 +14,13 @@ final readonly class Diagnostic
         public string $message,
         public string $hint,
         public ?string $document = null,
+        public ?array $origin = null,
     ) {
     }
 
     public function __toString(): string
     {
-        return sprintf(
+        $text = sprintf(
             '[%s] %s at %s#%s: %s %s',
             $this->severity,
             $this->code,
@@ -27,6 +29,14 @@ final readonly class Diagnostic
             $this->message,
             $this->hint,
         );
+        if ($this->origin !== null) {
+            $source = json_encode($this->origin['source'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $pointer = json_encode($this->origin['pointer'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $position = $this->origin['line'] === null ? '' : ':' . $this->origin['line'] . ':' . $this->origin['column'];
+            $text .= sprintf(' (bundle source %s%s#%s; informational)', $source, $position, $pointer);
+        }
+
+        return $text;
     }
 
     public static function append(string $pointer, string $token): string
