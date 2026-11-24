@@ -52,6 +52,13 @@ readonly class ClientGenerator
             return $files;
         }
 
+        if ($this->config->typedResponses) {
+            $files[$this->outputPath('ApiResponse.php')] = $this->templateEngine->render(
+                'api/api-response.php.twig',
+                ['namespace' => $firstGroup->namespace],
+            );
+        }
+
         if ($firstGroup->allSecuritySchemes !== []) {
             $files[$this->outputPath('ApiCredentials.php')] = $this->templateEngine->render('client/credentials.php.twig', [
                 'config'    => $this->config,

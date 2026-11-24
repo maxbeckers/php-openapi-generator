@@ -1,3 +1,51 @@
+{% if config.typedResponses %}
+        $allowedStatuses = {{ op.documentedSuccessStatusCodes()|php_export }};
+        if ($result->statusCode < 200 || $result->statusCode >= 300
+            || (!{{ op.hasDefaultSuccessResponse() ? 'true' : 'false' }} && !in_array($result->statusCode, $allowedStatuses, true))
+        ) {
+            throw new \UnexpectedValueException(sprintf(
+                'Undocumented success status %d returned by operation "%s".',
+                $result->statusCode,
+                '{{ op.operationId }}',
+            ));
+        }
+{% if op.emptySuccessCodes() is not empty %}
+        if (in_array($result->statusCode, [{{ op.emptySuccessCodes()|join(', ') }}], true)) {
+            if ($result->body !== null) {
+                throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
+            }
+
+            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}('', $result->statusCode, $result->headers);
+        }
+{% endif %}
+        if ($result->body !== null) {
+{% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
+            $this->validateNativeResponsePayload($result->body);
+{% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerResponse %}
+            $this->validateSymfonyResponsePayload($result->body);
+{% elseif config.validationStrategy.name == 'LaravelValidation' and config.validateServerResponse and config.frameworkTarget.value == 'laravel' %}
+            $this->validateLaravelResponsePayload($result->body);
+{% endif %}
+        }
+        $normalize = static function (mixed $item) use (&$normalize): mixed {
+            if ($item instanceof \BackedEnum) {
+                return $item->value;
+            }
+            if (is_object($item) && method_exists($item, 'toResponseArray')) {
+                return $normalize($item->toResponseArray());
+            }
+            if (is_object($item) && method_exists($item, 'toArray')) {
+                return $normalize($item->toArray());
+            }
+            if (is_array($item)) {
+                return array_map($normalize, $item);
+            }
+
+            return $item;
+        };
+
+        return new {{ jsonResponse }}($normalize($result->body), $result->statusCode, $result->headers);
+{% else %}
 {% if op.returnType == 'void' %}
 
         return new {{ jsonResponse }}(null, {{ op.successCodes[0] ?? 204 }});
@@ -40,5 +88,6 @@
 {% else %}
 
         return new {{ jsonResponse }}($result->toResponseArray(), {{ op.primarySuccessCode() }});
+{% endif %}
 {% endif %}
 {% endif %}

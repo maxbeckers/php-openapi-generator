@@ -28,6 +28,39 @@
 {% endif %}
 {% if hasParams %}
     /**
+     * @return array<string, string>
+     */
+    private function queryObjectValues(ServerRequestInterface $request, string $name): array
+    {
+        if ($request->getUri()->getQuery() === '') {
+            $raw = $request->getQueryParams()[$name] ?? [];
+            if (!is_array($raw)) {
+                return [];
+            }
+
+            return array_map('strval', array_filter($raw, 'is_scalar'));
+        }
+
+        $values = [];
+        foreach (explode('&', $request->getUri()->getQuery()) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            $prefix = $name . '[';
+            if (str_starts_with($key, $prefix) && str_ends_with($key, ']')) {
+                $fieldName = substr($key, strlen($prefix), -1);
+                if ($fieldName !== '') {
+                    $values[$fieldName] = urldecode($value);
+                }
+            }
+        }
+
+        return $values;
+    }
+
+    /**
      * @param non-empty-string|null $delimiter
      */
     private function parseParameter(mixed $raw, string $name, string $type, bool $required, bool $array, ?string $delimiter): mixed
@@ -55,6 +88,34 @@
         }
 
         return array_map(fn(string $value): mixed => $this->castParameter($value, $name, $type), $values);
+    }
+
+    /**
+     * @param array<string, string> $fieldTypes
+     */
+    private function parseObjectParameter(mixed $raw, string $name, bool $required, ?string $class, array $fieldTypes): mixed
+    {
+        if (!is_array($raw)) {
+            $raw = [];
+        }
+        $values = [];
+        foreach ($raw as $key => $value) {
+            if (is_scalar($value)) {
+                $fieldName = (string) $key;
+                $values[$fieldName] = isset($fieldTypes[$fieldName])
+                    ? $this->castParameter((string) $value, $name, $fieldTypes[$fieldName])
+                    : (string) $value;
+            }
+        }
+        if ($values === []) {
+            if ($required) {
+                throw new \InvalidArgumentException(sprintf('Missing required parameter "%s".', $name));
+            }
+
+            return null;
+        }
+
+        return $class === null ? $values : $class::fromArray($values);
     }
 
     private function castParameter(string $value, string $name, string $type): mixed
@@ -205,7 +266,7 @@
 
 {% endif %}
 {% if hasParams or hasRequestBodies or hasResponsePayloads %}
-    private function jsonResponse(mixed $value, int $status): ResponseInterface
+    private function jsonResponse(mixed $value, int $status{% if config.typedResponses %}, array $headers = []{% endif %}): ResponseInterface
     {
         $normalize = static function (mixed $item) use (&$normalize): mixed {
             if ($item instanceof \BackedEnum) {
@@ -221,6 +282,11 @@
             return $item;
         };
         $response = $this->responseFactory->createResponse($status)->withHeader('Content-Type', 'application/json');
+{% if config.typedResponses %}
+        foreach ($headers as $name => $headerValue) {
+            $response = $response->withHeader($name, $headerValue);
+        }
+{% endif %}
         $response->getBody()->write(json_encode($normalize($value), JSON_THROW_ON_ERROR));
 
         return $response;

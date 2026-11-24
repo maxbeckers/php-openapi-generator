@@ -325,6 +325,48 @@ final class CommandPluginFileWritingTest extends TestCase
         self::assertDirectoryDoesNotExist($this->tempDir . DIRECTORY_SEPARATOR . 'generated');
     }
 
+    public function testRepeatedChecksRunPluginsAndPropagatePluginFailuresWithoutWritingOutput(): void
+    {
+        $this->writeConfig();
+        $config = (new ConfigFileLoader())->load($this->configPath());
+        $calls = 0;
+        $fail = false;
+        $config->addPropertyPlugin(new class ($calls, $fail) implements PropertyExtensionPluginInterface {
+            public function __construct(private int &$calls, private bool &$fail)
+            {
+            }
+
+            public function process(PropertyExtensionContext $context): ?PropertyExtensionResult
+            {
+                ++$this->calls;
+                if ($this->fail) {
+                    throw new \RuntimeException('Plugin failed deliberately.');
+                }
+
+                return null;
+            }
+        });
+        $service = new OpenApiService(new OpenApiLoader(), new FileWriter());
+        [$firstDiagnostics, $first] = $service->check($config, $this->tempDir);
+        $firstCalls = $calls;
+        [$secondDiagnostics, $second] = $service->check($config, $this->tempDir);
+        self::assertFalse($firstDiagnostics->hasErrors());
+        self::assertFalse($secondDiagnostics->hasErrors());
+        self::assertGreaterThan(0, $firstCalls);
+        self::assertGreaterThan($firstCalls, $calls);
+        self::assertSame($first, $second);
+        self::assertDirectoryDoesNotExist($this->tempDir . DIRECTORY_SEPARATOR . 'generated');
+
+        $fail = true;
+        try {
+            $service->check($config, $this->tempDir);
+            self::fail('Plugin failures must propagate from checks.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Plugin failed deliberately.', $exception->getMessage());
+        }
+        self::assertDirectoryDoesNotExist($this->tempDir . DIRECTORY_SEPARATOR . 'generated');
+    }
+
     public function testComposerHookDoesNotAdoptUnownedFiles(): void
     {
         $this->writeConfig();
@@ -355,6 +397,32 @@ final class CommandPluginFileWritingTest extends TestCase
             unlink($outputDir . DIRECTORY_SEPARATOR . 'link');
         }
         self::assertFileDoesNotExist($outside . DIRECTORY_SEPARATOR . 'file.php');
+
+        $writer = new FileWriter();
+        $writer->writeAll($outputDir, ['owned.php' => 'generated']);
+        $owned = $outputDir . DIRECTORY_SEPARATOR . 'owned.php';
+        $outsideFile = $outside . DIRECTORY_SEPARATOR . 'protected.php';
+        file_put_contents($outsideFile, 'protected');
+        self::assertTrue(unlink($owned));
+        self::assertTrue(symlink($outsideFile, $owned));
+        try {
+            foreach ([
+                static fn () => $writer->writeAll($outputDir, ['owned.php' => 'changed'], true),
+                static fn () => $writer->check($outputDir, ['owned.php' => 'generated']),
+                static fn () => $writer->clean($outputDir),
+            ] as $action) {
+                try {
+                    $action();
+                    self::fail('Symlinked owned file must be rejected.');
+                } catch (\RuntimeException $exception) {
+                    self::assertStringContainsString('Symlinks are not allowed', $exception->getMessage());
+                }
+                self::assertSame('protected', file_get_contents($outsideFile));
+                self::assertFileExists($outputDir . DIRECTORY_SEPARATOR . FileWriter::MANIFEST);
+            }
+        } finally {
+            unlink($owned);
+        }
     }
 
     public function testHardLinkedFileIsNotAdopted(): void

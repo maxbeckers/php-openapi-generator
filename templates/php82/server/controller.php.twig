@@ -24,6 +24,9 @@ namespace {{ group.namespace }};
 {% if config.frameworkTarget.value == 'symfony' %}
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+{% if config.typedResponses %}
+use Symfony\Component\HttpFoundation\Response;
+{% endif %}
 use Symfony\Component\Routing\Attribute\Route;
 {% endif %}
 {% if needsSymfonyValidator %}
@@ -72,6 +75,46 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 {% set hasFrameworkActions = config.frameworkTarget.value == 'symfony' or config.frameworkTarget.value == 'laravel' %}
 {% set hasActionParameters = hasFrameworkActions and group.operations|filter(op => op.allParams() is not empty)|length > 0 %}
 {% set hasActionQueryParameters = hasFrameworkActions and group.operations|filter(op => op.queryParams is not empty)|length > 0 %}
+{% if hasActionQueryParameters %}
+    /**
+     * Reads object members encoded with the OpenAPI deepObject query style.
+     *
+     * @return array<string, string>
+     */
+    protected function queryObjectParameterValues({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string $name): array
+    {
+        $queryString = $request->server->get('QUERY_STRING');
+        if (!is_string($queryString) || $queryString === '') {
+            $value = $request->query->all()[$name] ?? [];
+            if (!is_array($value)) {
+                return [];
+            }
+
+            return array_filter($value, 'is_scalar')
+                ? array_map('strval', array_filter($value, 'is_scalar'))
+                : [];
+        }
+
+        $values = [];
+        foreach (explode('&', $queryString) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            $prefix = $name . '[';
+            if (str_starts_with($key, $prefix) && str_ends_with($key, ']')) {
+                $fieldName = substr($key, strlen($prefix), -1);
+                if ($fieldName !== '') {
+                    $values[$fieldName] = urldecode($value);
+                }
+            }
+        }
+
+        return $values;
+    }
+
+{% endif %}
 {% if hasActionQueryParameters %}
     /**
      * Reads all raw values of a query parameter, keeping repeated keys (tags=a&tags=b) and "name[]" keys.
@@ -145,6 +188,42 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
         }
 
         return array_map(fn(string $value): mixed => $this->castParameterValue($value, $name, $type), $values);
+    }
+
+    /**
+     * @param array<string, string> $fieldTypes
+     */
+    protected function parseObjectParameter(
+        mixed $raw,
+        string $name,
+        bool $required,
+        ?string $class,
+        array $fieldTypes,
+    ): mixed {
+        if (!is_array($raw)) {
+            $raw = [];
+        }
+        $values = [];
+        foreach ($raw as $key => $value) {
+            if (is_scalar($value)) {
+                $fieldName = (string) $key;
+                $values[$fieldName] = isset($fieldTypes[$fieldName])
+                    ? $this->castParameterValue((string) $value, $name, $fieldTypes[$fieldName])
+                    : (string) $value;
+            }
+        }
+        if ($values === []) {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Missing required parameter "%s".', $name));
+            }
+
+            return null;
+        }
+        if ($class === null) {
+            return $values;
+        }
+
+        return $class::fromArray($values);
     }
 
     protected function castParameterValue(string $value, string $name, string $type): mixed
@@ -358,7 +437,7 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 {% endfor %}
 {% for op in group.operations %}
 
-{{ operation.renderDocblock(op, '    ') }}{% set signature = operation.renderSignature(op)|trim("\n\r") %}
+{{ operation.renderDocblock(op, '    ', false, config.typedResponses) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
     {{ signature }}
     {
         throw new \BadMethodCallException('Override {{ op.operationId }}() or {{ op.operationId }}Action() to implement this operation.');

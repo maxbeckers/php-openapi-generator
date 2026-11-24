@@ -14,6 +14,7 @@ class Parameter
     public ?Schema $schema = null;
     public ?string $style = null;
     public ?bool $explode = null;
+    public bool $allowReserved = false;
     /** @var array<string, mixed> */
     public array $extensions = [];
 }

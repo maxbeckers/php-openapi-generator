@@ -161,7 +161,7 @@ final class StructureValidator
                 break;
             case 'parameter':
                 $strings = ['name', 'in', 'description', 'style'];
-                $booleans = ['required', 'deprecated', 'explode'];
+                $booleans = ['required', 'deprecated', 'explode', 'allowReserved'];
                 $objects = ['schema' => 'schema'];
                 break;
             case 'body':

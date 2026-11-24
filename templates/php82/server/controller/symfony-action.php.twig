@@ -1,8 +1,8 @@
     #[Route('{{ op.path }}', methods: ['{{ op.httpMethod|upper }}'])]
-    public function {{ op.operationId }}Action(Request $request): JsonResponse
+    public function {{ op.operationId }}Action(Request $request): {{ config.typedResponses ? 'Response' : 'JsonResponse' }}
     {
 {% include 'server/controller/request-body.php.twig' with {framework: 'symfony'} %}
-{% if op.returnType == 'void' %}
+{% if op.returnType == 'void' and not config.typedResponses %}
         $this->{{ op.operationId }}(
 {% else %}
         $result = $this->{{ op.operationId }}(

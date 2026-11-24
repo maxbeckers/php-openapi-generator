@@ -70,6 +70,42 @@ final class PreflightValidationTest extends TestCase
         self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
     }
 
+    public function testUnsupportedParameterSerializationIsReportedBeforeGeneration(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['parameters'] = [
+            [
+                'name' => 'filter',
+                'in' => 'query',
+                'style' => 'form',
+                'schema' => [
+                    'type' => 'object',
+                    'properties' => ['name' => ['type' => 'string']],
+                ],
+            ],
+            [
+                'name' => 'tags',
+                'in' => 'query',
+                'style' => 'spaceDelimited',
+                'explode' => true,
+                'schema' => ['type' => 'array', 'items' => ['type' => 'string']],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $serializationDiagnostics = array_values(array_filter(
+            $diagnostics->all(),
+            static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'parameter.serialization',
+        ));
+
+        self::assertCount(2, $serializationDiagnostics);
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertStringContainsString('style=form', $serializationDiagnostics[0]->message);
+        self::assertStringContainsString('style=spaceDelimited', $serializationDiagnostics[1]->message);
+        self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
+    }
+
     public function testPsr15RejectsAmbiguousPathsAndIncompatibleConfiguration(): void
     {
         $this->config->frameworkTarget = FrameworkTarget::Psr15;

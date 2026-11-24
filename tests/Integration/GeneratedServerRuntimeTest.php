@@ -97,6 +97,67 @@ final class GeneratedServerRuntimeTest extends TestCase
     }
 
     #[DataProvider('frameworks')]
+    public function testDeepObjectQueryParametersAreParsedAsObjects(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            fixture: 'parameter-serialization.yaml',
+        );
+        $request = Request::create(
+            '/search?filter%5Bterm%5D=hello&filter%5Bpage%5D=2&query=https%3A%2F%2Fexample.test%2Fa%3Fb%26c%3Dd%23frag',
+            'GET',
+        );
+
+        $response = $this->call($controller, 'searchWidgets', '/search', $request);
+
+        self::assertSame(204, $response->getStatusCode());
+        self::assertInstanceOf($this->namespace . '\\Model\\Filter', $controller->calls['searchWidgets'][0]);
+        self::assertSame('hello', $controller->calls['searchWidgets'][0]->term);
+        self::assertSame(2, $controller->calls['searchWidgets'][0]->page);
+        self::assertSame('https://example.test/a?b&c=d#frag', $controller->calls['searchWidgets'][1]);
+    }
+
+    #[DataProvider('frameworks')]
+    public function testTypedServerResponsesUseSelectedStatusHeadersAndEmptyVariants(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            fixture: 'typed-response-variants.yaml',
+            typedResponses: true,
+        );
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $apiResponse = new $responseClass(201, ($this->namespace . '\\Model\\Widget')::fromArray(['id' => 'w1', 'name' => 'Widget']), [
+            'X-Variant' => 'created',
+            'Content-Type' => 'application/vnd.widget+json',
+        ]);
+        $controller->results['fetchWidget'] = $apiResponse;
+
+        $response = $this->call($controller, 'fetchWidget', '/widgets/{id}', Request::create('/widgets/w1'));
+
+        self::assertSame(201, $response->getStatusCode());
+        self::assertSame('created', $response->headers->get('X-Variant'));
+        self::assertSame('application/vnd.widget+json', $response->headers->get('Content-Type'));
+        self::assertSame(['id' => 'w1', 'name' => 'Widget'], json_decode((string) $response->getContent(), true));
+
+        $emptyResponse = new $responseClass(204, null, ['X-Empty' => 'yes']);
+        $controller->results['fetchWidget'] = $emptyResponse;
+        $empty = $this->call($controller, 'fetchWidget', '/widgets/{id}', Request::create('/widgets/w1'));
+        self::assertSame(204, $empty->getStatusCode());
+        self::assertSame('yes', $empty->headers->get('X-Empty'));
+        self::assertSame('', $empty->getContent());
+
+        $controller->results['fetchWidget'] = new $responseClass(202, null);
+        try {
+            $this->call($controller, 'fetchWidget', '/widgets/{id}', Request::create('/widgets/w1'));
+            self::fail('Undocumented success statuses must be rejected.');
+        } catch (\UnexpectedValueException $exception) {
+            self::assertStringContainsString('Undocumented success status 202', $exception->getMessage());
+        }
+    }
+
+    #[DataProvider('frameworks')]
     public function testScalarTypeUnionsAreParsedAndValidatedForServerRequests(FrameworkTarget $framework): void
     {
         $controller = $this->createController(
@@ -507,6 +568,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         bool $overrideOperations = true,
         string $fixture = 'client-runtime.yaml',
         string $api = 'Widgets',
+        bool $typedResponses = false,
     ): object {
         $this->framework = $framework;
         $this->namespace = 'Generated\\ServerRuntime' . bin2hex(random_bytes(6));
@@ -525,6 +587,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $config->validationStrategy = $strategy;
         $config->validateServerRequest = $strategy !== ValidationStrategy::None;
         $config->validateServerResponse = $strategy !== ValidationStrategy::None;
+        $config->typedResponses = $typedResponses;
 
         $outputDir = $this->generateCode($config, self::FIXTURES_DIR, false);
 

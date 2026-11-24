@@ -24,13 +24,21 @@
         $this->assertSuccessfulStatus($statusCode, '{{ op.operationId }}');
 {% endif %}
 {% if op.returnType == 'void' %}
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, null, {{ responseHeaders }});
+{% else %}
         // {{ op.successCodes|join(', ') }}
+{% endif %}
 {% else %}
 {% set encodingArms = op.responseEncodingArms() %}
 {% set emptyCodes = op.emptySuccessCodes() %}
 {% if emptyCodes is not empty %}
         if (in_array($statusCode, [{{ emptyCodes|join(', ') }}], true)) {
+{% if config.typedResponses %}
+            return new ApiResponse($statusCode, null, {{ responseHeaders }});
+{% else %}
             return null;
+{% endif %}
         }
 {% endif %}
         $defaultEncoding = match (true) {
@@ -44,12 +52,24 @@
         $data = $this->decodeResponseBody({{ responseContentType }}, {{ responseBody }}, '{{ op.operationId }}', $defaultEncoding, [{{ op.responseContentTypes()|map(contentType => contentType|php_export)|join(', ')|raw }}]);
 {% if op.returnsNullable %}
         if ($data === null) {
+{% if config.typedResponses %}
+            return new ApiResponse($statusCode, null, {{ responseHeaders }});
+{% else %}
             return null;
+{% endif %}
         }
 {% endif %}
 {% if op.returnType == 'mixed' %}
 
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $data, {{ responseHeaders }});
+{% else %}
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $data, {{ responseHeaders }});
+{% else %}
         return $data;
+{% endif %}
+{% endif %}
 {% elseif op.returnsArray %}
         if (!is_array($data) || !array_is_list($data)) {
             throw new \UnexpectedValueException('Expected a JSON array response for {{ op.operationId }}.');
@@ -117,7 +137,11 @@
             throw new \UnexpectedValueException('Expected a JSON {{ scalarType }} response for {{ op.operationId }}.');
         }
 
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, {% if scalarType == 'float' %}(float) {% endif %}$data, {{ responseHeaders }});
+{% else %}
         return {% if scalarType == 'float' %}(float) {% endif %}$data;
+{% endif %}
 {% endif %}
 {% else %}
         if (!is_array($data)) {
@@ -145,6 +169,10 @@
         $this->validateSymfonyResponsePayload($result);
 {% endif %}
 
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $result, {{ responseHeaders }});
+{% else %}
         return $result;
+{% endif %}
 {% endif %}
 {% endif %}

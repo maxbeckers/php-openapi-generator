@@ -78,6 +78,10 @@ readonly class OperationContextBuilder
             $imports = new ImportManager($apiNamespace);
             $interfaceImports = new ImportManager($apiNamespace);
             $groupSchemes = [];
+            if ($this->config->typedResponses) {
+                $imports->add($apiNamespace . '\\ApiResponse');
+                $interfaceImports->add($apiNamespace . '\\ApiResponse');
+            }
 
             // Register all return/param types with the import manager
             foreach ($operations as $op) {
@@ -390,6 +394,10 @@ readonly class OperationContextBuilder
             $phpType = $param->schema !== null
                 ? $this->schemaToPhpType($param->schema, $components)
                 : 'string';
+            $isObject = $param->schema !== null && $this->isObjectParameterSchema($param->schema, $components);
+            if ($isObject && $param->schema?->ref === null) {
+                $phpType = 'array';
+            }
             [$format, $valueType] = $param->schema !== null
                 ? $this->parameterValueType($param->schema, $components)
                 : [null, 'string'];
@@ -430,6 +438,9 @@ readonly class OperationContextBuilder
                 format: $format,
                 valueType: $valueType,
                 deprecated: $param->deprecated,
+                isObject: $isObject,
+                allowReserved: $param->allowReserved,
+                objectFieldTypes: $isObject ? $this->parameterObjectFieldTypes($param->schema, $components) : [],
             );
 
             match ($param->in) {
@@ -442,6 +453,51 @@ readonly class OperationContextBuilder
         }
 
         return [$path, $query, $header, $cookie];
+    }
+
+    private function isObjectParameterSchema(Schema $schema, Components $components, int $depth = 0): bool
+    {
+        if ($depth >= 16) {
+            return false;
+        }
+        if ($schema->ref !== null) {
+            $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+
+            return $target !== null && $this->isObjectParameterSchema($target, $components, $depth + 1);
+        }
+
+        return $schema->type === 'object'
+            || in_array('object', $schema->types, true)
+            || $schema->properties !== []
+            || $schema->additionalProperties !== null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function parameterObjectFieldTypes(Schema $schema, Components $components, int $depth = 0): array
+    {
+        if ($depth >= 16) {
+            return [];
+        }
+        if ($schema->ref !== null) {
+            $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+
+            return $target !== null ? $this->parameterObjectFieldTypes($target, $components, $depth + 1) : [];
+        }
+
+        $types = [];
+        foreach ($schema->properties as $name => $property) {
+            $propertyTypes = $property->types !== []
+                ? $property->types
+                : ($property->type !== null ? [$property->type] : []);
+            if (in_array('array', $propertyTypes, true) || in_array('object', $propertyTypes, true)) {
+                continue;
+            }
+            [, $types[$name]] = $this->parameterValueType($property, $components);
+        }
+
+        return $types;
     }
 
     /**

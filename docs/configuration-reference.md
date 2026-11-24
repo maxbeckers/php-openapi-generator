@@ -193,6 +193,8 @@ JSON contracts are unchanged.
 These four flags inject runtime validation calls in generated server/client API classes when `validationStrategy` is `ValidationStrategy::NativeMethod`, `ValidationStrategy::SymfonyConstraints`, or `ValidationStrategy::LaravelValidation`.
 
 See [Validation Strategies](./validation.md) for behavior and recommended defaults.
+See [Generated Runtime Dependencies](./runtime-dependencies.md) for the
+consumer-side package requirements of each strategy and target.
 Preflight checks are independent of these runtime flags. Run
 `vendor/bin/openapi-gen validate --strict` to check generation input without
 creating generated output.
@@ -234,7 +236,11 @@ It is not emitted for model-only generation or when no operations remain.
 - `$config->autoGenerate` (run on Composer hook)
 - `$config->addPlugin` (enable plugin hook integration)
 - `$config->typedErrorResponses` (client: throw `Exception\ApiException` subclasses per error status, see [Client Generation](./client-generation.md#typed-error-responses))
+- `$config->typedResponses` (client and server: use `ApiResponse` wrappers to preserve successful status, headers, and typed body; see [Typed Success Responses](./client-generation.md#typed-success-responses))
 - `$config->generateSecuritySchemes` (client: generate `ApiCredentials` and apply security schemes, see [Client Generation](./client-generation.md#authentication))
+- `$config->generateContractTests` (generate offline PHPUnit contract-test scaffolds; see [Contract-test Scaffolds](./contract-testing.md))
+- `$config->contractTestOutputDir` (default: `ContractTests`)
+- `$config->contractTestNamespace` (default: `Generated\\ContractTests`)
 
 For `x-*` extension usage and custom plugin hooks, see [Extension Plugins](./plugins.md).
 
@@ -260,6 +266,10 @@ you need elsewhere and remove that file before regenerating. An interrupted or
 failed write can also leave output inconsistent with the manifest; inspect the
 files before recovering. Do not run generation or cleanup concurrently against
 the same output directory, or modify that directory during either operation.
+Generated paths and the output directory itself must not be symbolic links.
+Generation and cleanup also reject detected hard-linked generated files.
+Paths leading to the configured output directory are not checked for links;
+choose a trusted output location.
 
 The `validate` command renders in memory without writing generated files, but
 does not compare them with existing output. `generate --check` runs the same

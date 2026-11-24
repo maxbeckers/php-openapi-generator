@@ -512,6 +512,7 @@ class OpenApiLoader
         $param->deprecated = (bool) ($data['deprecated'] ?? false);
         $param->style = isset($data['style']) ? (string) $data['style'] : null;
         $param->explode = isset($data['explode']) ? (bool) $data['explode'] : null;
+        $param->allowReserved = (bool) ($data['allowReserved'] ?? false);
         $param->extensions = $this->extractExtensions($data);
 
         if (isset($data['schema']) && is_array($data['schema'])) {

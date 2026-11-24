@@ -50,6 +50,8 @@ final class PreflightValidator
             'outputDir' => trim($config->outputDir) !== '',
             'modelNamespace' => $this->validNamespace($config->modelNamespace),
             'apiNamespace' => $config->apiNamespace === '' || $this->validNamespace($config->apiNamespace),
+            'contractTestOutputDir' => !$config->generateContractTests || trim($config->contractTestOutputDir) !== '',
+            'contractTestNamespace' => !$config->generateContractTests || $this->validNamespace($config->contractTestNamespace),
         ];
         foreach ($checks as $option => $valid) {
             if (!$valid) {
@@ -61,6 +63,8 @@ final class PreflightValidator
                     match ($option) {
                         'phpVersion' => 'Select PHP 8.2 or newer using a major.minor[.patch] version.',
                         'outputDir' => 'Choose a non-empty output directory.',
+                        'contractTestOutputDir' => 'Choose a non-empty output directory for contract tests.',
+                        'contractTestNamespace' => 'Use a valid PHP namespace for contract tests.',
                         default => 'Use a valid PHP namespace.',
                     },
                     '(configuration)',
@@ -233,7 +237,12 @@ final class PreflightValidator
                 }
             }
         }
-        if ($config->generationTarget === GenerationTarget::Server && $config->apiNamespace === '' && $config->apiOutputDir === '') {
+        if (
+            $config->generationTarget === GenerationTarget::Server
+            && $config->apiNamespace === ''
+            && $config->apiOutputDir === ''
+            && !$config->generateContractTests
+        ) {
             return;
         }
         $groups = [];
@@ -295,6 +304,7 @@ final class PreflightValidator
                     }
                     $this->checkFeatures($this->nodeAt($raw, $parameterPointer), $parameterPointer, $report, false, $raw['components']['schemas'] ?? [], $config->validationStrategy === ValidationStrategy::NativeMethod);
                     $parameterSchema = $this->nodeAt($raw, $parameterPointer . '/schema');
+                    $resolvedParameterSchema = $this->resolveParameterSchema($parameterSchema, $raw['components']['schemas'] ?? []);
                     $parameterTypes = $parameterSchema['type'] ?? null;
                     if (is_array($parameterTypes)) {
                         $nonNullTypes = array_values(array_unique(array_diff($parameterTypes, ['null'])));
@@ -316,11 +326,19 @@ final class PreflightValidator
                     if ($parameter->name === '' || !in_array($parameter->in, ['path', 'query', 'header', 'cookie'], true)) {
                         $report('parameter.invalid', $parameterPointer, 'A parameter requires a name and a supported location.', 'Set name and in to path, query, header, or cookie.');
                     }
+                    $this->validateParameterSerialization(
+                        $parameter,
+                        $resolvedParameterSchema,
+                        $raw['components']['schemas'] ?? [],
+                        $parameterPointer,
+                        $report,
+                    );
                     if ($parameter->in === 'path') {
                         $pathParams[$parameter->name] = true;
                         if (!$parameter->required) {
                             $report('parameter.path-required', $parameterPointer . '/required', 'Path parameters must be required.', 'Set required to true.');
                         }
+
                     }
                 }
                 preg_match_all('/\{([^}]+)}/', $path, $placeholders);
@@ -1293,5 +1311,135 @@ final class PreflightValidator
         }
 
         return is_array($node) ? $node : [];
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $componentSchemas
+     *
+     * @return array<string, mixed>
+     */
+    private function resolveParameterSchema(array $schema, array $componentSchemas, int $depth = 0): array
+    {
+        if ($depth >= 16 || !isset($schema['$ref']) || !is_string($schema['$ref'])) {
+            return $schema;
+        }
+
+        if (preg_match('~^#/components/schemas/([^/]+)$~', $schema['$ref'], $matches) !== 1) {
+            return $schema;
+        }
+
+        $name = rawurldecode(str_replace(['~1', '~0'], ['/', '~'], $matches[1]));
+        $target = $componentSchemas[$name] ?? null;
+        if (!is_array($target)) {
+            return $schema;
+        }
+
+        return $this->resolveParameterSchema($target, $componentSchemas, $depth + 1);
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $componentSchemas
+     * @param callable(string, string, string, string, bool=): void $report
+     */
+    private function validateParameterSerialization(
+        \MaxBeckers\OpenApiGenerator\Spec\Parameter $parameter,
+        array $schema,
+        array $componentSchemas,
+        string $pointer,
+        callable $report,
+    ): void {
+        $style = $parameter->style ?? (in_array($parameter->in, ['query', 'cookie'], true) ? 'form' : 'simple');
+        $explode = $parameter->explode ?? ($style === 'form');
+        $types = $schema['type'] ?? null;
+        $types = is_array($types) ? $types : (is_string($types) ? [$types] : []);
+        $isArray = in_array('array', $types, true);
+        $isObject = in_array('object', $types, true)
+            || isset($schema['properties'])
+            || array_key_exists('additionalProperties', $schema);
+        $scalarArray = !$isArray || $this->isScalarParameterSchema(
+            is_array($schema['items'] ?? null) ? $schema['items'] : [],
+            $componentSchemas,
+        );
+        $supported = match ($parameter->in) {
+            'query' => $isObject
+                ? $style === 'deepObject' && $explode && $this->hasFlatObjectProperties($schema, $componentSchemas)
+                : ($isArray
+                    ? $scalarArray && ($style === 'form' || (in_array($style, ['spaceDelimited', 'pipeDelimited'], true) && !$explode))
+                    : $style === 'form'),
+            'path' => $style === 'simple' && !$isObject && !$isArray && !$parameter->allowReserved,
+            'header' => $style === 'simple' && !$isObject && $scalarArray && !$parameter->allowReserved,
+            'cookie' => $style === 'form' && !$isObject && $scalarArray && (!$isArray || !$explode) && !$parameter->allowReserved,
+            default => false,
+        };
+
+        if ($parameter->allowReserved && $parameter->in !== 'query') {
+            $report(
+                'parameter.serialization',
+                $pointer . '/allowReserved',
+                'allowReserved is supported only for query parameters.',
+                'Remove allowReserved or move the parameter to the query.',
+                true,
+            );
+        }
+        if (!$supported) {
+            $report(
+                'parameter.serialization',
+                $pointer,
+                sprintf(
+                    'Unsupported parameter serialization for %s parameter "%s" (style=%s, explode=%s, schema=%s).',
+                    $parameter->in,
+                    $parameter->name,
+                    $style,
+                    $explode ? 'true' : 'false',
+                    $isObject ? 'object' : ($isArray ? 'array' : 'scalar'),
+                ),
+                'Use query form scalars and arrays, non-exploded spaceDelimited/pipeDelimited arrays, or flat-object deepObject; use simple scalar parameters in path/header and form scalars or non-exploded arrays in cookies.',
+                true,
+            );
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $componentSchemas
+     */
+    private function hasFlatObjectProperties(array $schema, array $componentSchemas): bool
+    {
+        if (($schema['properties'] ?? []) === []
+            || (array_key_exists('additionalProperties', $schema) && $schema['additionalProperties'] !== false)
+        ) {
+            return false;
+        }
+        foreach ($schema['properties'] ?? [] as $property) {
+            if (!is_array($property)) {
+                return false;
+            }
+            if (!$this->isScalarParameterSchema($property, $componentSchemas)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $componentSchemas
+     */
+    private function isScalarParameterSchema(array $schema, array $componentSchemas, int $depth = 0): bool
+    {
+        if ($depth >= 16) {
+            return false;
+        }
+        $schema = $this->resolveParameterSchema($schema, $componentSchemas, $depth);
+        if (isset($schema['$ref']) || isset($schema['properties']) || array_key_exists('additionalProperties', $schema)) {
+            return false;
+        }
+        $types = $schema['type'] ?? null;
+        $types = is_array($types) ? $types : (is_string($types) ? [$types] : []);
+
+        return $types === [] || count(array_diff($types, ['string', 'integer', 'number', 'boolean', 'null'])) === 0;
     }
 }

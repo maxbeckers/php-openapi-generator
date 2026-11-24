@@ -128,13 +128,21 @@ final class Psr15Router implements RequestHandlerInterface
 {% if p.in == 'path' %}
 {% set raw = '$pathParameters[' ~ (p.wireName|php_export) ~ '] ?? null' %}
 {% elseif p.in == 'query' %}
+{% if p.isObject %}
+{% set raw = '$this->queryObjectValues($request, ' ~ (p.wireName|php_export) ~ ')' %}
+{% else %}
 {% set raw = '$this->queryValues($request, ' ~ (p.wireName|php_export) ~ ')' %}
+{% endif %}
 {% elseif p.in == 'header' %}
 {% set raw = '$request->hasHeader(' ~ (p.wireName|php_export) ~ ') ? $request->getHeaderLine(' ~ (p.wireName|php_export) ~ ') : null' %}
 {% else %}
 {% set raw = '$request->getCookieParams()[' ~ (p.wireName|php_export) ~ '] ?? null' %}
 {% endif %}
+{% if p.isObject %}
+            $arg{{ loop.index0 }} = $this->parseObjectParameter({{ raw|raw }}, {{ p.wireName|php_export|raw }}, {{ p.required ? 'true' : 'false' }}, {% if p.objectClass() is not null %}{{ p.objectClass()|php_fqcn }}::class{% else %}null{% endif %}, {{ p.objectFieldTypes|php_export|raw }});
+{% else %}
             $arg{{ loop.index0 }} = $this->parseParameter({{ raw|raw }}, {{ p.wireName|php_export|raw }}, {{ p.valueType|php_export|raw }}, {{ p.required ? 'true' : 'false' }}, {{ p.isArray() ? 'true' : 'false' }}, {% if p.isArray() and not p.isMultiValueQuery() %}{{ p.arrayDelimiter()|php_export|raw }}{% else %}null{% endif %});
+{% endif %}
 {% endfor %}
 {% if op.requestBodyType is not null %}
 {% include 'server/psr15-request-body.php.twig' %}
@@ -151,8 +159,40 @@ final class Psr15Router implements RequestHandlerInterface
         }
 {% endif %}
 
-{% if op.returnType != 'void' %}
+{% if op.returnType != 'void' or config.typedResponses %}
         $result = {% else %}        {% endif %}$this->api{{ groupIndex }}->{{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}$arg{{ loop.index0 }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}$body{% endif %});
+{% if config.typedResponses %}
+        $allowedStatuses = {{ op.documentedSuccessStatusCodes()|php_export }};
+        if ($result->statusCode < 200 || $result->statusCode >= 300
+            || (!{{ op.hasDefaultSuccessResponse() ? 'true' : 'false' }} && !in_array($result->statusCode, $allowedStatuses, true))
+        ) {
+            throw new \UnexpectedValueException(sprintf(
+                'Undocumented success status %d returned by operation "%s".',
+                $result->statusCode,
+                '{{ op.operationId }}',
+            ));
+        }
+{% if op.emptySuccessCodes() is not empty %}
+        if (in_array($result->statusCode, [{{ op.emptySuccessCodes()|join(', ') }}], true)) {
+            if ($result->body !== null) {
+                throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
+            }
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            foreach ($result->headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+
+            return $response;
+        }
+{% endif %}
+{% if nativeResponse or symfonyResponse %}
+        if ($result->body !== null) {
+            $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result->body);
+        }
+{% endif %}
+
+        return $this->jsonResponse($result->body, $result->statusCode, $result->headers);
+{% else %}
 {% if op.returnType == 'void' %}
 
         return $this->responseFactory->createResponse({{ op.successCodes[0] ?? 204 }});
@@ -177,6 +217,7 @@ final class Psr15Router implements RequestHandlerInterface
 {% endif %}
 
         return $this->jsonResponse($result, $status);
+{% endif %}
 {% endif %}
     }
 

@@ -49,4 +49,5 @@
         $response = $this->httpClient->request('{{ op.httpMethod|upper }}', $url, $options);
 {% set responseContentType = "$response->getHeaderLine('Content-Type')" %}
 {% set responseBody = '(string) $response->getBody()' %}
+{% set responseHeaders = '$response->getHeaders()' %}
 {% include 'client/operation/response.php.twig' %}

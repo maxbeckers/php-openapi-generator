@@ -45,6 +45,27 @@ vendor/bin/openapi-gen
 - Keep generated controllers/routes as transport glue.
 - Regenerate whenever `openapi.yaml` changes.
 
+For operations with multiple successful status variants, set
+`$config->typedResponses = true`. Handler methods then return the generated
+`ApiResponse` wrapper, allowing the implementation to choose a documented
+status and response headers alongside its typed body:
+
+```php
+use App\Api\ApiResponse;
+use App\Model\Pet;
+
+public function createPet(NewPet $body): ApiResponse
+{
+    $pet = $this->pets->create($body);
+
+    return new ApiResponse(201, $pet, ['Location' => '/pets/' . $pet->id]);
+}
+```
+
+This setting changes generated method signatures only when enabled. The server
+adapter rejects undocumented success statuses and bodies on responses declared
+without content.
+
 ## Framework notes
 
 - `FrameworkTarget::None`: contracts only (`*ApiInterface`)

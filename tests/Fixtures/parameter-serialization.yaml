@@ -1,0 +1,36 @@
+openapi: 3.0.3
+info:
+  title: Parameter serialization
+  version: 1.0.0
+components:
+  schemas:
+    Filter:
+      type: object
+      properties:
+        term:
+          type: string
+        page:
+          type: integer
+paths:
+  /search:
+    get:
+      operationId: searchWidgets
+      tags:
+        - Widgets
+      parameters:
+        - name: filter
+          in: query
+          required: true
+          style: deepObject
+          explode: true
+          schema:
+            $ref: '#/components/schemas/Filter'
+        - name: query
+          in: query
+          required: true
+          allowReserved: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: No content

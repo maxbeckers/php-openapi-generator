@@ -1,7 +1,7 @@
-{% macro renderDocblock(op, indent, includeBody = false) %}
+{% macro renderDocblock(op, indent, includeBody = false, typedResponses = false) %}
 {% set documentedParams = op.allParams()|filter(p => p.docType is not null or p.deprecated) %}
 {% set bodyDocType = includeBody ? op.requestBodyDocType() : null %}
-{% if op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null %}
+{% if typedResponses or op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null %}
 {{ indent }}/**
 {% if op.deprecated %}
 {{ indent }} * @deprecated
@@ -14,7 +14,16 @@
 {{ indent }} * {{ op.description|php_doc|raw }}
 {% endif %}
 {% set returnDocType = null %}
-{% if op.returnsArray %}
+{% if typedResponses %}
+{% if op.returnType == 'void' %}
+{% set responseBodyDocType = 'null' %}
+{% elseif op.returnsArray %}
+{% set responseBodyDocType = 'list<\\' ~ op.shortReturnItemType() ~ '>' ~ (op.returnsNullable ? '|null' : '') %}
+{% else %}
+{% set responseBodyDocType = op.returnType %}
+{% endif %}
+{% set returnDocType = 'ApiResponse<' ~ responseBodyDocType ~ '>' %}
+{% elseif op.returnsArray %}
 {% set itemType = op.returnType|slice(0, op.returnType|length - 2) %}
 {% set returnDocType = 'list<' ~ ('\\' in itemType ? '\\' : '') ~ itemType ~ '>' ~ (op.returnsNullable ? '|null' : '') %}
 {% endif %}
@@ -41,6 +50,6 @@
 {% endif %}
 {% endmacro %}
 
-{% macro renderSignature(op) %}
-public function {{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}{{ op.requestBodySignatureType() }} $body{% endif %}): {{ op.signatureReturnType() }}
+{% macro renderSignature(op, typedResponses = false) %}
+public function {{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}{{ op.requestBodySignatureType() }} $body{% endif %}): {{ typedResponses ? 'ApiResponse' : op.signatureReturnType() }}
 {% endmacro %}

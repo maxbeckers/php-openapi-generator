@@ -58,6 +58,13 @@ readonly class ServerGenerator
             }
         }
 
+        if ($this->config->typedResponses && $groups !== []) {
+            $files[$this->outputPath('ApiResponse.php')] = $this->templateEngine->render(
+                'api/api-response.php.twig',
+                ['namespace' => $groups[0]->namespace],
+            );
+        }
+
         if ($this->config->frameworkTarget === FrameworkTarget::Psr15 && $groups !== []) {
             $files[$this->outputPath('Psr15Router.php')] = (new Psr15ServerGenerator($this->config, $this->templateEngine))->generate($groups);
         }

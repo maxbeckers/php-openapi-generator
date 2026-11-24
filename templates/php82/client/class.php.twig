@@ -131,19 +131,25 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     /**
      * Serializes query parameters according to their OpenAPI style and explode settings.
      *
-     * @param list<array{string, mixed, string, bool}> $parameters
+     * @param list<array{string, mixed, string, bool, bool}> $parameters
      */
     private function buildQueryString(array $parameters): string
     {
         $pairs = [];
-        foreach ($parameters as [$name, $value, $style, $explode]) {
+        foreach ($parameters as [$name, $value, $style, $explode, $allowReserved]) {
             if ($value === null) {
                 continue;
             }
 
             $encodedName = rawurlencode($name);
+            if ($style === 'deepObject' && is_object($value) && method_exists($value, 'toArray')) {
+                $value = $value->toArray();
+            }
+            if ($style === 'deepObject' && !is_array($value)) {
+                throw new \InvalidArgumentException('A deepObject query parameter must be an object or associative array.');
+            }
             if (!is_array($value)) {
-                $pairs[] = $encodedName . '=' . rawurlencode($this->serializeParameterValue($value));
+                $pairs[] = $encodedName . '=' . $this->encodeQueryValue($this->serializeParameterValue($value), $allowReserved);
 
                 continue;
             }
@@ -151,14 +157,14 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             if ($style === 'deepObject') {
                 foreach ($value as $key => $item) {
                     $pairs[] = $encodedName . '[' . rawurlencode((string) $key) . ']='
-                        . rawurlencode($this->serializeParameterValue($item));
+                        . $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved);
                 }
 
                 continue;
             }
 
             $items = array_map(
-                fn(mixed $item): string => rawurlencode($this->serializeParameterValue($item)),
+                fn(mixed $item): string => $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved),
                 array_values($value),
             );
             if ($style === 'form' && $explode) {
@@ -182,6 +188,34 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         }
 
         return implode('&', $pairs);
+    }
+
+    private function encodeQueryValue(string $value, bool $allowReserved): string
+    {
+        $encoded = rawurlencode($value);
+        if (!$allowReserved) {
+            return $encoded;
+        }
+
+        return strtr($encoded, [
+            '%3A' => ':',
+            '%2F' => '/',
+            '%3F' => '?',
+            '%5B' => '[',
+            '%5D' => ']',
+            '%40' => '@',
+            '%21' => '!',
+            '%24' => '$',
+            '%26' => '&',
+            '%27' => "'",
+            '%28' => '(',
+            '%29' => ')',
+            '%2A' => '*',
+            '%2B' => '+',
+            '%2C' => ',',
+            '%3B' => ';',
+            '%3D' => '=',
+        ]);
     }
 
 {% endif %}
@@ -251,7 +285,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
      *
      * @param list<list<string>> $alternatives
      *
-     * @return array{headers: array<string, string>, query: list<array{string, string, string, bool}>, cookies: list<string>}
+     * @return array{headers: array<string, string>, query: list<array{string, string, string, bool, bool}>, cookies: list<string>}
      */
     private function resolveSecurity(array $alternatives): array
     {
@@ -278,7 +312,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                         continue 2;
                     }
 {% if scheme.in == 'query' %}
-                    $candidate['query'][] = ['{{ scheme.parameterName }}', $credentials->{{ scheme.propertyName }}, 'form', true];
+                    $candidate['query'][] = ['{{ scheme.parameterName }}', $credentials->{{ scheme.propertyName }}, 'form', true, false];
 {% elseif scheme.in == 'cookie' %}
                     $candidate['cookies'][] = '{{ scheme.parameterName }}=' . rawurlencode($credentials->{{ scheme.propertyName }});
 {% else %}
@@ -438,7 +472,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% endif %}
 {% for op in group.operations %}
 
-{{ operation.renderDocblock(op, '    ') }}{% set signature = operation.renderSignature(op)|trim("\n\r") %}
+{{ operation.renderDocblock(op, '    ', false, config.typedResponses) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
     {{ signature }}
     {
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateClientRequest %}
@@ -470,7 +504,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% if hasQuery %}
         $queryString = $this->buildQueryString([
 {% for p in op.queryParams %}
-            ['{{ p.wireName }}', {{ p.wireValueExpression() }}, '{{ p.style }}', {{ p.explode ? 'true' : 'false' }}],
+            ['{{ p.wireName }}', {{ p.wireValueExpression() }}, '{{ p.style }}', {{ p.explode ? 'true' : 'false' }}, {{ p.allowReserved ? 'true' : 'false' }}],
 {% endfor %}
 {% if hasSecurityQuery %}
             ...$security['query'],
@@ -515,9 +549,13 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         if (${{ p.name }} !== null) {
 {% endif %}
 {% if p.isArray() %}
+{% if p.explode %}
         {% if not p.required %}    {% endif %}foreach (${{ p.name }} as $cookieValue) {
         {% if not p.required %}    {% endif %}    $cookies[] = '{{ p.wireName }}=' . rawurlencode($this->serializeParameterValue($cookieValue));
         {% if not p.required %}    {% endif %}}
+{% else %}
+        {% if not p.required %}    {% endif %}$cookies[] = '{{ p.wireName }}=' . rawurlencode(implode(',', array_map(fn($value) => $this->serializeParameterValue($value), ${{ p.name }})));
+{% endif %}
 {% else %}
         {% if not p.required %}    {% endif %}$cookies[] = '{{ p.wireName }}=' . rawurlencode($this->serializeParameterValue({{ p.wireValueExpression(false) }}));
 {% endif %}

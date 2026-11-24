@@ -50,6 +50,56 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(['id' => 'w1', 'name' => 'Widget'], json_decode((string) $response->getBody(), true));
     }
 
+    public function testDeepObjectQueryParametersAreParsedAsObjects(): void
+    {
+        [$router, $widgets] = $this->router(fixture: 'parameter-serialization.yaml');
+        $widgets->expects(self::once())->method('searchWidgets')
+            ->with(
+                self::callback(static fn ($filter): bool => $filter->term === 'hello' && $filter->page === 2),
+                'https://example.test/a?b&c=d#frag',
+            );
+
+        $response = $router->handle(new ServerRequest(
+            'GET',
+            '/search?filter%5Bterm%5D=hello&filter%5Bpage%5D=2&query=https%3A%2F%2Fexample.test%2Fa%3Fb%26c%3Dd%23frag',
+        ));
+
+        self::assertSame(204, $response->getStatusCode());
+    }
+
+    public function testTypedResponsesPreserveVariantStatusHeadersAndEmptyBody(): void
+    {
+        [$router, $widgets] = $this->router(fixture: 'typed-response-variants.yaml', typedResponses: true);
+        $apiResponse = $this->namespace . '\\Api\\ApiResponse';
+        $widget = $this->namespace . '\\Model\\Widget';
+        $widgets->expects(self::exactly(2))->method('fetchWidget')
+            ->with('w1')
+            ->willReturn(
+                new $apiResponse(201, $widget::fromArray(['id' => 'w1', 'name' => 'Widget']), [
+                    'X-Variant' => 'created',
+                    'Content-Type' => 'application/vnd.widget+json',
+                ]),
+                new $apiResponse(204, null, ['X-Empty' => 'yes']),
+            );
+
+        $created = $router->handle(new ServerRequest('GET', '/widgets/w1'));
+        self::assertSame(201, $created->getStatusCode());
+        self::assertSame('created', $created->getHeaderLine('X-Variant'));
+        self::assertSame('application/vnd.widget+json', $created->getHeaderLine('Content-Type'));
+        self::assertSame(['id' => 'w1', 'name' => 'Widget'], json_decode((string) $created->getBody(), true));
+
+        $empty = $router->handle(new ServerRequest('GET', '/widgets/w1'));
+        self::assertSame(204, $empty->getStatusCode());
+        self::assertSame('yes', $empty->getHeaderLine('X-Empty'));
+        self::assertSame('', (string) $empty->getBody());
+
+        $widgets = $this->createMock($this->namespace . '\\Api\\WidgetsApiInterface');
+        $widgets->expects(self::once())->method('fetchWidget')->willReturn(new $apiResponse(202, null));
+        $invalidRouter = new ($this->namespace . '\\Api\\Psr15Router')(new HttpFactory(), $widgets);
+        $this->expectException(\UnexpectedValueException::class);
+        $invalidRouter->handle(new ServerRequest('GET', '/widgets/w1'));
+    }
+
     public function testOpenApi32QueryMethodRoutesAndMapsBody(): void
     {
         [$router, $widgets] = $this->router(fixture: 'openapi-32-query.yaml');
@@ -168,8 +218,13 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(400, $router->handle(new ServerRequest('POST', '/numbers', [], '[1,"two"]'))->getStatusCode());
     }
 
-    private function router(ValidationStrategy $strategy = ValidationStrategy::None, bool $useNotFoundResponses = false, string $fixture = 'client-runtime.yaml', string $group = 'Widgets'): array
-    {
+    private function router(
+        ValidationStrategy $strategy = ValidationStrategy::None,
+        bool $useNotFoundResponses = false,
+        string $fixture = 'client-runtime.yaml',
+        string $group = 'Widgets',
+        bool $typedResponses = false,
+    ): array {
         if ($this->autoloader !== null) {
             spl_autoload_unregister($this->autoloader);
             $this->removeGeneratedCodeOutput();
@@ -186,6 +241,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         $config->validationStrategy = $strategy;
         $config->validateServerRequest = $strategy !== ValidationStrategy::None;
         $config->validateServerResponse = $strategy !== ValidationStrategy::None;
+        $config->typedResponses = $typedResponses;
         $output = $this->generateCode($config, __DIR__ . '/../Fixtures', false);
         $prefix = $this->namespace . '\\';
         $this->autoloader = static function (string $class) use ($prefix, $output): void {

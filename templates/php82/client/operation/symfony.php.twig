@@ -44,4 +44,5 @@
         );
 {% set responseContentType = "$response->getHeaders(false)['content-type'][0] ?? ''" %}
 {% set responseBody = '$response->getContent(false)' %}
+{% set responseHeaders = '$response->getHeaders(false)' %}
 {% include 'client/operation/response.php.twig' %}

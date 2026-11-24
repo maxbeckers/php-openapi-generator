@@ -1,7 +1,7 @@
-    public function {{ op.operationId }}Action(\Illuminate\Http\Request $request): \Illuminate\Http\JsonResponse
+    public function {{ op.operationId }}Action(\Illuminate\Http\Request $request): {{ config.typedResponses ? '\\Symfony\\Component\\HttpFoundation\\Response' : '\\Illuminate\\Http\\JsonResponse' }}
     {
 {% include 'server/controller/request-body.php.twig' with {framework: 'laravel'} %}
-{% if op.returnType == 'void' %}
+{% if op.returnType == 'void' and not config.typedResponses %}
         $this->{{ op.operationId }}(
 {% else %}
         $result = $this->{{ op.operationId }}(

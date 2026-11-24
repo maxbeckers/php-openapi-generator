@@ -159,6 +159,25 @@ try {
 }
 ```
 
+## Typed Success Responses
+
+Set `$config->typedResponses = true` to make generated client methods return
+`ApiResponse<T>` instead of returning only the payload. This opt-in wrapper
+preserves the successful HTTP status, response headers, and typed body; with
+the default disabled, existing method signatures and return values are
+unchanged.
+
+```php
+$response = $client->getPet('42');
+$response->statusCode; // e.g. 200 or 201
+$response->headers;    // header name => string or list<string>
+$response->body;       // the generated Pet model
+```
+
+Successful no-content variants return an `ApiResponse<...>` with a `null`
+body. Non-2xx responses continue to follow the normal error behavior, including
+`typedErrorResponses` when enabled.
+
 ## Choosing an HTTP Adapter
 
 - `HttpClientAdapter::SymfonyHttpClient`: default, compact code, great for Symfony ecosystems

@@ -279,6 +279,28 @@ readonly class OperationContext
     }
 
     /**
+     * Exact documented successful response codes with numeric status codes.
+     *
+     * @return list<int>
+     */
+    public function documentedSuccessStatusCodes(): array
+    {
+        $codes = [];
+        foreach (array_keys($this->successResponses) as $code) {
+            if (ctype_digit((string) $code)) {
+                $codes[] = (int) $code;
+            }
+        }
+
+        return $codes;
+    }
+
+    public function hasDefaultSuccessResponse(): bool
+    {
+        return array_key_exists('default', $this->successResponses);
+    }
+
+    /**
      * Whether the (single) return type is a generated model rather than a scalar/builtin type.
      */
     public function returnsModel(): bool

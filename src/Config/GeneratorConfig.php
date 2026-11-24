@@ -238,8 +238,20 @@ class GeneratorConfig
     /** Output sub-directory for API classes, relative to $outputDir. */
     public string $apiOutputDir = '';
 
+    /** Whether to generate offline PHPUnit contract-test scaffolds. */
+    public bool $generateContractTests = false;
+
+    /** Output sub-directory for generated PHPUnit contract tests. */
+    public string $contractTestOutputDir = 'ContractTests';
+
+    /** Namespace for generated PHPUnit contract tests. */
+    public string $contractTestNamespace = 'Generated\\ContractTests';
+
     /** Whether to generate typed exception classes per error status code. */
     public bool $typedErrorResponses = false;
+
+    /** Whether generated operations use ApiResponse wrappers with status, headers, and body. */
+    public bool $typedResponses = false;
 
     /** Whether to inject security scheme authentication into generated clients. */
     public bool $generateSecuritySchemes = true;
@@ -598,9 +610,37 @@ class GeneratorConfig
         return $this;
     }
 
+    public function setGenerateContractTests(bool $generateContractTests): static
+    {
+        $this->generateContractTests = $generateContractTests;
+
+        return $this;
+    }
+
+    public function setContractTestOutputDir(string $contractTestOutputDir): static
+    {
+        $this->contractTestOutputDir = $contractTestOutputDir;
+
+        return $this;
+    }
+
+    public function setContractTestNamespace(string $contractTestNamespace): static
+    {
+        $this->contractTestNamespace = $contractTestNamespace;
+
+        return $this;
+    }
+
     public function setTypedErrorResponses(bool $typedErrorResponses): static
     {
         $this->typedErrorResponses = $typedErrorResponses;
+
+        return $this;
+    }
+
+    public function setTypedResponses(bool $typedResponses): static
+    {
+        $this->typedResponses = $typedResponses;
 
         return $this;
     }

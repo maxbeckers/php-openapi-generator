@@ -10,6 +10,7 @@ use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Generator\ClientGenerator;
+use MaxBeckers\OpenApiGenerator\Generator\ContractTestGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\ModelGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\OperationContextBuilder;
@@ -192,6 +193,7 @@ readonly class OpenApiService
         if ($config->generationTarget !== GenerationTarget::Server
             || $config->apiOutputDir !== ''
             || $config->apiNamespace !== ''
+            || $config->generateContractTests
             || $spec->webhooks !== []
         ) {
             $opBuilder = new OperationContextBuilder($config, $naming, $resolver);
@@ -207,6 +209,9 @@ readonly class OpenApiService
                 foreach ($suffixes as $suffix) {
                     $this->addSymbol($symbols, $group->namespace . '\\' . $group->className . $suffix, $diagnostics);
                 }
+            }
+            if ($config->typedResponses && isset($groups[0])) {
+                $this->addSymbol($symbols, $groups[0]->namespace . '\\ApiResponse', $diagnostics);
             }
             if ($config->generationTarget === GenerationTarget::Server && $config->frameworkTarget === FrameworkTarget::Psr15 && isset($groups[0])) {
                 $this->addSymbol($symbols, $groups[0]->namespace . '\\Psr15Router', $diagnostics);
@@ -258,6 +263,19 @@ readonly class OpenApiService
                 $this->addSymbol($symbols, $metadataNamespace . '\\OperationSecurityMetadata', $diagnostics);
                 $metadataGenerator = new OperationSecurityMetadataGenerator($config, $templateEngine);
                 foreach ($metadataGenerator->generate($spec, $metadataNamespace) as $path => $content) {
+                    $this->addFile($files, $filePaths, $path, $content, $diagnostics);
+                }
+            }
+            if ($config->generateContractTests) {
+                foreach ($groups as $group) {
+                    $this->addSymbol(
+                        $symbols,
+                        $config->contractTestNamespace . '\\' . $group->className . 'ContractTest',
+                        $diagnostics,
+                    );
+                }
+                $contractTestGenerator = new ContractTestGenerator($config, $templateEngine);
+                foreach ($contractTestGenerator->generate($groups) as $path => $content) {
                     $this->addFile($files, $filePaths, $path, $content, $diagnostics);
                 }
             }

@@ -2,14 +2,21 @@
 {% if p.in == 'path' %}
 {% set raw = framework == 'laravel' ? "$request->route('" ~ p.wireName ~ "')" : "$request->attributes->get('" ~ p.wireName ~ "')" %}
 {% elseif p.in == 'query' %}
+{% if p.isObject %}
+{% set raw = "$this->queryObjectParameterValues($request, '" ~ p.wireName ~ "')" %}
+{% else %}
 {% set raw = "$this->queryParameterValues($request, '" ~ p.wireName ~ "')" %}
+{% endif %}
 {% elseif p.in == 'header' %}
 {% set raw = "$request->headers->get('" ~ p.wireName ~ "')" %}
 {% else %}
 {% set raw = "$request->cookies->get('" ~ p.wireName ~ "')" %}
 {% endif %}
 {% set typeExpression = p.shortValueType() is not null ? p.shortValueType() ~ '::class' : "'" ~ p.valueType ~ "'" %}
-{% if p.isArray() %}
+{% if p.isObject %}
+{% set classExpression = p.objectClass() is not null ? p.objectClass()|php_fqcn ~ '::class' : 'null' %}
+            {{ p.name }}: $this->parseObjectParameter({{ raw }}, '{{ p.wireName }}', {{ p.required ? 'true' : 'false' }}, {{ classExpression }}, {{ p.objectFieldTypes|php_export }}),
+{% elseif p.isArray() %}
 {% set delimiter = p.isMultiValueQuery() ? 'null' : "'" ~ p.arrayDelimiter() ~ "'" %}
             {{ p.name }}: $this->parseParameter({{ raw }}, '{{ p.wireName }}', {{ typeExpression }}, {{ p.required ? 'true' : 'false' }}, true, {{ delimiter }}),
 {% else %}

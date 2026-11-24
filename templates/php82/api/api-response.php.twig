@@ -1,0 +1,25 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+/**
+ * @template T
+ */
+final readonly class ApiResponse
+{
+    /**
+     * @param array<string, string|list<string>> $headers
+     * @param T $body
+     */
+    public function __construct(
+        public int $statusCode,
+        public mixed $body = null,
+        public array $headers = [],
+    ) {
+    }
+}

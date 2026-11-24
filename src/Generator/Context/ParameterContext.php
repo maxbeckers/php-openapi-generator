@@ -23,6 +23,9 @@ readonly class ParameterContext
      * @param string      $valueType Scalar value type used for (de)serialization: string, int, float, bool, date,
      *                               date-time, or an enum FQCN; for arrays this is the item type
      * @param bool        $deprecated
+     * @param bool        $isObject
+     * @param bool        $allowReserved
+     * @param array<string, string> $objectFieldTypes
      */
     public function __construct(
         public string $name,
@@ -37,6 +40,9 @@ readonly class ParameterContext
         public ?string $format = null,
         public string $valueType = 'string',
         public bool $deprecated = false,
+        public bool $isObject = false,
+        public bool $allowReserved = false,
+        public array $objectFieldTypes = [],
     ) {
     }
 
@@ -161,5 +167,12 @@ readonly class ParameterContext
         $parts = explode('\\', $this->valueType);
 
         return end($parts);
+    }
+
+    public function objectClass(): ?string
+    {
+        $type = str_replace('|null', '', trim($this->phpType, '?'));
+
+        return str_contains($type, '\\') ? $type : null;
     }
 }

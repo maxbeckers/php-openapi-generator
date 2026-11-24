@@ -133,6 +133,70 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     #[DataProvider('adapters')]
+    public function testDeepObjectAndAllowReservedQueryParameters(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'parameter-serialization.yaml');
+        $client = $this->instantiateClient($adapter);
+        $this->queueResponse(204, [], '');
+
+        $filter = ($this->model('Filter'))::fromArray(['term' => 'a b', 'page' => 2]);
+        $client->searchWidgets($filter, 'https://example.test/a?b&c=d#frag');
+
+        $deepObjectPrefix = $adapter->value === 'symfony' ? 'filter[' : 'filter%5B';
+        $deepObjectSuffix = $adapter->value === 'symfony' ? ']' : '%5D';
+        $questionMark = $adapter->value === 'symfony' ? '%3F' : '?';
+        self::assertSame(
+            'https://api.example.test/v1/search?' . $deepObjectPrefix . 'term' . $deepObjectSuffix . '=a%20b'
+            . '&' . $deepObjectPrefix . 'page' . $deepObjectSuffix . '=2'
+            . '&query=https://example.test/a' . $questionMark . 'b&c=d%23frag',
+            $this->requests[0]['url'],
+        );
+    }
+
+    #[DataProvider('adapters')]
+    public function testTypedResponsesPreserveStatusHeadersAndEmptyBodies(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient(
+            $adapter,
+            ValidationStrategy::None,
+            fixture: 'typed-response-variants.yaml',
+            typedResponses: true,
+        );
+        $client = $this->instantiateClient($adapter, api: 'Widgets');
+        $this->queueResponse(201, ['Content-Type' => 'application/vnd.widget+json', 'X-Variant' => 'created'], '{"id":"w1","name":"Widget"}');
+        $this->queueResponse(204, ['X-Empty' => 'yes'], '');
+
+        $created = $client->fetchWidget('w1');
+        self::assertSame(201, $created->statusCode);
+        self::assertSame('created', array_change_key_case($created->headers, CASE_LOWER)['x-variant'][0]);
+        self::assertSame('application/vnd.widget+json', array_change_key_case($created->headers, CASE_LOWER)['content-type'][0]);
+        self::assertInstanceOf($this->model('Widget'), $created->body);
+        self::assertSame('w1', $created->body->id);
+
+        $empty = $client->fetchWidget('w1');
+        self::assertSame(204, $empty->statusCode);
+        self::assertNull($empty->body);
+        self::assertSame('yes', array_change_key_case($empty->headers, CASE_LOWER)['x-empty'][0]);
+    }
+
+    #[DataProvider('adapters')]
+    public function testTypedResponsesDoNotConvertErrorStatusesIntoSuccessVariants(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient(
+            $adapter,
+            ValidationStrategy::None,
+            fixture: 'typed-response-variants.yaml',
+            typedResponses: true,
+        );
+        $client = $this->instantiateClient($adapter, api: 'Widgets');
+        $this->queueResponse(400, ['Content-Type' => 'application/json'], '{"message":"bad request"}');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('failed with HTTP status 400');
+        $client->fetchWidget('w1');
+    }
+
+    #[DataProvider('adapters')]
     public function testJsonRequestBodyIsSentWithJsonContentType(HttpClientAdapter $adapter): void
     {
         $client = $this->createClient($adapter);
@@ -867,6 +931,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         bool $generateSecuritySchemes = true,
         string $fixture = 'client-runtime.yaml',
         bool $sentinel = false,
+        bool $typedResponses = false,
     ): void {
         $this->namespace = 'Generated\\ClientRuntime' . bin2hex(random_bytes(6));
         $validate = $strategy !== ValidationStrategy::None;
@@ -886,6 +951,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         $config->generateToArray = true;
         $config->phpVersion = '8.2';
         $config->typedErrorResponses = $typedErrors;
+        $config->typedResponses = $typedResponses;
         $config->generateSecuritySchemes = $generateSecuritySchemes;
         if ($sentinel) {
             $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;

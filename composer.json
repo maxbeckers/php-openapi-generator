@@ -42,9 +42,20 @@
     "symfony/http-client": "^7.4"
   },
   "suggest": {
-    "symfony/validator": "Required when validationStrategy is SymfonyConstraints",
+    "symfony/http-foundation": "Required by generated Symfony and Laravel server controllers",
+    "symfony/http-kernel": "Required by generated Symfony and Laravel server controllers",
+    "symfony/routing": "Required by generated Symfony server controllers",
+    "symfony/http-client-contracts": "Required by clients generated with the Symfony HTTP client adapter",
+    "symfony/validator": "Required when generated SymfonyConstraints validation is used",
+    "guzzlehttp/guzzle": "Required by clients generated with the Guzzle adapter",
+    "psr/http-client": "Required by clients generated with the PSR-18 adapter",
+    "psr/http-factory": "Required by generated PSR-18 clients and PSR-15 servers",
+    "psr/http-message": "Required by generated PSR-18 clients and PSR-15 servers",
     "psr/http-server-handler": "Required by generated PSR-15 server handlers",
-    "psr/http-factory": "Required by generated PSR-15 server handlers"
+    "illuminate/http": "Required by generated Laravel server controllers",
+    "illuminate/routing": "Required by generated Laravel route helpers",
+    "illuminate/validation": "Required when generated LaravelValidation runtime hooks are used",
+    "ext-mbstring": "Required by NativeMethod validation for schemas with string length constraints"
   },
   "autoload": {
     "psr-4": {
