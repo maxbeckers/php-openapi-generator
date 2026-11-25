@@ -67,6 +67,41 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame('London', $model->addresses[0]->city);
     }
 
+    public function testDeclaredStressExamplesRoundTripThroughGeneratedModels(): void
+    {
+        $namespace = $this->generateModels('corpus-stress.yaml', static function (GeneratorConfig $config): void {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        });
+        $this->registerModelAutoloader($namespace);
+        $fixture = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents(self::FIXTURES_DIR . '/corpus-stress.yaml'),
+        );
+        $schemas = $fixture['components']['schemas'];
+
+        $record = ($namespace . '\\Record')::fromArray($schemas['Record']['example']);
+        self::assertInstanceOf($namespace . '\\Entity', $record);
+        self::assertEquals($schemas['Record']['example'], $record->toArray());
+
+        foreach (['CreatedEvent', 'DeletedEvent'] as $name) {
+            $example = $schemas[$name]['example'];
+            $event = ($namespace . '\\Event')::fromArray($example);
+            self::assertInstanceOf($namespace . '\\' . $name, $event);
+            self::assertEquals($example, $event->toArray());
+        }
+
+        $examples = $fixture['paths']['/records/{id}']['patch']['requestBody']['content']['application/json']['examples'];
+        $patchClass = $namespace . '\\RecordPatch';
+        foreach (['absent', 'explicitNull'] as $name) {
+            $wire = $examples[$name]['value'];
+            self::assertSame($wire, $patchClass::fromArray($wire)->toArray());
+        }
+        self::assertSame(($namespace . '\\UnsetValue')::Value, $patchClass::fromArray($examples['absent']['value'])->note);
+        self::assertNull($patchClass::fromArray($examples['explicitNull']['value'])->note);
+        $uploadExample = $fixture['paths']['/records/{id}/attachment']['post']['requestBody']['content']['multipart/form-data']['example'];
+        self::assertSame($uploadExample, ($namespace . '\\AttachmentUpload')::fromArray($uploadExample)->toArray());
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
     public function testScalarSchemaReferencesHydrateSerializeAndValidate(): void
     {
         $namespace = $this->generateModels('scalar-schema-aliases.yaml', static function (GeneratorConfig $config): void {

@@ -16,37 +16,53 @@ use MaxBeckers\OpenApiGenerator\Generator\WebhookGenerator;
 use MaxBeckers\OpenApiGenerator\Loader\LocalReferenceResolver;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
+use MaxBeckers\OpenApiGenerator\Tests\Corpus\CorpusRunDirectory;
 use MaxBeckers\OpenApiGenerator\Tests\Corpus\CorpusSupport;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
 use MaxBeckers\YamlParser\YamlParser;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-$mode = $argv[1] ?? 'check';
-$selected = $argv[2] ?? 'all';
-if (!in_array($mode, ['download', 'check', 'check-webhooks', 'record-diagnostics', 'upstream', 'apis-guru', 'apis-guru-all', 'apis-guru-full'], true) || count($argv) > 3) {
-    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|check-webhooks|record-diagnostics|upstream|apis-guru|apis-guru-all|apis-guru-full] [github|openai|adyen|all|count|0,3,5]\n");
+$arguments = array_slice($argv, 1);
+$retain = in_array('--retain-output', $arguments, true);
+$positionals = array_values(array_filter($arguments, static fn (string $arg): bool => $arg !== '--retain-output'));
+$mode = $positionals[0] ?? 'check';
+$selected = $positionals[1] ?? 'all';
+if (!in_array($mode, ['download', 'check', 'check-webhooks', 'record-diagnostics', 'upstream', 'apis-guru', 'apis-guru-all', 'apis-guru-full'], true)
+    || count($positionals) > 2 || count($arguments) - count($positionals) > 1
+    || ($retain && !in_array($mode, ['check', 'check-webhooks', 'record-diagnostics', 'apis-guru-full'], true))
+) {
+    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|check-webhooks|record-diagnostics|upstream|apis-guru|apis-guru-all|apis-guru-full] [github|openai|adyen|all|count|0,3,5] [--retain-output]\n");
     exit(1);
 }
 
 $projectRoot = dirname(__DIR__, 2);
 $root = $projectRoot . '/var/corpus';
+$runs = new CorpusRunDirectory($root . '/runs', $retain);
+register_shutdown_function(static function () use ($runs): void {
+    try {
+        $runs->cleanup();
+    } catch (Throwable $exception) {
+        fwrite(STDERR, '[cleanup failure] ' . $exception->getMessage() . "\n");
+        exit(1);
+    }
+});
 if (in_array($mode, ['apis-guru', 'apis-guru-all', 'apis-guru-full'], true)) {
-    if ($mode === 'apis-guru-all' && isset($argv[2])) {
+    if ($mode === 'apis-guru-all' && isset($positionals[1])) {
         fwrite(STDERR, "[input failure] apis-guru-all does not accept a selection argument.\n");
         exit(2);
     }
     try {
         $indexes = $mode === 'apis-guru-all'
             ? range(0, CorpusSupport::APIS_GURU_MAX_SMOKE_SPECS - 1)
-            : CorpusSupport::parseApisGuruSelection($argv[2] ?? (string) ($mode === 'apis-guru-full'
+            : CorpusSupport::parseApisGuruSelection($positionals[1] ?? (string) ($mode === 'apis-guru-full'
                 ? CorpusSupport::APIS_GURU_MAX_SMOKE_SPECS
                 : CorpusSupport::APIS_GURU_DEFAULT_SMOKE_SPECS));
     } catch (RuntimeException $exception) {
         fwrite(STDERR, '[input failure] ' . $exception->getMessage() . "\n");
         exit(2);
     }
-    checkApisGuru($indexes, $projectRoot, $mode === 'apis-guru-full');
+    checkApisGuru($indexes, $projectRoot, $mode === 'apis-guru-full', $runs);
     exit(0);
 }
 
@@ -79,7 +95,7 @@ foreach ($manifest as $id => $entry) {
     }
     if ($mode === 'check-webhooks') {
         try {
-            checkWebhookContracts($file, $id, $projectRoot, $root);
+            checkWebhookContracts($file, $id, $projectRoot, $runs);
         } catch (Throwable $exception) {
             fwrite(STDERR, "[generator/check failure] {$label} / webhooks: {$exception}\n");
             exit(1);
@@ -107,7 +123,7 @@ foreach ($manifest as $id => $entry) {
         $context = $label . ' / ' . $case;
         fwrite(STDOUT, "\n{$context}\n");
         // A unique directory prevents stale generated files from passing checks.
-        $directory = $root . '/runs/' . $id . '-' . $case . '-' . bin2hex(random_bytes(6));
+        $directory = $runs->newCasePath($id . '-' . $case);
         $config = new GeneratorConfig();
         $config->specFile = $file;
         $config->strictSpecValidation = true;
@@ -230,7 +246,7 @@ function checkUpstreamRevisions(array $manifest): void
 /**
  * @param list<int> $indexes
  */
-function checkApisGuru(array $indexes, string $projectRoot, bool $full): void
+function checkApisGuru(array $indexes, string $projectRoot, bool $full, CorpusRunDirectory $runs): void
 {
     $catalogFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-apis-guru-' . bin2hex(random_bytes(6)) . '.json';
     $catalogFailure = null;
@@ -292,7 +308,7 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full): void
             $config->validationStrategy = ValidationStrategy::NativeMethod;
             $config->phpVersion = '8.2';
             $config->outputDir = $full
-                ? $projectRoot . '/var/corpus/runs/apis-guru-' . $indexes[$index] . '-' . bin2hex(random_bytes(6))
+                ? $runs->newCasePath('apis-guru-' . $indexes[$index])
                 : sys_get_temp_dir();
             $config->generationTarget = GenerationTarget::Client;
             $config->httpClient = HttpClientAdapter::Guzzle;
@@ -354,7 +370,7 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full): void
     }
 }
 
-function checkWebhookContracts(string $file, string $id, string $projectRoot, string $corpusRoot): void
+function checkWebhookContracts(string $file, string $id, string $projectRoot, CorpusRunDirectory $runs): void
 {
     $raw = (new YamlParser())->parsePlainArray(CorpusSupport::readFile($file));
     $spec = (new OpenApiLoader())->load($raw);
@@ -365,7 +381,7 @@ function checkWebhookContracts(string $file, string $id, string $projectRoot, st
     $webhookSpec = clone $spec;
     $webhookSpec->paths = [];
     $webhookSpec = (new OperationFilter())->filter($webhookSpec);
-    $tempDirectory = $corpusRoot . '/runs/webhooks-' . $id . '-' . bin2hex(random_bytes(6));
+    $tempDirectory = $runs->newCasePath('webhooks-' . $id);
     CorpusSupport::makeDirectory($tempDirectory);
 
     foreach ([GenerationTarget::Server, GenerationTarget::Client] as $target) {
@@ -423,15 +439,8 @@ function checkWebhookContracts(string $file, string $id, string $projectRoot, st
                     $exception,
                 );
             }
-            if (!unlink($path)) {
-                throw new RuntimeException('Unable to remove temporary webhook contract: ' . $path);
-            }
         }
         fwrite(STDOUT, $id . ' ' . $target->value . ': verified '
             . count($group->operations) . " typed webhook contracts.\n");
-    }
-
-    if (!rmdir($tempDirectory)) {
-        throw new RuntimeException('Unable to remove temporary webhook output directory: ' . $tempDirectory);
     }
 }

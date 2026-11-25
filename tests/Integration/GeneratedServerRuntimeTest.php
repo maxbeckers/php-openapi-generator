@@ -15,8 +15,10 @@ use Illuminate\Validation\ValidationException;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
+use MaxBeckers\YamlParser\YamlParser;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -335,6 +337,50 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertInstanceOf($this->namespace . '\\Model\\WidgetInput', $body);
         self::assertSame('Gizmo', $body->name);
         self::assertSame('red', $body->color);
+    }
+
+    #[DataProvider('frameworks')]
+    public function testDeclaredStressRequestsAreHydratedByGeneratedControllers(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController($framework, [], fixture: 'corpus-stress.yaml', api: 'Records', sentinel: true);
+        $fixture = (new YamlParser())->parsePlainArray(
+            (string) file_get_contents(self::FIXTURES_DIR . '/corpus-stress.yaml'),
+        );
+        $examples = $fixture['paths']['/records/{id}']['patch']['requestBody']['content']['application/json']['examples'];
+        foreach (['absent', 'explicitNull'] as $name) {
+            $wire = $examples[$name]['value'];
+            $response = $this->call($controller, 'patchRecord', '/records/{id}', $this->jsonRequest(
+                '/records/record-1',
+                'PATCH',
+                json_encode($wire, JSON_THROW_ON_ERROR),
+            ));
+            self::assertSame(204, $response->getStatusCode());
+            self::assertSame('record-1', $controller->calls['patchRecord'][0]);
+            $body = $controller->calls['patchRecord'][1];
+            self::assertSame($wire, $body->toArray());
+            self::assertSame($name === 'absent' ? ($this->namespace . '\\Model\\UnsetValue')::Value : null, $body->note);
+        }
+
+        $wire = $fixture['paths']['/records/{id}/attachment']['post']['requestBody']['content']['multipart/form-data']['example'];
+        $wire['file'] = "\x00\xFFexample-bytes";
+        $temporaryFile = tempnam(sys_get_temp_dir(), 'openapi-stress-');
+        self::assertNotFalse($temporaryFile);
+        file_put_contents($temporaryFile, $wire['file']);
+        try {
+            $response = $this->call($controller, 'uploadAttachment', '/records/{id}/attachment', Request::create(
+                '/records/record-1/attachment',
+                'POST',
+                ['purpose' => $wire['purpose'], 'labels' => $wire['labels']],
+                [],
+                ['file' => new UploadedFile($temporaryFile, 'evidence.pdf', 'application/pdf', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test-boundary'],
+            ));
+        } finally {
+            unlink($temporaryFile);
+        }
+        self::assertSame(204, $response->getStatusCode());
+        self::assertSame('record-1', $controller->calls['uploadAttachment'][0]);
+        self::assertSame($wire, $controller->calls['uploadAttachment'][1]->toArray());
     }
 
     #[DataProvider('frameworks')]
@@ -661,6 +707,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         string $fixture = 'client-runtime.yaml',
         string $api = 'Widgets',
         bool $typedResponses = false,
+        bool $sentinel = false,
     ): object {
         $this->framework = $framework;
         $this->namespace = 'Generated\\ServerRuntime' . bin2hex(random_bytes(6));
@@ -680,6 +727,9 @@ final class GeneratedServerRuntimeTest extends TestCase
         $config->validateServerRequest = $strategy !== ValidationStrategy::None;
         $config->validateServerResponse = $strategy !== ValidationStrategy::None;
         $config->typedResponses = $typedResponses;
+        if ($sentinel) {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        }
 
         $outputDir = $this->generateCode($config, self::FIXTURES_DIR, false);
 

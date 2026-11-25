@@ -46,6 +46,19 @@ If the project maintainer has any additional requirements, you will find them li
 
 - **Real-world specifications** - The opt-in `composer corpus:download` and
   `composer check-corpus` commands exercise pinned GitHub, OpenAI and Adyen YAML inputs.
+  Add `-- github`, `-- openai`, or `-- adyen` to select one input. Downloads
+  are checked against the manifest SHA-256; `check-corpus` verifies cached
+  inputs without fetching them. The manifest records revisions, licenses and
+  support status.
+  GitHub and OpenAI are currently expected to be rejected before generation:
+  each server and client case must match its exact checked-in diagnostic
+  snapshot under `tests/Corpus/expected`. Remaining gaps include some
+  composition shapes and request/response representations. Adyen must
+  generate with no diagnostics for server contracts and all client adapters.
+  A changed diagnostic is a failure even when it reflects improved support;
+  review it before updating expectations with
+  `php tests/Corpus/run.php record-diagnostics github` or `openai`.
+  Diagnostics are also written to `var/corpus/reports`.
   `composer check-corpus-upstream` compares pinned GitHub revisions with their
   current upstream commits without changing the manifest. The bounded
   `composer check-corpus-apis-guru` smoke check selects the first two OpenAPI
@@ -54,17 +67,30 @@ If the project maintainer has any additional requirements, you will find them li
   `composer check-corpus-apis-guru-all` runs the whole allowlist locally.
   These smoke checks render code in memory without writing or analysing it.
   `composer check-corpus-apis-guru-full` downloads current inputs for the whole
-  allowlist, generates Guzzle clients into unique `var/corpus/runs/apis-guru-*`
+  allowlist, generates Guzzle clients in unique `var/corpus/runs/run-*`
   directories, and checks PHP syntax, PHPStan level 8, and isolated generated
   declaration autoloading without comparing
   pinned snapshots. Pass a count or indexes as above to limit the selection.
-  Output directories are retained for inspection; upstream changes can affect results.
+  Missing, invalid or unsuccessfully downloaded inputs are reported separately
+  from generator and check failures (exit codes 2 and 1, respectively).
+  APIs.guru and upstream
+  checks use the network and can change as their sources change.
+  Run directories created by the current invocation are removed on normal exit,
+  including failures; forced termination may leave them behind. Reports,
+  downloads and pre-existing runs are preserved. Pass
+  `--retain-output` to `check-corpus`, `check-corpus-apis-guru-full`,
+  `check-webhooks`, or `record-diagnostics` to keep generated output for debugging (for example,
+  `composer check-corpus -- adyen --retain-output`). Upstream changes can affect results.
   Supported pinned corpus cases run the same syntax, PHPStan and autoload checks
   for server contracts and each client adapter.
   Run `php tests/Corpus/run.php check-webhooks github` and
   `php tests/Corpus/run.php check-webhooks openai` to verify typed provider and
-  consumer webhook contracts from the pinned declarations. These checks require
-  the corpus downloads and run in a separate manual-only workflow, not ordinary builds.
+  consumer webhook contracts from the pinned declarations. These manual checks
+  require the corpus downloads and are not part of the CI workflow or ordinary builds.
+  The pinned corpus workflow itself is manual-only.
+  The local `corpus-stress.yaml` fixture exercises declared examples through
+  generated models, all client adapters, and Symfony and Laravel controllers,
+  including composition, PATCH presence, and multipart uploads.
 
 - **Add tests!** - Your patch won't be accepted if it doesn't have tests.
 

@@ -16,6 +16,7 @@ use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
+use MaxBeckers\YamlParser\YamlParser;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Client\ClientInterface as PsrClientInterface;
@@ -367,6 +368,42 @@ final class GeneratedClientRuntimeTest extends TestCase
             'optionalDefaultArray' => ['one', 'two'],
             'optionalChild' => ['label' => 'example'],
         ], json_decode($this->requests[0]['body'], true));
+    }
+
+    #[DataProvider('adapters')]
+    public function testDeclaredStressExamplesAreSentByGeneratedClients(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'corpus-stress.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Records');
+        $fixture = (new YamlParser())->parsePlainArray(
+            (string) file_get_contents(self::FIXTURES_DIR . '/corpus-stress.yaml'),
+        );
+        $examples = $fixture['paths']['/records/{id}']['patch']['requestBody']['content']['application/json']['examples'];
+        $patchClass = $this->model('RecordPatch');
+        foreach (['absent', 'explicitNull'] as $index => $name) {
+            $wire = $examples[$name]['value'];
+            $this->queueResponse(204, [], '');
+            $client->patchRecord('record-1', $patchClass::fromArray($wire));
+            self::assertSame('PATCH', $this->requests[$index]['method']);
+            self::assertSame('https://api.example.test/v1/records/record-1', $this->requests[$index]['url']);
+            self::assertSame($wire, json_decode($this->requests[$index]['body'], true, 512, JSON_THROW_ON_ERROR));
+        }
+
+        $wire = $fixture['paths']['/records/{id}/attachment']['post']['requestBody']['content']['multipart/form-data']['example'];
+        $wire['file'] = "\x00\xFFexample-bytes";
+        $this->queueResponse(204, [], '');
+        $client->uploadAttachment('record-1', ($this->model('AttachmentUpload'))::fromArray($wire));
+        $request = $this->requests[2];
+        self::assertSame('POST', $request['method']);
+        self::assertSame('https://api.example.test/v1/records/record-1/attachment', $request['url']);
+        self::assertMatchesRegularExpression('/^multipart\\/form-data; boundary=([-A-Za-z0-9]+)$/', $request['headers']['content-type'] ?? '');
+        self::assertStringContainsString('Content-Disposition: form-data; name="file"; filename="file"', $request['body']);
+        self::assertStringContainsString("Content-Type: application/pdf\r\n\r\n" . $wire['file'] . "\r\n", $request['body']);
+        self::assertStringContainsString("name=\"purpose\"\r\nContent-Type: text/plain\r\n\r\nevidence\r\n", $request['body']);
+        foreach ($wire['labels'] as $label) {
+            self::assertStringContainsString("name=\"labels\"\r\nContent-Type: text/plain\r\n\r\n" . $label . "\r\n", $request['body']);
+        }
+        self::assertStringEndsWith('--' . explode('=', $request['headers']['content-type'])[1] . "--\r\n", $request['body']);
     }
 
     #[DataProvider('adapters')]
@@ -945,7 +982,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         return match ($adapter) {
             HttpClientAdapter::SymfonyHttpClient => new $clientClass($this->symfonyClient(), self::BASE_URL, ...$extra),
             HttpClientAdapter::Guzzle => new $clientClass($this->guzzleClient(), self::BASE_URL, ...$extra),
-            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union', 'Presence', 'Archives'], true)
+            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union', 'Presence', 'Archives', 'Records'], true)
                 ? new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), new HttpFactory(), ...$extra)
                 : new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), ...$extra),
         };

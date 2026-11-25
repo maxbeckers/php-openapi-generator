@@ -1,0 +1,134 @@
+openapi: 3.0.3
+info:
+  title: Generated runtime stress fixture
+  version: 1.0.0
+paths:
+  /records/{id}:
+    patch:
+      operationId: patchRecord
+      tags: [Records]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordPatch'
+            examples:
+              absent:
+                value:
+                  title: Revised
+              explicitNull:
+                value:
+                  title: Revised
+                  note: null
+      responses:
+        '204':
+          description: Updated
+  /records/{id}/attachment:
+    post:
+      operationId: uploadAttachment
+      tags: [Records]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AttachmentUpload'
+            encoding:
+              file:
+                contentType: application/pdf
+            example:
+              file: example-bytes
+              purpose: evidence
+              labels: [private, reviewed]
+      responses:
+        '204':
+          description: Uploaded
+components:
+  schemas:
+    Entity:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+    Record:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          required: [title]
+          properties:
+            title:
+              type: string
+            tags:
+              type: array
+              items:
+                type: string
+      example:
+        id: record-1
+        title: Evidence
+        tags: [signed, reviewed]
+    Event:
+      oneOf:
+        - $ref: '#/components/schemas/CreatedEvent'
+        - $ref: '#/components/schemas/DeletedEvent'
+      discriminator:
+        propertyName: kind
+        mapping:
+          created: '#/components/schemas/CreatedEvent'
+          deleted: '#/components/schemas/DeletedEvent'
+    CreatedEvent:
+      type: object
+      required: [kind, recordId]
+      properties:
+        kind:
+          type: string
+        recordId:
+          type: string
+      example:
+        kind: created
+        recordId: record-1
+    DeletedEvent:
+      type: object
+      required: [kind, reason]
+      properties:
+        kind:
+          type: string
+        reason:
+          type: string
+      example:
+        kind: deleted
+        reason: duplicate
+    RecordPatch:
+      type: object
+      properties:
+        title:
+          type: string
+        note:
+          type: string
+          nullable: true
+    AttachmentUpload:
+      type: object
+      required: [file, purpose]
+      properties:
+        file:
+          type: string
+          format: binary
+        purpose:
+          type: string
+        labels:
+          type: array
+          items:
+            type: string

@@ -519,7 +519,7 @@ final class CorpusSupportTest extends TestCase
         $steps = $workflow['jobs']['corpus']['steps'];
         $commands = array_column($steps, 'run');
         self::assertContains('composer corpus:download -- ${{ matrix.spec }}', $commands);
-        self::assertContains('composer check-corpus -- ${{ matrix.spec }}', $commands);
+        self::assertContains('composer check-corpus -- ${{ matrix.spec }} --retain-output', $commands);
     }
 
     public function testLongCorpusRunsDisableOnlyTheirOwnComposerTimeout(): void

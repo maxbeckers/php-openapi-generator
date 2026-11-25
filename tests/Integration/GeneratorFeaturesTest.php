@@ -65,7 +65,7 @@ class GeneratorFeaturesTest extends TestCase
 
         // Required non-nullable Money property — toArray() must call ->toArray()
         self::assertStringContainsString(
-            "\$data['total'] = method_exists(\$this->total, 'toArray') ? \$this->total->toArray() : \$this->total;",
+            "\$data['total'] = \$this->total->toArray();",
             $orderContent,
             'Required non-nullable nested object must call ->toArray()',
         );
@@ -93,7 +93,7 @@ class GeneratorFeaturesTest extends TestCase
             $orderContent,
         );
         self::assertStringContainsString(
-            "\$data['shippingAddress'] = method_exists(\$this->shippingAddress, 'toArray') ? \$this->shippingAddress->toArray() : \$this->shippingAddress;",
+            "\$data['shippingAddress'] = \$this->shippingAddress->toArray();",
             $orderContent,
         );
     }
@@ -109,7 +109,7 @@ class GeneratorFeaturesTest extends TestCase
 
         // omitNulls=false → the guard preserves null and serializes model objects
         self::assertStringContainsString(
-            "\$data['shippingAddress'] = is_object(\$this->shippingAddress) && method_exists(\$this->shippingAddress, 'toArray') ? \$this->shippingAddress->toArray() : \$this->shippingAddress;",
+            "\$data['shippingAddress'] = \$this->shippingAddress?->toArray();",
             $orderContent,
             'Nullable nested object without omitNulls must be guarded before calling toArray()',
         );
@@ -459,7 +459,7 @@ class GeneratorFeaturesTest extends TestCase
             $orderContent,
         );
         self::assertStringContainsString(
-            "\$data['shippingAddress'] = method_exists(\$this->shippingAddress, 'toArray') ? \$this->shippingAddress->toArray() : \$this->shippingAddress;",
+            "\$data['shippingAddress'] = \$this->shippingAddress->toArray();",
             $orderContent,
         );
     }

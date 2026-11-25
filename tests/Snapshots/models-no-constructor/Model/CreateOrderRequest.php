@@ -52,7 +52,7 @@ class CreateOrderRequest
     public function toArray(): array
     {
         $data = [];
-        $data['total'] = method_exists($this->total, 'toArray') ? $this->total->toArray() : $this->total;
+        $data['total'] = $this->total->toArray();
         if ($this->notes !== null) {
             $data['notes'] = $this->notes;
         }

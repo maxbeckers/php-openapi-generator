@@ -64,9 +64,9 @@ readonly class Order
         $data = [];
         $data['id'] = $this->id;
         $data['status'] = $this->status->toArray();
-        $data['total'] = method_exists($this->total, 'toArray') ? $this->total->toArray() : $this->total;
+        $data['total'] = $this->total->toArray();
         if ($this->shippingAddress !== null) {
-            $data['shippingAddress'] = method_exists($this->shippingAddress, 'toArray') ? $this->shippingAddress->toArray() : $this->shippingAddress;
+            $data['shippingAddress'] = $this->shippingAddress->toArray();
         }
         if ($this->notes !== null) {
             $data['notes'] = $this->notes;

@@ -38,7 +38,7 @@ jobs:
         run: composer corpus:download -- ${{ matrix.spec }}
 
       - name: Check pinned specification
-        run: composer check-corpus -- ${{ matrix.spec }}
+        run: composer check-corpus -- ${{ matrix.spec }} --retain-output
 
       - name: Upload diagnostics and generated output
         if: always()

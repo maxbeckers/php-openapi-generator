@@ -57,7 +57,7 @@ class CatalogItem
         $data['sku'] = $this->sku;
         $data['name'] = $this->name;
         if ($this->price !== null) {
-            $data['price'] = method_exists($this->price, 'toArray') ? $this->price->toArray() : $this->price;
+            $data['price'] = $this->price->toArray();
         }
 
         return $data;
