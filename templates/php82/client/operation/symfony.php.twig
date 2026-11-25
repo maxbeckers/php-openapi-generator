@@ -1,14 +1,17 @@
+{% set requestBodyContentTypeValue = op.requestBodyContentTypes|length > 1 ? '$' ~ op.requestMediaTypeParameterName : ((op.requestBodyContentType ?? 'application/json')|php_export|raw) %}
 {% if op.requestBodyType is not null and op.requestBodyEncoding == 'raw' %}
-        $headers = isset($headers) ? $headers : [];
+{% if not hasHeaders %}        $headers = [];
+{% endif %}
 {% if op.requestBodyRequired %}
-        $headers['Content-Type'] = {{ op.requestBodyContentType|php_export|raw }};
+        $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
 {% else %}
         if ($body !== null) {
-            $headers['Content-Type'] = {{ op.requestBodyContentType|php_export|raw }};
+            $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
         }
 {% endif %}
 {% elseif op.requestBodyType is not null and op.requestBodyEncoding == 'multipart' %}
-        $headers = isset($headers) ? $headers : [];
+{% if not hasHeaders %}        $headers = [];
+{% endif %}
 {% if op.requestBodyRequired %}
         $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export|raw }});
         $headers['Content-Type'] = $encodedBody['contentType'];
@@ -18,25 +21,39 @@
             $headers['Content-Type'] = $encodedBody['contentType'];
         }
 {% endif %}
-{% elseif op.requestBodyType is not null and op.requestBodyEncoding == 'json' and op.requestBodyContentType != 'application/json' %}
-        $headers = isset($headers) ? $headers : [];
-        $headers['Content-Type'] = {{ (op.requestBodyContentType ?? 'application/json')|php_export|raw }};
+{% elseif op.requestBodyType is not null and op.requestBodyEncoding == 'form' %}
+{% if not hasHeaders %}        $headers = [];
+{% endif %}
+{% if op.requestBodyRequired %}
+        $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
+{% else %}
+        if ($body !== null) {
+            $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
+        }
+{% endif %}
+{% elseif op.requestBodyType is not null and op.requestBodyEncoding == 'json' and (op.requestBodyContentTypes|length > 1 or op.requestBodyContentType != 'application/json') %}
+{% if not hasHeaders %}        $headers = [];
+{% endif %}
+        $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
 {% endif %}
         $response = $this->httpClient->request(
             '{{ op.httpMethod|upper }}',
             $url,
 {% if hasHeaders or op.requestBodyType is not null %}
             [
-{% if hasHeaders or op.requestBodyEncoding in ['raw', 'multipart'] or (op.requestBodyEncoding == 'json' and op.requestBodyContentType != 'application/json') %}
+{% if hasHeaders or op.requestBodyEncoding in ['raw', 'multipart', 'form'] or (op.requestBodyEncoding == 'json' and (op.requestBodyContentTypes|length > 1 or op.requestBodyContentType != 'application/json')) %}
                 'headers' => $headers,
 {% endif %}
 {% if op.requestBodyType is not null %}
+{% set formBody = '$this->encodeUrlEncodedRequestBody(' ~ op.requestBodyWireExpression() ~ ', ' ~ (op.requestBodyFormFields|php_export) ~ ')' %}
 {% if op.requestBodyEncoding == 'json' %}
                 'json' => {{ op.requestBodyWireExpression(not op.requestBodyRequired) }},
 {% elseif op.requestBodyEncoding == 'raw' %}
                 'body' => {{ op.requestBodyWireExpression(not op.requestBodyRequired) }},
 {% elseif op.requestBodyEncoding == 'multipart' %}
                 'body' => {{ op.requestBodyRequired ? "$encodedBody['body']" : "($body === null ? null : $encodedBody['body'])" }},
+{% elseif op.requestBodyEncoding == 'form' %}
+                'body' => {{ op.requestBodyRequired ? formBody : '($body === null ? null : ' ~ formBody ~ ')' }},
 {% endif %}
 {% endif %}
             ],

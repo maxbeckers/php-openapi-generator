@@ -24,20 +24,43 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $mode = $argv[1] ?? 'check';
 $selected = $argv[2] ?? 'all';
-if (!in_array($mode, ['download', 'check', 'check-webhooks', 'record-diagnostics'], true) || count($argv) > 3) {
-    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|check-webhooks|record-diagnostics] [github|openai|adyen|all]\n");
+if (!in_array($mode, ['download', 'check', 'check-webhooks', 'record-diagnostics', 'upstream', 'apis-guru', 'apis-guru-all', 'apis-guru-full'], true) || count($argv) > 3) {
+    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|check-webhooks|record-diagnostics|upstream|apis-guru|apis-guru-all|apis-guru-full] [github|openai|adyen|all|count|0,3,5]\n");
     exit(1);
 }
 
 $projectRoot = dirname(__DIR__, 2);
 $root = $projectRoot . '/var/corpus';
-$manifest = json_decode(file_get_contents(__DIR__ . '/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+if (in_array($mode, ['apis-guru', 'apis-guru-all', 'apis-guru-full'], true)) {
+    if ($mode === 'apis-guru-all' && isset($argv[2])) {
+        fwrite(STDERR, "[input failure] apis-guru-all does not accept a selection argument.\n");
+        exit(2);
+    }
+    try {
+        $indexes = $mode === 'apis-guru-all'
+            ? range(0, CorpusSupport::APIS_GURU_MAX_SMOKE_SPECS - 1)
+            : CorpusSupport::parseApisGuruSelection($argv[2] ?? (string) ($mode === 'apis-guru-full'
+                ? CorpusSupport::APIS_GURU_MAX_SMOKE_SPECS
+                : CorpusSupport::APIS_GURU_DEFAULT_SMOKE_SPECS));
+    } catch (RuntimeException $exception) {
+        fwrite(STDERR, '[input failure] ' . $exception->getMessage() . "\n");
+        exit(2);
+    }
+    checkApisGuru($indexes, $projectRoot, $mode === 'apis-guru-full');
+    exit(0);
+}
+
+$manifest = json_decode(CorpusSupport::readFile(__DIR__ . '/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
 if ($selected !== 'all') {
     if (!isset($manifest[$selected])) {
         fwrite(STDERR, 'Unknown corpus specification: ' . $selected . "\n");
         exit(1);
     }
     $manifest = [$selected => $manifest[$selected]];
+}
+if ($mode === 'upstream') {
+    checkUpstreamRevisions($manifest);
+    exit(0);
 }
 
 foreach ($manifest as $id => $entry) {
@@ -125,7 +148,7 @@ foreach ($manifest as $id => $entry) {
                 if (!is_file($expectedFile)) {
                     throw new RuntimeException('Missing diagnostic expectations: ' . $expectedFile);
                 }
-                $expected = json_decode(file_get_contents($expectedFile), true, 512, JSON_THROW_ON_ERROR);
+                $expected = json_decode(CorpusSupport::readFile($expectedFile), true, 512, JSON_THROW_ON_ERROR);
                 $expectedSnapshot = array_is_list($expected)
                     ? $expected
                     : ($expected[$case] ?? throw new RuntimeException('Missing diagnostic expectations for case: ' . $case));
@@ -137,7 +160,7 @@ foreach ($manifest as $id => $entry) {
                 throw new RuntimeException('Unknown corpus support status: ' . $entry['support']);
             }
             CorpusSupport::assertSnapshot([], $actual);
-            checkGeneratedCorpus($directory, $projectRoot);
+            CorpusSupport::checkGeneratedCorpus($directory, $projectRoot);
         } catch (Throwable $exception) {
             fwrite(STDERR, "[generator/check failure] {$context}: {$exception}\n");
             fwrite(STDERR, "Template sources: templates/php82/model, templates/php82/client, templates/php82/server.\n");
@@ -146,29 +169,188 @@ foreach ($manifest as $id => $entry) {
     }
 }
 
-function checkGeneratedCorpus(string $directory, string $projectRoot): void
+/**
+ * @param array<string, array<string, mixed>> $manifest
+ */
+function checkUpstreamRevisions(array $manifest): void
 {
-    $files = 0;
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS));
-    foreach ($iterator as $file) {
-        if ($file->isFile() && $file->getExtension() === 'php') {
-            CorpusSupport::run([PHP_BINARY, '-l', $file->getPathname()], 'PHP syntax: ' . $file->getFilename());
-            $files++;
+    foreach ($manifest as $id => $entry) {
+        $failure = null;
+        $revision = null;
+        $repository = parse_url($entry['repository']);
+        $segments = explode('/', trim($repository['path'] ?? '', '/'));
+        if (
+            ($repository['scheme'] ?? null) !== 'https'
+            || ($repository['host'] ?? null) !== 'github.com'
+            || count($segments) !== 2
+            || !preg_match('/^[A-Za-z0-9_.-]+$/', $segments[0])
+            || !preg_match('/^[A-Za-z0-9_.-]+$/', $segments[1])
+        ) {
+            fwrite(STDERR, "[input failure] {$id}: invalid GitHub repository URL in corpus manifest.\n");
+            exit(2);
+        }
+
+        $temporary = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-upstream-' . bin2hex(random_bytes(6)) . '.json';
+        try {
+            $url = 'https://api.github.com/repos/' . $segments[0] . '/' . $segments[1] . '/commits?per_page=1';
+            CorpusSupport::fetch($url, $temporary, 1024 * 1024);
+            $commits = json_decode(CorpusSupport::readFile($temporary), true, 512, JSON_THROW_ON_ERROR);
+            $head = is_array($commits) ? ($commits[0] ?? null) : null;
+            $revision = is_array($head) ? ($head['sha'] ?? null) : null;
+            if (!is_string($revision) || !preg_match('/^[a-f0-9]{40}$/', $revision)) {
+                throw new RuntimeException('GitHub returned an invalid latest commit response.');
+            }
+        } catch (Throwable $exception) {
+            $failure = $exception;
+        }
+        if (is_file($temporary) && !unlink($temporary)) {
+            $failure = new RuntimeException('Unable to remove temporary response: ' . $temporary, 0, $failure);
+        }
+        if ($failure !== null) {
+            fwrite(STDERR, "[input failure] {$id}: unable to inspect upstream revision: {$failure->getMessage()}\n");
+            exit(2);
+        }
+
+        if ($revision === null) {
+            fwrite(STDERR, "[input failure] {$id}: upstream revision was not returned.\n");
+            exit(2);
+        }
+        $status = hash_equals($entry['revision'], $revision) ? 'UNCHANGED' : 'UPDATE AVAILABLE';
+        fwrite(STDOUT, $status . ' ' . $id . ': pinned ' . $entry['revision'] . '; upstream ' . $revision . "\n");
+    }
+
+    fwrite(STDOUT, "Inspection only: pinned inputs and diagnostic baselines were not changed.\n");
+}
+
+/**
+ * @param list<int> $indexes
+ */
+function checkApisGuru(array $indexes, string $projectRoot, bool $full): void
+{
+    $catalogFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-apis-guru-' . bin2hex(random_bytes(6)) . '.json';
+    $catalogFailure = null;
+    $specifications = [];
+    try {
+        CorpusSupport::fetch('https://api.apis.guru/v2/list.json', $catalogFile, 16 * 1024 * 1024);
+        $catalog = json_decode(CorpusSupport::readFile($catalogFile), true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($catalog)) {
+            throw new RuntimeException('APIs.guru returned an invalid catalog.');
+        }
+        $specifications = CorpusSupport::selectApisGuruSpecs($catalog, $indexes);
+    } catch (Throwable $exception) {
+        $catalogFailure = $exception;
+    }
+    if (is_file($catalogFile) && !unlink($catalogFile)) {
+        $catalogFailure = new RuntimeException(
+            'Unable to remove temporary APIs.guru catalog: ' . $catalogFile,
+            0,
+            $catalogFailure ?? null,
+        );
+    }
+    if ($catalogFailure !== null) {
+        fwrite(STDERR, "[input failure] APIs.guru catalog: {$catalogFailure->getMessage()}\n");
+        exit(2);
+    }
+
+    $service = new OpenApiService(new OpenApiLoader(), new FileWriter());
+    $failed = false;
+    foreach ($specifications as $index => $specification) {
+        $label = '[' . $indexes[$index] . '] ' . $specification['id'] . '@' . $specification['version']
+            . ' (OpenAPI ' . $specification['openapiVersion'] . ')';
+        fwrite(STDOUT, "Focus: {$specification['focus']}\n");
+        fflush(STDOUT);
+        $input = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-apis-guru-' . bin2hex(random_bytes(6)) . '.json';
+        $inputFailure = null;
+        try {
+            CorpusSupport::fetch($specification['url'], $input, 5 * 1024 * 1024);
+            $document = (new YamlParser())->parsePlainArray(CorpusSupport::readFile($input));
+            if ($document === []) {
+                throw new RuntimeException('The downloaded document is empty.');
+            }
+        } catch (Throwable $exception) {
+            $inputFailure = $exception;
+        }
+        if ($inputFailure !== null) {
+            if (is_file($input) && !unlink($input)) {
+                $inputFailure = new RuntimeException('Unable to remove temporary input: ' . $input, 0, $inputFailure);
+            }
+            fwrite(STDERR, "[input failure] {$label}: {$inputFailure->getMessage()}\n");
+            exit(2);
+        }
+
+        $diagnostics = null;
+        $generatorFailure = null;
+        try {
+            $config = new GeneratorConfig();
+            $config->specFile = $input;
+            $config->strictSpecValidation = true;
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->phpVersion = '8.2';
+            $config->outputDir = $full
+                ? $projectRoot . '/var/corpus/runs/apis-guru-' . $indexes[$index] . '-' . bin2hex(random_bytes(6))
+                : sys_get_temp_dir();
+            $config->generationTarget = GenerationTarget::Client;
+            $config->httpClient = HttpClientAdapter::Guzzle;
+            $namespace = 'Generated\\ApisGuru\\Smoke' . ($index + 1);
+            $config->modelNamespace = $namespace . '\\Model';
+            $config->apiNamespace = $namespace . '\\Api';
+            $config->apiOutputDir = 'Api';
+
+            if ($full) {
+                fwrite(STDOUT, "Generated output: {$config->outputDir}\n");
+                $diagnostics = CorpusSupport::generateAndCheck($service, $config, $projectRoot);
+            } else {
+                $diagnostics = $service->validate($config, $projectRoot);
+            }
+        } catch (ValidationException $exception) {
+            $diagnostics = $exception->diagnostics;
+        } catch (Throwable $exception) {
+            $generatorFailure = $exception;
+        }
+        if (is_file($input) && !unlink($input)) {
+            fwrite(STDERR, "[input failure] Unable to remove temporary input: {$input}\n");
+            exit(2);
+        }
+        if ($generatorFailure !== null) {
+            fwrite(STDERR, "[generator/check failure] {$label}: {$generatorFailure}\n");
+            $failed = true;
+            continue;
+        }
+        $counts = [];
+        $errors = 0;
+        foreach ($diagnostics->all() as $diagnostic) {
+            $key = $diagnostic->severity . ' ' . $diagnostic->code;
+            $counts[$key] ??= ['count' => 0, 'pointer' => $diagnostic->pointer];
+            $counts[$key]['count']++;
+            if ($diagnostic->severity === 'error') {
+                $errors++;
+            }
+        }
+        foreach ($counts as $key => $details) {
+            fwrite(STDOUT, '  ' . $key . ': ' . $details['count']
+                . ' (example pointer: ' . ($details['pointer'] !== '' ? $details['pointer'] : '/') . ")\n");
+        }
+        fflush(STDOUT);
+        if ($errors > 0) {
+            fwrite(STDERR, "[generator/check failure] {$label}: {$errors} error diagnostic(s).\n");
+            $failed = true;
+        } else {
+            $description = $full ? 'generated PHP passed syntax and PHPStan checks' : 'generation preparation completed';
+            fwrite(STDOUT, "SMOKE OK {$label}: {$description} with "
+                . count($diagnostics->all()) . " diagnostic(s).\n");
         }
     }
-    if ($files === 0) {
-        throw new RuntimeException('Generation produced no PHP files.');
+
+    fwrite(STDOUT, 'Checked ' . count($specifications) . ' OpenAPI 3.x APIs.guru spec(s); '
+        . "no pinned expectations were read or changed.\n");
+    if ($failed) {
+        exit(1);
     }
-    CorpusSupport::run([
-        PHP_BINARY, $projectRoot . '/vendor/phpstan/phpstan/phpstan.phar',
-        'analyse', '--configuration=' . __DIR__ . '/phpstan.neon',
-        '--memory-limit=2G', '--no-progress', $directory,
-    ], 'PHPStan level 8: ' . $directory);
 }
 
 function checkWebhookContracts(string $file, string $id, string $projectRoot, string $corpusRoot): void
 {
-    $raw = (new YamlParser())->parsePlainArray(file_get_contents($file));
+    $raw = (new YamlParser())->parsePlainArray(CorpusSupport::readFile($file));
     $spec = (new OpenApiLoader())->load($raw);
     if ($spec->webhooks === []) {
         throw new RuntimeException('Expected top-level webhook declarations in ' . $id . '.');

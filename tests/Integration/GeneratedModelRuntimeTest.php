@@ -67,6 +67,121 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame('London', $model->addresses[0]->city);
     }
 
+    public function testScalarSchemaReferencesHydrateSerializeAndValidate(): void
+    {
+        $namespace = $this->generateModels('scalar-schema-aliases.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\Payload';
+        $wire = ['identifier' => 'id-123', 'timestamp' => '2026-09-29T10:15:30+00:00', 'value' => ['a' => 1]];
+        $model = $class::fromArray($wire);
+
+        self::assertInstanceOf(\DateTimeImmutable::class, $model->timestamp);
+        self::assertSame($wire, $model->toArray());
+        self::assertSame([], $model->validate());
+        self::assertNotEmpty($class::fromArray(array_replace($wire, ['identifier' => 'bad']))->validate());
+        $invalidItems = $class::fromArray(array_replace($wire, ['identifiers' => [42, 'id-ok', 'id-ok']]));
+        self::assertContains('identifiers.0 must be a string.', $invalidItems->validate());
+        self::assertContains('identifiers must contain unique items.', $invalidItems->validate());
+        self::assertContains('identifiers must contain at least 1 item(s).', $class::fromArray(array_replace($wire, ['identifiers' => []]))->validate());
+        $withTimestampArray = array_replace($wire, ['timestamps' => ['2026-09-29T10:15:30+00:00']]);
+        $timestampModel = $class::fromArray($withTimestampArray);
+        self::assertInstanceOf(\DateTimeImmutable::class, $timestampModel->timestamps[0]);
+        self::assertSame($withTimestampArray, $timestampModel->toArray());
+        self::assertSame([], $timestampModel->validate());
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
+    public function testNullableEnumArraysRespectUnknownValuePolicies(): void
+    {
+        foreach ([EnumUnknownDefault::Null, EnumUnknownDefault::Throw, EnumUnknownDefault::Raw] as $policy) {
+            $namespace = $this->generateModels('nullable-enums.yaml', static function (GeneratorConfig $config) use ($policy): void {
+                $config->enumUnknownDefault = $policy;
+                $config->validationStrategy = ValidationStrategy::NativeMethod;
+            });
+            $this->registerModelAutoloader($namespace);
+            $class = $namespace . '\\EnumArrays';
+            $wire = ['requiredValues' => [null, 'queued'], 'optionalValues' => ['sent', null]];
+            $model = $class::fromArray($wire);
+            self::assertSame($wire, $model->toArray());
+            self::assertSame([], $model->validate());
+            try {
+                $class::fromArray(['requiredValues' => [], 'nonNullableValues' => [null]]);
+                if ($policy !== EnumUnknownDefault::Raw) {
+                    self::fail('Null is not permitted for non-nullable enum array items.');
+                }
+            } catch (\InvalidArgumentException|\ValueError) {
+                self::assertNotSame(EnumUnknownDefault::Raw, $policy);
+            }
+
+            if ($policy === EnumUnknownDefault::Raw) {
+                self::assertNotNull($class::fromArray(['requiredValues' => ['unknown']])->requiredValues[0]);
+            } else {
+                try {
+                    $class::fromArray(['requiredValues' => ['unknown']]);
+                    self::fail('Unknown enum array values must be rejected.');
+                } catch (\InvalidArgumentException|\ValueError) {
+                    self::assertTrue(true);
+                }
+            }
+
+            $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+            $this->removeGeneratedCodeOutput();
+            $this->initializeGeneratedCodeTestSupport();
+        }
+    }
+
+    public function testBooleanEnumsHydrateAndSerializeAsBooleans(): void
+    {
+        $namespace = $this->generateModels('boolean-enums.yaml');
+        $this->registerModelAutoloader($namespace);
+
+        $payloadClass = $namespace . '\\BooleanEnumPayload';
+        $disabled = $namespace . '\\Disabled';
+        $state = $namespace . '\\SwitchState';
+        $payload = $payloadClass::fromArray(['disabled' => false, 'state' => true]);
+
+        self::assertSame($disabled::FalseValue, $payload->disabled);
+        self::assertSame($state::TrueValue, $payload->state);
+        self::assertSame(['disabled' => false, 'state' => true], $payload->toArray());
+        self::assertSame($payload->toArray(), $payloadClass::fromArray($payload->toArray())->toArray());
+
+        try {
+            $payloadClass::fromArray(['disabled' => true, 'state' => true]);
+            self::fail('A boolean value outside the enum must be rejected.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('Unknown value for disabled', $exception->getMessage());
+        }
+    }
+
+    public function testObjectAllOfMergesRequiredPropertiesAndConjunctiveConstraints(): void
+    {
+        $namespace = $this->generateModels('object-allof-intersections.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        });
+        $this->registerModelAutoloader($namespace);
+
+        $class = $namespace . '\\Combined';
+        $wire = ['id' => 'id-1', 'shared' => 'value', 'name' => 'example'];
+        $model = $class::fromArray($wire);
+
+        self::assertSame($wire, $model->toArray());
+        self::assertSame([], $model->validate());
+        self::assertContains(
+            'shared must have length <= 6.',
+            $class::fromArray(['id' => 'id-1', 'shared' => 'too-long', 'name' => 'example'])->validate(),
+        );
+
+        try {
+            $class::fromArray(['id' => 'id-1', 'shared' => 'value']);
+            self::fail('Required properties from allOf branches must be merged.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('name', $exception->getMessage());
+        }
+    }
+
     public function testSentinelPresencePreservesAbsentAndExplicitNullValues(): void
     {
         $namespace = $this->generateModels('property-presence.yaml', static function (GeneratorConfig $config): void {

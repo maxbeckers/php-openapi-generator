@@ -191,22 +191,7 @@
 {{ indent }}    $errors[] = '{{ prop.phpName }} must be a multiple of {{ prop.schema.multipleOf }}.';
 {{ indent }}}
 {% endif %}
-{% if isArrayType and prop.schema.minItems is not null %}
-{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}count($this->{{ prop.phpName }}) < {{ prop.schema.minItems }}) {
-{{ indent }}    $errors[] = '{{ prop.phpName }} must contain at least {{ prop.schema.minItems }} item(s).';
-{{ indent }}}
-{% endif %}
-{% if isArrayType and prop.schema.maxItems is not null %}
-{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}count($this->{{ prop.phpName }}) > {{ prop.schema.maxItems }}) {
-{{ indent }}    $errors[] = '{{ prop.phpName }} must contain at most {{ prop.schema.maxItems }} item(s).';
-{{ indent }}}
-{% endif %}
-{% if isArrayType and prop.schema.uniqueItems %}
-{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}count(array_unique($this->{{ prop.phpName }}, SORT_REGULAR)) !== count($this->{{ prop.phpName }})) {
-{{ indent }}    $errors[] = '{{ prop.phpName }} must contain unique items.';
-{{ indent }}}
-{% endif %}
-{% if isArrayType and prop.schema.items is not null and prop.schema.items.type in ['string', 'integer', 'number', 'boolean'] %}
+{% if isArrayType and prop.schema.items is not null and prop.schema.items.type in ['string', 'integer', 'number', 'boolean'] and not (prop.schema.items.format in ['date', 'date-time', 'date-time-only'] and prop.phpType not in ['string[]', '?string[]']) %}
 {% set itemSchema = prop.schema.items %}
 {% set itemNullable = itemSchema.nullable or 'null' in itemSchema.types %}
 {{ indent }}foreach ({% if isNullableType %}($this->{{ prop.phpName }} ?? []){% else %}$this->{{ prop.phpName }}{% endif %} as $index => $item) {
@@ -309,6 +294,21 @@
 {% endif %}
 {{ indent }}}
 {% endif %}
+{% if isArrayType and prop.schema.minItems is not null and prop.schema.minItems > 0 %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}count($this->{{ prop.phpName }}) < {{ prop.schema.minItems }}) {
+{{ indent }}    $errors[] = '{{ prop.phpName }} must contain at least {{ prop.schema.minItems }} item(s).';
+{{ indent }}}
+{% endif %}
+{% if isArrayType and prop.schema.maxItems is not null %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}count($this->{{ prop.phpName }}) > {{ prop.schema.maxItems }}) {
+{{ indent }}    $errors[] = '{{ prop.phpName }} must contain at most {{ prop.schema.maxItems }} item(s).';
+{{ indent }}}
+{% endif %}
+{% if isArrayType and prop.schema.uniqueItems %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}count(array_unique($this->{{ prop.phpName }}, SORT_REGULAR)) !== count($this->{{ prop.phpName }})) {
+{{ indent }}    $errors[] = '{{ prop.phpName }} must contain unique items.';
+{{ indent }}}
+{% endif %}
 {% if prop.schema.enum is not null and prop.schema.enum is not empty %}
 {% set enumValues = prop.schema.enum|filter(enumValue => enumValue is not null) %}
 {{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}!in_array($this->{{ prop.phpName }}, [{% for enumValue in enumValues %}{{ enumValue|php_export }}{% if not loop.last %}, {% endif %}{% endfor %}], true)) {
@@ -348,7 +348,7 @@
 {{ indent }}    $errors[] = '{{ prop.phpName }}.' . $nestedError;
 {{ indent }}}
 {% endif %}
-{% elseif isArrayType and prop.schema.items is not null and prop.schema.items.ref is not null %}
+{% elseif isArrayType and prop.schema.items is not null and prop.schema.items.ref is not null and not prop.isArrayItemEnum %}
 {% if isNullableType %}
 {{ indent }}if ($this->{{ prop.phpName }} !== null) {
 {% set nestedIndent = indent ~ '    ' %}
@@ -356,6 +356,11 @@
 {% set nestedIndent = indent %}
 {% endif %}
 {{ nestedIndent }}foreach ($this->{{ prop.phpName }} as $index => $item) {
+{% if prop.isArrayItemNullable %}
+{{ nestedIndent }}    if ($item === null) {
+{{ nestedIndent }}        continue;
+{{ nestedIndent }}    }
+{% endif %}
 {{ nestedIndent }}    foreach ($item->validate() as $nestedError) {
 {{ nestedIndent }}        $errors[] = '{{ prop.phpName }}.' . $index . '.' . $nestedError;
 {{ nestedIndent }}    }

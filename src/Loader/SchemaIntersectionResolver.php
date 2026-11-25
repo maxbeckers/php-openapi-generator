@@ -135,6 +135,9 @@ final class SchemaIntersectionResolver
         if (!$this->collectObjectBranches($schema, $components, $activeRefs, $branches)) {
             return;
         }
+        if (!$this->hasNonNullableObjectBranch($branches)) {
+            return;
+        }
 
         $propertySchemas = [];
         foreach ($branches as $branch) {
@@ -176,6 +179,9 @@ final class SchemaIntersectionResolver
         if (!$this->collectObjectBranches($schema, $components, $activeRefs, $branches)) {
             return;
         }
+        if (!$this->hasNonNullableObjectBranch($branches)) {
+            return;
+        }
 
         $properties = [];
         $required = [];
@@ -187,8 +193,26 @@ final class SchemaIntersectionResolver
         $schema->types = ['object'];
         $schema->properties = $properties;
         $schema->required = array_values(array_unique($required));
+        $schema->nullable = false;
         $schema->ref = null;
         $schema->allOf = [];
+    }
+
+    /**
+     * An object intersection only guarantees a non-null result when at least
+     * one branch explicitly requires an object and does not allow null.
+     *
+     * @param list<Schema> $branches
+     */
+    private function hasNonNullableObjectBranch(array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            if ($branch->type === 'object' && !$branch->nullable) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -211,7 +235,6 @@ final class SchemaIntersectionResolver
         }
 
         if (($schema->type !== null && $schema->type !== 'object')
-            || $schema->nullable
             || array_diff($schema->types, ['object']) !== []
         ) {
             return false;

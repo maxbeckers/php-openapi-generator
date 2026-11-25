@@ -14,8 +14,14 @@
 {% else %}
         $body = $this->parseMultipartRequestBody($request, static fn(array $data): array => $data{% if not op.requestBodyRequired %}, false{% endif %});
 {% endif %}
+{% elseif op.requestBodyEncoding == 'form' %}
+{% if op.requestBodyIsModel() %}
+        $body = $this->parseUrlEncodedRequestBody($request, {{ op.requestBodyFormFields|php_export|raw }}, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
+{% else %}
+        $body = $this->parseUrlEncodedRequestBody($request, {{ op.requestBodyFormFields|php_export|raw }}, static fn(array $data): array => $data{% if not op.requestBodyRequired %}, false{% endif %});
+{% endif %}
 {% elseif op.requestBodyEncoding == 'raw' %}
-        $body = $this->parseRawRequestBody($request, {{ op.requestBodyContentType|php_export|raw }}{% if not op.requestBodyRequired %}, false{% endif %});
+        $body = $this->parseRawRequestBody($request, {{ (op.requestBodyContentTypes|length > 1 ? op.requestBodyContentTypes : op.requestBodyContentType)|php_export|raw }}{% if not op.requestBodyRequired %}, false{% endif %});
 {% elseif op.requestBodyIsModel() %}
         $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
 {% else %}

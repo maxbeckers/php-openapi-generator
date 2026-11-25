@@ -10,40 +10,43 @@ namespace MaxBeckers\OpenApiGenerator\Generator\Context;
 readonly class ParameterContext
 {
     /**
-     * @param string      $name      PHP parameter name (camelCase)
-     * @param string      $wireName  Original OAS parameter name
-     * @param string      $phpType   PHP type string; generated classes are fully qualified, builtin classes start with "\"
-     * @param bool        $required
-     * @param string      $in        'path' | 'query' | 'header' | 'cookie'
+     * @param string $name PHP parameter name (camelCase)
+     * @param string $wireName Original OAS parameter name
+     * @param string $phpType PHP type string; generated classes are fully qualified, builtin classes start with "\"
+     * @param bool $required
+     * @param string $in 'path' | 'query' | 'header' | 'cookie'
      * @param string|null $description
-     * @param string      $style     OAS serialization style (form, simple, spaceDelimited, ...)
-     * @param bool        $explode   OAS explode flag
-     * @param string|null $docType   PHPDoc type for array parameters, e.g. list<string>
-     * @param string|null $format    'date' or 'date-time' for date parameters
-     * @param string      $valueType Scalar value type used for (de)serialization: string, int, float, bool, date,
+     * @param string $style OAS serialization style (form, simple, spaceDelimited, ...)
+     * @param bool $explode OAS explode flag
+     * @param string|null $docType PHPDoc type for array parameters, e.g. list<string>
+     * @param string|null $format 'date' or 'date-time' for date parameters
+     * @param string $valueType Scalar value type used for (de)serialization: string, int, float, bool, date,
      *                               date-time, or an enum FQCN; for arrays this is the item type
-     * @param bool        $deprecated
-     * @param bool        $isObject
-     * @param bool        $allowReserved
+     * @param bool $deprecated
+     * @param bool $isObject
+     * @param bool $allowReserved
      * @param array<string, string> $objectFieldTypes
+     * @param bool $isBooleanEnum
      */
     public function __construct(
-        public string $name,
-        public string $wireName,
-        public string $phpType,
-        public bool $required,
-        public string $in,
+        public string  $name,
+        public string  $wireName,
+        public string  $phpType,
+        public bool    $required,
+        public string  $in,
         public ?string $description,
-        public string $style = 'form',
-        public bool $explode = true,
+        public string  $style = 'form',
+        public bool    $explode = true,
         public ?string $docType = null,
         public ?string $format = null,
-        public string $valueType = 'string',
-        public bool $deprecated = false,
-        public bool $isObject = false,
-        public bool $allowReserved = false,
-        public array $objectFieldTypes = [],
-    ) {
+        public string  $valueType = 'string',
+        public bool    $deprecated = false,
+        public bool    $isObject = false,
+        public bool    $allowReserved = false,
+        public array   $objectFieldTypes = [],
+        public bool    $isBooleanEnum = false,
+    )
+    {
     }
 
     /**
@@ -63,7 +66,7 @@ readonly class ParameterContext
             }
             $parts = explode('\\', $member);
 
-            return (string) end($parts);
+            return (string)end($parts);
         }, explode('|', $type));
         $signature = implode('|', array_values(array_unique($types)));
 

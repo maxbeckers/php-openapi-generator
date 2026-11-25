@@ -1,0 +1,36 @@
+openapi: 3.0.3
+info:
+  title: Scalar schema aliases
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Identifier:
+      type: string
+      pattern: '^id-'
+    IdentifierAlias:
+      $ref: '#/components/schemas/Identifier'
+    Timestamp:
+      type: string
+      format: date-time
+    Unconstrained: {}
+    Payload:
+      type: object
+      required: [identifier, timestamp]
+      properties:
+        identifier:
+          $ref: '#/components/schemas/IdentifierAlias'
+        timestamp:
+          $ref: '#/components/schemas/Timestamp'
+        value:
+          $ref: '#/components/schemas/Unconstrained'
+        identifiers:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/IdentifierAlias'
+        timestamps:
+          type: array
+          items:
+            $ref: '#/components/schemas/Timestamp'

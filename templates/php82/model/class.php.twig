@@ -3,6 +3,16 @@
 {%- set hasLaravelRuleEnrichment = config.validationStrategy.name == 'LaravelValidation' and schema.properties|filter(prop => prop.schema.ref is not null or (prop.schema.type == 'array' and prop.schema.items is not null and prop.schema.items.ref is not null) or (prop.schema.type == 'array' and prop.schema.uniqueItems))|length > 0 -%}
 {%- import 'model/macros/validation.php.twig' as validation -%}
 {%- import 'shared/generation-meta-macros.php.twig' as generation -%}
+{% macro hydrateArrayItem(prop, elementType, config) -%}
+{%- if prop.isArrayItemNullable -%}$item === null ? null : ({%- endif -%}
+{%- if prop.schema.items.format in ['date', 'date-time', 'date-time-only'] and elementType not in ['string', 'int', 'float', 'bool', 'mixed', 'array'] -%}
+is_string($item) ? new {{ elementType }}($item) : throw new \InvalidArgumentException('Expected a string for {{ prop.wireName }}.')
+{%- else -%}
+{{ elementType }}::fromArray($item){% if prop.isArrayItemEnum and (config.enumUnknownDefault.value != 'throw' or prop.isArrayItemNullable) %} ?? throw new \InvalidArgumentException('Unknown value for {{ prop.wireName }}.'){% endif %}
+{%- endif -%}
+{%- if prop.isArrayItemNullable -%}){%- endif -%}
+{%- endmacro %}
+{%- import _self as model -%}
 {%- set hasSymfonyConstraints = config.validationStrategy.name == 'SymfonyConstraints' and schema.properties|filter(prop => validation.renderValidationAttributes(config, prop, '')|trim != '')|length > 0 -%}
 <?php
 
@@ -45,7 +55,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.required %}
 {% if prop.phpType ends with '[]' %}
 {% set elementType = prop.phpType|slice(0, prop.phpType|length - 2) %}
-     * @param list<{{ elementType starts with '?' ? elementType|slice(1) : elementType }}>{% if elementType starts with '?' or prop.nullable %}|null{% endif %}{% if isSentinelOptional %}|UnsetValue{% endif %} ${{ prop.phpName }}
+     * @param list<{{ elementType starts with '?' ? elementType|slice(1) : elementType }}{% if prop.isArrayItemNullable %}|null{% endif %}>{% if elementType starts with '?' or prop.nullable %}|null{% endif %}{% if isSentinelOptional %}|UnsetValue{% endif %} ${{ prop.phpName }}
 {% else %}
      * @param array<array-key, mixed>{% if isSentinelOptional %}|UnsetValue{% endif %} ${{ prop.phpName }}
 {% endif %}
@@ -129,7 +139,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.required %}
 {% if prop.phpType ends with '[]' %}
 {% set elementType = prop.phpType|slice(0, prop.phpType|length - 2) %}
-    /** @var list<{{ elementType starts with '?' ? elementType|slice(1) : elementType }}>{% if elementType starts with '?' or prop.nullable %}|null{% endif %}{% if isSentinelOptional %}|UnsetValue{% endif %} */
+    /** @var list<{{ elementType starts with '?' ? elementType|slice(1) : elementType }}{% if prop.isArrayItemNullable %}|null{% endif %}>{% if elementType starts with '?' or prop.nullable %}|null{% endif %}{% if isSentinelOptional %}|UnsetValue{% endif %} */
 {% else %}
     /** @var array<array-key, mixed>{% if isSentinelOptional %}|UnsetValue{% endif %} */
 {% endif %}
@@ -162,7 +172,8 @@ use Symfony\Component\Validator\Constraints as Assert;
 
         $matches = [];
 {% for branch in unionBranches %}
-        if (is_a({{ schema.unionTypes[loop.index0] }}::class, self::class, true) && self::validateSchemaValue(
+{% if schema.unionAssignable[loop.index0] %}
+        if (self::validateSchemaValue(
             $data,
             self::VALIDATION_SCHEMA[{{ schema.schema.oneOf is not empty ? "'oneOf'" : "'anyOf'" }}][{{ loop.index0 }}],
             self::VALIDATION_SCHEMAS,
@@ -171,6 +182,7 @@ use Symfony\Component\Validator\Constraints as Assert;
         ) === []) {
             $matches[] = {{ schema.unionTypes[loop.index0] }}::fromArray($data);
         }
+{% endif %}
 {% endfor %}
         if ($matches === []) {
             throw new \InvalidArgumentException('No schema branch matched {{ schema.schemaName }}.');
@@ -265,9 +277,9 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% endif %}
 {% else %}
 {% if isSentinelOptional %}
-            {{ prop.phpName }}: array_key_exists('{{ prop.wireName }}', $data) ? array_map(static fn($item) => {{ elementType }}::fromArray($item), $data['{{ prop.wireName }}']) : UnsetValue::Value,
+            {{ prop.phpName }}: array_key_exists('{{ prop.wireName }}', $data) ? array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.wireName }}'])) : UnsetValue::Value,
 {% else %}
-            {{ prop.phpName }}: array_map(static fn($item) => {{ elementType }}::fromArray($item), $data['{{ prop.wireName }}'] ?? []),
+            {{ prop.phpName }}: array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.wireName }}'] ?? [])),
 {% endif %}
 {% endif %}
 {% elseif isNullableArray %}
@@ -315,9 +327,9 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% if isSentinelOptional %}
             {{ prop.phpName }}: !array_key_exists('{{ prop.wireName }}', $data)
                 ? UnsetValue::Value
-                : ($data['{{ prop.wireName }}'] === null ? null : array_map(static fn($item) => {{ elementType }}::fromArray($item), $data['{{ prop.wireName }}'])),
+                : ($data['{{ prop.wireName }}'] === null ? null : array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.wireName }}']))),
 {% else %}
-            {{ prop.phpName }}: isset($data['{{ prop.wireName }}']) ? array_map(static fn($item) => {{ elementType }}::fromArray($item), $data['{{ prop.wireName }}']) : null,
+            {{ prop.phpName }}: isset($data['{{ prop.wireName }}']) ? array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.wireName }}'])) : null,
 {% endif %}
 {% endif %}
 {% elseif isCircularObject %}
@@ -522,6 +534,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% endif %}
 {% set arrayElementScalars = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
 {% set isScalarArray = isArray or isNullableArray ? (arrayElementType in arrayElementScalars) : false %}
+{% set isDateArray = (isArray or isNullableArray) and not isScalarArray and prop.schema.items is not null and prop.schema.items.format in ['date', 'date-time', 'date-time-only'] %}
 {% set isDateTime = prop.schema is not null and prop.schema.format in ['date-time', 'date-time-only'] %}
 {% set isDate = prop.schema is not null and prop.schema.format == 'date' %}
 {% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.required %}
@@ -548,6 +561,8 @@ use Symfony\Component\Validator\Constraints as Assert;
         if ($this->{{ prop.phpName }} !== null) {
 {% if hasDiscriminatedUnionItems %}
             $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
+{% elseif isDateArray %}
+            $data['{{ prop.wireName }}'] = array_map(static fn($item) => $item{% if prop.isArrayItemNullable %}?{% endif %}->format({{ prop.schema.items.format == 'date' ? "'Y-m-d'" : 'DATE_ATOM' }}), $this->{{ prop.phpName }});
 {% elseif (isArray or isNullableArray) and not isScalarArray %}
             $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
 {% elseif isArray or isNullableArray %}
@@ -559,7 +574,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% elseif isObjectProp and prop.isEnum %}
             $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}->toArray();
 {% elseif isObjectProp %}
-            $data['{{ prop.wireName }}'] = method_exists($this->{{ prop.phpName }}, 'toArray') ? $this->{{ prop.phpName }}->toArray() : $this->{{ prop.phpName }};
+            $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}->toArray();
 {% else %}
             $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
 {% endif %}
@@ -569,6 +584,8 @@ use Symfony\Component\Validator\Constraints as Assert;
         $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
 {% elseif hasDiscriminatedUnionItems and isNullableArray %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }} !== null ? array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }}) : null;
+{% elseif isDateArray %}
+        $data['{{ prop.wireName }}'] = {% if isNullableArray %}$this->{{ prop.phpName }} !== null ? {% endif %}array_map(static fn($item) => $item{% if prop.isArrayItemNullable %}?{% endif %}->format({{ prop.schema.items.format == 'date' ? "'Y-m-d'" : 'DATE_ATOM' }}), $this->{{ prop.phpName }}){% if isNullableArray %} : null{% endif %};
 {% elseif isArray and not isScalarArray %}
         $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
 {% elseif isArray %}
@@ -590,9 +607,9 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% elseif isObjectProp and prop.isEnum %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}->toArray();
 {% elseif isObjectProp and isPhpNullable %}
-        $data['{{ prop.wireName }}'] = is_object($this->{{ prop.phpName }}) && method_exists($this->{{ prop.phpName }}, 'toArray') ? $this->{{ prop.phpName }}->toArray() : $this->{{ prop.phpName }};
+        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}?->toArray();
 {% elseif isObjectProp %}
-        $data['{{ prop.wireName }}'] = method_exists($this->{{ prop.phpName }}, 'toArray') ? $this->{{ prop.phpName }}->toArray() : $this->{{ prop.phpName }};
+        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }}->toArray();
 {% else %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
 {% endif %}
@@ -725,8 +742,8 @@ use Symfony\Component\Validator\Constraints as Assert;
     {
 {% if config.generateToArray %}
         $data = match ($direction) {
-            'request' => method_exists($this, 'toRequestArray') ? $this->toRequestArray() : $this->toArray(),
-            'response' => method_exists($this, 'toResponseArray') ? $this->toResponseArray() : $this->toArray(),
+            'request' => $this->toRequestArray(),
+            'response' => $this->toResponseArray(),
             default => $this->toArray(),
         };
 {% else %}

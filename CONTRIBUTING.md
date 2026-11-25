@@ -46,6 +46,18 @@ If the project maintainer has any additional requirements, you will find them li
 
 - **Real-world specifications** - The opt-in `composer corpus:download` and
   `composer check-corpus` commands exercise pinned GitHub, OpenAI and Adyen YAML inputs.
+  `composer check-corpus-upstream` compares pinned GitHub revisions with their
+  current upstream commits without changing the manifest. The bounded
+  `composer check-corpus-apis-guru` smoke check selects the first two OpenAPI
+  3.x documents from a fixed, ten-spec APIs.guru allowlist. Pass a count such as
+  `-- 5` or zero-based indexes such as `-- 0,3,5` to choose another selection.
+  `composer check-corpus-apis-guru-all` runs the whole allowlist locally.
+  These smoke checks render code in memory without writing or analysing it.
+  `composer check-corpus-apis-guru-full` downloads current inputs for the whole
+  allowlist, generates Guzzle clients into unique `var/corpus/runs/apis-guru-*`
+  directories, and checks PHP syntax and PHPStan level 8 without comparing
+  pinned snapshots. Pass a count or indexes as above to limit the selection.
+  Output directories are retained for inspection; upstream changes can affect results.
   Run `php tests/Corpus/run.php check-webhooks github` and
   `php tests/Corpus/run.php check-webhooks openai` to verify typed provider and
   consumer webhook contracts from the pinned declarations. These checks require

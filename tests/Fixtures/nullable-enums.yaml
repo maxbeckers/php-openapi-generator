@@ -64,3 +64,22 @@ components:
     NullableInteger:
       type: [integer, "null"]
       enum: [null, 1, 2]
+    NonNullableString:
+      type: string
+      enum: [queued, sent]
+    EnumArrays:
+      type: object
+      required: [requiredValues]
+      properties:
+        requiredValues:
+          type: array
+          items:
+            $ref: "#/components/schemas/NullableString"
+        optionalValues:
+          type: array
+          items:
+            $ref: "#/components/schemas/NullableString"
+        nonNullableValues:
+          type: array
+          items:
+            $ref: "#/components/schemas/NonNullableString"

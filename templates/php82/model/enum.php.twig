@@ -14,10 +14,18 @@ namespace {{ schema.namespace }};
 {% endif %}
  */
 {% endif %}
+{% if isBooleanEnum %}
+enum {{ schema.className }}
+{% else %}
 enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
+{% endif %}
 {
 {% for case in enumCases %}
+{% if isBooleanEnum %}
+    case {{ case.caseName }};
+{% else %}
     case {{ case.caseName }} = {% if isIntEnum %}{{ case.value }}{% else %}{{ case.value|php_export }}{% endif %};
+{% endif %}
 {% endfor %}
 
     public static function fromArray(mixed $value): {{ config.enumUnknownDefault.value == 'throw' and not schema.schema.nullable ? schema.className : '?' ~ schema.className }}
@@ -27,7 +35,29 @@ enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
             return null;
         }
 {% endif %}
-{% if isIntEnum %}
+{% if isBooleanEnum %}
+        if (!is_bool($value)) {
+{% if config.enumUnknownDefault.value == 'throw' %}
+            throw new \ValueError('Invalid value for {{ schema.className }}.');
+{% elseif config.enumUnknownDefault.value == 'raw' %}
+            return {{ schema.className }}::cases()[0];
+{% else %}
+            return null;
+{% endif %}
+        }
+{% for case in enumCases %}
+        if ($value === {{ case.value ? 'true' : 'false' }}) {
+            return self::{{ case.caseName }};
+        }
+{% endfor %}
+{% if config.enumUnknownDefault.value == 'throw' %}
+        throw new \ValueError('Invalid value for {{ schema.className }}.');
+{% elseif config.enumUnknownDefault.value == 'raw' %}
+        return {{ schema.className }}::cases()[0];
+{% else %}
+        return null;
+{% endif %}
+{% elseif isIntEnum %}
         if (!is_int($value) && !is_string($value)) {
 {% if config.enumUnknownDefault.value == 'throw' %}
             throw new \ValueError('Invalid value for {{ schema.className }}.');
@@ -59,23 +89,52 @@ enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
         }
         $value = (string) $value;
 {% endif %}
-{% if config.enumUnknownDefault.value == 'throw' %}
+{% if not isBooleanEnum and config.enumUnknownDefault.value == 'throw' %}
         return {{ schema.className }}::from($value);
-{% elseif config.enumUnknownDefault.value == 'raw' %}
+{% elseif not isBooleanEnum and config.enumUnknownDefault.value == 'raw' %}
         $case = {{ schema.className }}::tryFrom($value);
         if ($case === null) {
             return {{ schema.className }}::cases()[0];
         }
 
         return $case;
-{% else %}
+{% elseif not isBooleanEnum %}
 
         return {{ schema.className }}::tryFrom($value);
 {% endif %}
     }
 
+{% if isBooleanEnum %}
+    public static function fromParameter(string $value): ?self
+    {
+        $boolean = match ($value) {
+            'true' => true,
+            'false' => false,
+            default => null,
+        };
+        if ($boolean === null) {
+            return null;
+        }
+{% for case in enumCases %}
+        if ($boolean === {{ case.value ? 'true' : 'false' }}) {
+            return self::{{ case.caseName }};
+        }
+{% endfor %}
+        return null;
+    }
+
+    public function toArray(): bool
+    {
+        return match ($this) {
+{% for case in enumCases %}
+            self::{{ case.caseName }} => {{ case.value ? 'true' : 'false' }},
+{% endfor %}
+        };
+    }
+{% else %}
     public function toArray(): {{ isIntEnum ? 'int' : 'string' }}
     {
         return $this->value;
     }
+{% endif %}
 }

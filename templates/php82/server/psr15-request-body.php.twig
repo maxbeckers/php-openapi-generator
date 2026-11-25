@@ -1,7 +1,9 @@
 {% if op.requestBodyEncoding == 'multipart' %}
             $data = $this->multipartBody($request, {{ op.requestBodyRequired ? 'true' : 'false' }});
+{% elseif op.requestBodyEncoding == 'form' %}
+            $data = $this->urlEncodedBody($request, {{ op.requestBodyFormFields|php_export|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }});
 {% elseif op.requestBodyEncoding == 'raw' %}
-            $data = $this->rawBody($request, {{ op.requestBodyContentType|php_export|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }});
+            $data = $this->rawBody($request, {{ (op.requestBodyContentTypes|length > 1 ? op.requestBodyContentTypes : op.requestBodyContentType)|php_export|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }});
 {% else %}
             $data = $this->jsonBody($request, {{ op.requestBodyRequired ? 'true' : 'false' }});
 {% endif %}

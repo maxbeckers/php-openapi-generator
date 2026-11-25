@@ -119,6 +119,17 @@ final class GeneratedServerRuntimeTest extends TestCase
     }
 
     #[DataProvider('frameworks')]
+    public function testBooleanEnumParametersAreParsedFromWireStrings(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController($framework, [], fixture: 'boolean-enums.yaml', api: 'Flags');
+        $response = $this->call($controller, 'getFlag', '/flags/{disabled}', Request::create('/flags/false?state=false'));
+
+        self::assertSame(204, $response->getStatusCode());
+        self::assertFalse($controller->calls['getFlag'][0]->toArray());
+        self::assertFalse($controller->calls['getFlag'][1]->toArray());
+    }
+
+    #[DataProvider('frameworks')]
     public function testTypedServerResponsesUseSelectedStatusHeadersAndEmptyVariants(FrameworkTarget $framework): void
     {
         $controller = $this->createController(
@@ -379,6 +390,87 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame($binary, $body->file);
         self::assertSame('fine-tune', $body->purpose);
         self::assertSame(['training', 'private'], $body->labels);
+    }
+
+    #[DataProvider('frameworks')]
+    public function testUrlEncodedRequestBodiesAreParsedAndTyped(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController($framework, [], fixture: 'request-representations.yaml');
+        $response = $this->call($controller, 'createFormPayload', '/form', Request::create(
+            '/form',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/x-www-form-urlencoded'],
+            'title=hello+world%26%2B%3D&count=7&enabled=false&rating=1.5&tags=red+blue&tags=green%26gold',
+        ));
+
+        self::assertSame(204, $response->getStatusCode());
+        $body = $controller->calls['createFormPayload'][0];
+        self::assertInstanceOf($this->namespace . '\\Model\\FormPayload', $body);
+        self::assertSame('hello world&+=', $body->title);
+        self::assertSame(7, $body->count);
+        self::assertFalse($body->enabled);
+        self::assertSame(1.5, $body->rating);
+        self::assertSame(['red blue', 'green&gold'], $body->tags);
+
+        try {
+            $this->call($controller, 'createFormPayload', '/form', Request::create(
+                '/form',
+                'POST',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'application/x-www-form-urlencoded'],
+                'title=hello&count=invalid&enabled=true&rating=1.5&tags=one',
+            ));
+            self::fail('Invalid typed form values should be rejected.');
+        } catch (BadRequestHttpException) {
+            self::assertTrue(true);
+        }
+    }
+
+    #[DataProvider('frameworks')]
+    public function testMultipleRawRequestMediaTypesAreSelectedFromTheIncomingContentType(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            fixture: 'multiple-request-media-types.yaml',
+            api: 'Archives',
+        );
+        $request = Request::create(
+            '/archives/archive-1?requestMediaType=query-value',
+            'PUT',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/x-tar'],
+            'archive-bytes',
+        );
+
+        self::assertSame(
+            204,
+            $this->call($controller, 'uploadArchive', '/archives/{archiveId}', $request)->getStatusCode(),
+        );
+        self::assertSame(['archive-1', 'query-value', 'archive-bytes'], $controller->calls['uploadArchive']);
+
+        $invalidRequest = Request::create(
+            '/archives/archive-1?requestMediaType=query-value',
+            'PUT',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/zip'],
+            'archive-bytes',
+        );
+        try {
+            $this->call($controller, 'uploadArchive', '/archives/{archiveId}', $invalidRequest);
+            self::fail('Undeclared request media types should be rejected.');
+        } catch (BadRequestHttpException) {
+            self::assertTrue(true);
+        }
     }
 
     #[DataProvider('frameworks')]

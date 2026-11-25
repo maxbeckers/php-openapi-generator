@@ -245,7 +245,14 @@ final class PreflightValidator
         ) {
             return;
         }
-        $groups = [];
+        $apiTags = [];
+        foreach ($spec->paths as $pathItem) {
+            foreach ($pathItem->getOperations() as $operation) {
+                $tag = $operation->tags[0] ?? 'Default';
+                $apiTags[$tag] = $tag;
+            }
+        }
+        $apiGroupNames = $naming->apiGroupNames(array_values($apiTags));
         $methods = [];
         $psr15Paths = [];
         foreach ($spec->paths as $path => $item) {
@@ -262,17 +269,14 @@ final class PreflightValidator
                 $pointer = Diagnostic::append('/paths', $path) . '/' . $method;
                 $operationRaw = $raw['paths'][$path][$method] ?? [];
                 $tag = $operation->tags[0] ?? 'Default';
-                $group = strtolower($naming->className($tag . 'Api'));
-                if (isset($groups[$group]) && $groups[$group] !== $tag) {
-                    $report('name.api-collision', $pointer, 'API tags normalize to the same PHP class: ' . $groups[$group] . ' and ' . $tag . '.', 'Rename the tags to distinct PHP identifiers.', true);
-                }
-                $groups[$group] = $tag;
+                $group = strtolower($apiGroupNames[$tag]);
                 $name = $operation->operationId !== null
                     ? lcfirst($naming->className($operation->operationId))
                     : $method . $naming->className(str_replace(['/', '{', '}'], '_', $path));
                 if ($config->generationTarget === GenerationTarget::Client && in_array(strtolower($name), [
                     '__construct', 'serializeparametervalue', 'buildquerystring', 'decodeerrorpayload',
                     'createapiexception', 'assertsuccessfulstatus', 'resolvesecurity', 'decodejsonresponse',
+                    'resolverequestmediatype',
                     'validatenativerequestpayload', 'validatenativeresponsepayload',
                     'validatesymfonyrequestpayload', 'validatesymfonyresponsepayload',
                 ], true)) {
@@ -318,11 +322,10 @@ final class PreflightValidator
                             );
                         }
                     }
-                    $paramName = $naming->propertyName($parameter->name);
-                    if (isset($params[$paramName])) {
-                        $report('name.parameter-collision', $parameterPointer, 'Parameters normalize to the same PHP variable "' . $paramName . '".', 'Use distinct parameter names.', true);
+                    if (isset($params[$parameter->in][$parameter->name])) {
+                        $report('name.parameter-collision', $parameterPointer, 'The operation declares the parameter "' . $parameter->name . '" more than once in "' . $parameter->in . '".', 'Declare each parameter name and location only once.', true);
                     }
-                    $params[$paramName] = true;
+                    $params[$parameter->in][$parameter->name] = true;
                     if ($parameter->name === '' || !in_array($parameter->in, ['path', 'query', 'header', 'cookie'], true)) {
                         $report('parameter.invalid', $parameterPointer, 'A parameter requires a name and a supported location.', 'Set name and in to path, query, header, or cookie.');
                     }
@@ -348,10 +351,11 @@ final class PreflightValidator
                     }
                 }
                 $requestContent = $operation->requestBody?->content ?? [];
+                $requestRepresentations = [];
                 foreach ($requestContent as $type => $media) {
                     $bodyPointer = $this->referencePointer($operationRaw['requestBody'] ?? [], $pointer . '/requestBody');
                     $contentPointer = Diagnostic::append($bodyPointer . '/content', $type);
-                    $unsupportedRepresentation = count($requestContent) > 1;
+                    $unsupportedRepresentation = false;
                     $normalizedType = strtolower(trim(explode(';', $type, 2)[0]));
                     if (preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $type) !== 1
                         || preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $type) === 1
@@ -365,14 +369,34 @@ final class PreflightValidator
                         );
                     }
                     $isJson = $normalizedType === 'application/json' || str_ends_with($normalizedType, '+json');
-                    $isRaw = str_starts_with($normalizedType, 'text/') || $normalizedType === 'application/octet-stream';
                     $isMultipart = $normalizedType === 'multipart/form-data';
-                    if (!$isJson && !$isRaw && !$isMultipart) {
-                        $unsupportedRepresentation = true;
-                    }
+                    $isFormUrlEncoded = $normalizedType === 'application/x-www-form-urlencoded';
+                    $isRaw = !$isJson && !$isMultipart && !$isFormUrlEncoded;
+                    $encodingKind = $isJson ? 'json'
+                        : ($isMultipart ? 'multipart' : ($isFormUrlEncoded ? 'form' : 'raw'));
                     $rawMedia = $this->nodeAt($raw, $contentPointer);
                     $rawSchema = is_array($rawMedia) && is_array($rawMedia['schema'] ?? null) ? $rawMedia['schema'] : [];
                     $resolvedSchema = $this->resolveLocalSchema($rawSchema, $raw);
+                    if ($isFormUrlEncoded) {
+                        if (!$this->supportsFormUrlEncodedSchema($rawSchema, $raw)) {
+                            $unsupportedRepresentation = true;
+                        }
+                        $encoding = is_array($rawMedia) && is_array($rawMedia['encoding'] ?? null) ? $rawMedia['encoding'] : [];
+                        foreach ($encoding as $field => $fieldEncoding) {
+                            if (!is_array($resolvedSchema['properties'][$field] ?? null)
+                                || !is_array($fieldEncoding)
+                                || array_diff(array_keys($fieldEncoding), ['style', 'explode', 'allowReserved']) !== []
+                                || (isset($fieldEncoding['style']) && $fieldEncoding['style'] !== 'form')
+                            ) {
+                                $unsupportedRepresentation = true;
+                                continue;
+                            }
+                            $property = $this->resolveLocalSchema($resolvedSchema['properties'][$field], $raw);
+                            if (($property['type'] ?? null) === 'array' && ($fieldEncoding['explode'] ?? true) !== true) {
+                                $unsupportedRepresentation = true;
+                            }
+                        }
+                    }
                     if ($isRaw && $rawSchema !== [] && ($resolvedSchema['type'] ?? null) !== 'string') {
                         $unsupportedRepresentation = true;
                     }
@@ -437,14 +461,42 @@ final class PreflightValidator
                             }
                         }
                     }
+                    $requestRepresentations[] = [
+                        'pointer' => $contentPointer,
+                        'encoding' => $encodingKind,
+                        'schema' => $rawSchema,
+                        'mediaEncoding' => $rawMedia['encoding'] ?? [],
+                        'unsupported' => $unsupportedRepresentation,
+                    ];
                     if ($unsupportedRepresentation) {
                         $report(
                             'representation.request',
                             $contentPointer,
-                            count($requestContent) > 1
-                                ? 'The operation declares multiple request representations, or this representation requires an unsupported encoding.'
-                                : 'Request content type "' . $type . '" has no generated body encoder for its schema or encoding metadata.',
-                            'Use one supported representation with a string raw body or a multipart object of scalar and binary fields.',
+                            'Request content type "' . $type . '" has no generated body encoder for its schema or encoding metadata.',
+                            'Use a string raw body, a multipart object, JSON, or a form-urlencoded object of scalar fields and scalar arrays.',
+                            true,
+                        );
+                    }
+                }
+                if (count($requestRepresentations) > 1) {
+                    $firstRepresentation = $requestRepresentations[0];
+                    $compatibleRepresentations = true;
+                    foreach ($requestRepresentations as $representation) {
+                        if ($representation['unsupported']
+                            || $representation['encoding'] !== $firstRepresentation['encoding']
+                            || $representation['schema'] !== $firstRepresentation['schema']
+                            || $representation['mediaEncoding'] !== $firstRepresentation['mediaEncoding']
+                        ) {
+                            $compatibleRepresentations = false;
+                            break;
+                        }
+                    }
+                    if (!$compatibleRepresentations) {
+                        $report(
+                            'representation.request',
+                            $this->referencePointer($operationRaw['requestBody'] ?? [], $pointer . '/requestBody'),
+                            'Multiple request media types require identical schemas and body encodings for the generated selector.',
+                            'Use equivalent supported representations or split the request into separate operations.',
                             true,
                         );
                     }
@@ -527,21 +579,28 @@ final class PreflightValidator
         $cases = [];
         $enumValues = array_filter($schema->enum ?? [], static fn (mixed $value): bool => $value !== null);
         if ($schema->enum !== null && $enumValues === []) {
-            $report('representation.enum', $pointer . '/enum', 'Generated backed enums require at least one non-null integer or string value.', 'Add a string or integer enum value.', true);
+            $report('representation.enum', $pointer . '/enum', 'Generated enums require at least one non-null integer, string, or boolean value.', 'Add a string, integer, or boolean enum value.', true);
         }
         $backingType = $enumValues !== [] ? gettype(reset($enumValues)) : null;
         foreach ($schema->enum ?? [] as $index => $value) {
             if ($value === null) {
                 continue;
             }
-            if (!is_int($value) && !is_string($value)) {
-                $report('representation.enum', $pointer . '/enum/' . $index, 'Generated backed enums require integer or string values.', 'Use a homogeneous integer or string enum.', true);
+            if (!is_int($value) && !is_string($value) && !is_bool($value)) {
+                $report('representation.enum', $pointer . '/enum/' . $index, 'Generated enums require integer, string, or boolean values.', 'Use a homogeneous integer, string, or boolean enum.', true);
+                continue;
+            }
+            if (is_bool($value)
+                && ($schema->type !== null || $schema->types !== [])
+                && !$schema->hasType('boolean')
+            ) {
+                $report('representation.enum', $pointer . '/enum/' . $index, 'Boolean enum values require a boolean schema type.', 'Declare the schema type as boolean.', true);
                 continue;
             }
             if (gettype($value) !== $backingType) {
-                $report('representation.enum', $pointer . '/enum/' . $index, 'Generated backed enums require one backing type.', 'Use a homogeneous integer or string enum.', true);
+                $report('representation.enum', $pointer . '/enum/' . $index, 'Generated enums require one value type.', 'Use a homogeneous integer, string, or boolean enum.', true);
             }
-            $case = $naming->enumCaseName((string) $value);
+            $case = is_bool($value) ? ($value ? 'TrueValue' : 'FalseValue') : $naming->enumCaseName((string) $value);
             if (isset($cases[$case])) {
                 $report('name.enum-collision', $pointer . '/enum/' . $index, 'Enum values normalize to the same case "' . $case . '".', 'Use values with distinct PHP case names.', true);
             }
@@ -849,7 +908,7 @@ final class PreflightValidator
         foreach ($leaves as $leaf) {
             $allowed = [
                 '$ref', 'allOf', ...Schema::REFERENCE_ANNOTATIONS, 'x-*',
-                'type', 'format', 'enum', 'const', 'minLength', 'maxLength', 'pattern',
+                'type', 'nullable', 'format', 'enum', 'const', 'minLength', 'maxLength', 'pattern',
                 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
                 'minItems', 'maxItems', 'uniqueItems', 'items',
             ];
@@ -1074,6 +1133,16 @@ final class PreflightValidator
             return 'unsupported';
         }
         $visited += array_fill_keys($resolvedRefs, true);
+        $hasNullableBranch = false;
+        $hasNonNullableObjectBranch = false;
+        foreach ($branches as $branch) {
+            $hasNullableBranch = $hasNullableBranch || ($branch['nullable'] ?? false) === true;
+            $hasNonNullableObjectBranch = $hasNonNullableObjectBranch
+                || (($branch['type'] ?? null) === 'object' && ($branch['nullable'] ?? false) !== true);
+        }
+        if ($hasNullableBranch && !$hasNonNullableObjectBranch) {
+            return 'unsupported';
+        }
 
         $propertySchemas = [];
         foreach ($branches as $branch) {
@@ -1144,7 +1213,7 @@ final class PreflightValidator
         foreach (array_keys($node) as $keyword) {
             if (in_array($keyword, [
                 'allOf', ...Schema::REFERENCE_ANNOTATIONS, 'x-*', 'type', 'properties', 'required',
-                'additionalProperties', 'discriminator',
+                'additionalProperties', 'discriminator', 'nullable',
             ], true) || str_starts_with((string) $keyword, 'x-')) {
                 continue;
             }
@@ -1266,6 +1335,79 @@ final class PreflightValidator
         $ref = $node['$ref'] ?? null;
 
         return is_string($ref) && str_starts_with($ref, '#/') ? rawurldecode(substr($ref, 1)) : $pointer;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $raw
+     */
+    private function supportsFormUrlEncodedSchema(array $schema, array $raw): bool
+    {
+        $schema = $this->resolveLocalSchema($schema, $raw);
+        if (
+            (($schema['type'] ?? null) !== 'object' && !isset($schema['properties']))
+            || !is_array($schema['properties'] ?? [])
+            || is_array($schema['additionalProperties'] ?? null)
+            || isset($schema['allOf'])
+            || isset($schema['oneOf'])
+            || isset($schema['anyOf'])
+        ) {
+            return false;
+        }
+
+        foreach ($schema['properties'] ?? [] as $property) {
+            if (!is_array($property)) {
+                return false;
+            }
+            $property = $this->resolveLocalSchema($property, $raw);
+            if (isset($property['allOf']) || isset($property['oneOf']) || isset($property['anyOf'])) {
+                return false;
+            }
+            if (($property['type'] ?? null) === 'array') {
+                $item = $property['items'] ?? null;
+                if (!is_array($item) || !$this->isFormScalarSchema($this->resolveLocalSchema($item, $raw), false)) {
+                    return false;
+                }
+            } elseif (!$this->isFormScalarSchema($property, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     */
+    private function isFormScalarSchema(array $schema, bool $nullable): bool
+    {
+        if (isset($schema['allOf']) || isset($schema['oneOf']) || isset($schema['anyOf'])
+            || ($schema['format'] ?? null) === 'binary'
+        ) {
+            return false;
+        }
+
+        $type = $schema['type'] ?? null;
+        if (is_array($type)) {
+            $types = array_values(array_unique(array_diff($type, ['null'])));
+            if (($nullable && count($types) > 1) || (!$nullable && (count($types) !== 1 || in_array('null', $type, true)))) {
+                return false;
+            }
+            $type = $types[0] ?? null;
+        }
+        if (!in_array($type, ['string', 'integer', 'number', 'boolean'], true)
+            && !($type === null && is_array($schema['enum'] ?? null))
+        ) {
+            return false;
+        }
+
+        foreach ($schema['enum'] ?? [] as $value) {
+            if (!is_string($value) && !is_int($value) && !is_float($value) && !is_bool($value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

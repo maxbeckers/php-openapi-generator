@@ -1,0 +1,32 @@
+openapi: 3.0.3
+info:
+  title: Object allOf intersections
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    NullableBase:
+      type: object
+      nullable: true
+      required: [id]
+      properties:
+        id:
+          type: string
+          minLength: 2
+        shared:
+          type: string
+          nullable: false
+          minLength: 2
+          maxLength: 12
+    Combined:
+      allOf:
+        - $ref: '#/components/schemas/NullableBase'
+        - type: object
+          required: [name]
+          properties:
+            shared:
+              type: string
+              nullable: false
+              maxLength: 6
+            name:
+              type: string

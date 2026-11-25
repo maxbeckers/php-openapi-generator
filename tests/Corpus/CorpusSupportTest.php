@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Tests\Corpus;
 
+use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
+use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
+use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\YamlParser\YamlParser;
@@ -101,9 +105,234 @@ final class CorpusSupportTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
+    public function testCommandOutputIsPreservedWhenRedirected(): void
+    {
+        file_put_contents($this->file, "<?php\n");
+        $stdout = tmpfile();
+        $stderr = tmpfile();
+        self::assertIsResource($stdout);
+        self::assertIsResource($stderr);
+
+        $script = 'require ' . var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true) . ';'
+            . 'for ($i = 0; $i < 20; $i++) {'
+            . ' \MaxBeckers\OpenApiGenerator\Tests\Corpus\CorpusSupport::run('
+            . '[PHP_BINARY, "-l", ' . var_export($this->file, true) . '], "label " . $i);'
+            . '}'
+            . 'try { \MaxBeckers\OpenApiGenerator\Tests\Corpus\CorpusSupport::run('
+            . '[PHP_BINARY, "-r", \'fwrite(STDOUT, str_repeat("o", 100000)); fwrite(STDERR, str_repeat("e", 100000)); exit(7);\'],'
+            . '"failing command"); }'
+            . 'catch (\RuntimeException $exception) { fwrite(STDERR, $exception->getMessage()); }';
+
+        try {
+            $process = proc_open([PHP_BINARY, '-r', $script], [STDIN, $stdout, $stderr], $pipes);
+            self::assertIsResource($process);
+            self::assertSame(0, proc_close($process));
+            rewind($stdout);
+            rewind($stderr);
+
+            $expected = '';
+            for ($i = 0; $i < 20; $i++) {
+                $expected .= "label {$i}\nNo syntax errors detected in {$this->file}\n";
+            }
+            $expected .= "failing command\n" . str_repeat('o', 100000);
+            self::assertSame($expected, stream_get_contents($stdout));
+            self::assertSame(
+                str_repeat('e', 100000) . 'failing command failed with exit code 7.',
+                stream_get_contents($stderr),
+            );
+        } finally {
+            fclose($stdout);
+            fclose($stderr);
+        }
+    }
+
+    public function testFullCorpusCheckGeneratesAndAnalysesFiles(): void
+    {
+        $directory = $this->file . '-generated';
+        $root = dirname(__DIR__, 2);
+        file_put_contents($this->file, json_encode([
+            'openapi' => '3.0.3',
+            'info' => ['title' => 'Corpus check', 'version' => '1.0'],
+            'paths' => (object) [],
+            'components' => ['schemas' => [
+                'Example' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]],
+            ]],
+        ], JSON_THROW_ON_ERROR));
+        $config = new GeneratorConfig();
+        $config->specFile = $this->file;
+        $config->outputDir = $directory;
+        $config->phpVersion = '8.2';
+        $service = new OpenApiService(new OpenApiLoader(), new FileWriter());
+
+        try {
+            $diagnostics = CorpusSupport::generateAndCheck($service, $config, $root);
+            self::assertFalse($diagnostics->hasErrors());
+            self::assertFileExists($directory . '/.openapi-generator-files.json');
+            file_put_contents($directory . '/invalid.php', '<?php function broken( {');
+            try {
+                CorpusSupport::checkGeneratedCorpus($directory, $root);
+                self::fail('Invalid generated PHP must fail the syntax check.');
+            } catch (\RuntimeException $exception) {
+                self::assertStringContainsString('PHP syntax: invalid.php failed', $exception->getMessage());
+            }
+            file_put_contents($directory . '/invalid.php', '<?php function wrongReturn(): int { return "string"; }');
+            try {
+                CorpusSupport::checkGeneratedCorpus($directory, $root);
+                self::fail('PHPStan errors in generated PHP must fail the check.');
+            } catch (\RuntimeException $exception) {
+                self::assertStringContainsString('PHPStan level 8:', $exception->getMessage());
+                self::assertStringContainsString('failed with exit code', $exception->getMessage());
+            }
+        } finally {
+            if (is_dir($directory)) {
+                $iterator = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+                    \RecursiveIteratorIterator::CHILD_FIRST,
+                );
+                foreach ($iterator as $item) {
+                    $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+                }
+                rmdir($directory);
+            }
+        }
+    }
+
+    public function testApisGuruSelectionIsBoundedAndOnlyIncludesOpenApiThree(): void
+    {
+        $catalog = [];
+        $ids = [
+            '1password.com:events',
+            'abstractapi.com:geolocation',
+            'nasa.gov:apod',
+            'ip2location.io',
+            'exchangerate-api.com',
+            'docker.com:dvp',
+            'interzoid.com:getweathercity',
+            'visualcrossing.com:weather',
+            'slack.com',
+            'twilio.com:twilio_accounts_v1',
+        ];
+        foreach ($ids as $id) {
+            $catalog[$id] = [
+                'preferred' => '1.0',
+                'versions' => [
+                    '1.0' => [
+                        'openapiVer' => '3.0.1',
+                        'info' => ['title' => $id],
+                        'swaggerUrl' => 'https://api.apis.guru/v2/specs/' . rawurlencode($id) . '/openapi.json',
+                    ],
+                ],
+            ];
+        }
+
+        $selected = CorpusSupport::selectApisGuruSpecs($catalog, [0, 3, 5]);
+
+        self::assertSame([
+            '1password.com:events',
+            'ip2location.io',
+            'docker.com:dvp',
+        ], array_column($selected, 'id'));
+        self::assertSame([0, 3, 5], CorpusSupport::parseApisGuruSelection('0,3,5'));
+        self::assertSame([0, 1], CorpusSupport::parseApisGuruSelection('2'));
+        self::assertSame(range(0, 9), CorpusSupport::parseApisGuruSelection('10'));
+        self::assertCount(
+            10,
+            CorpusSupport::selectApisGuruSpecs($catalog, CorpusSupport::parseApisGuruSelection('10')),
+        );
+        self::assertCount(3, $selected);
+        foreach ($selected as $specification) {
+            self::assertStringStartsWith('3.', $specification['openapiVersion']);
+            self::assertNotEmpty($specification['focus']);
+        }
+    }
+
+    public function testApisGuruSelectionRejectsAnUnboundedLimit(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('must be between 1 and 10');
+
+        CorpusSupport::parseApisGuruSelection('11');
+    }
+
+    public function testApisGuruSelectionRejectsRepeatedAndOutOfRangeIndexes(): void
+    {
+        try {
+            CorpusSupport::parseApisGuruSelection('1,1');
+            self::fail('Repeated indexes should be rejected.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('unique', $exception->getMessage());
+        }
+
+        try {
+            CorpusSupport::parseApisGuruSelection('0,10');
+            self::fail('Index 10 is outside the zero-based pool.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('indexes range from 0 to 9', $exception->getMessage());
+        }
+    }
+
+    public function testApisGuruSelectionRejectsMissingSpecifications(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('missing the selected API');
+
+        CorpusSupport::selectApisGuruSpecs([], [0]);
+    }
+
+    public function testApisGuruSelectionRejectsOpenApiTwoSpecifications(): void
+    {
+        $catalog = [
+            '1password.com:events' => [
+                'preferred' => '1.0',
+                'versions' => [
+                    '1.0' => [
+                        'openapiVer' => '2.0',
+                        'info' => ['title' => '1Password Events'],
+                        'swaggerUrl' => 'https://api.apis.guru/v2/specs/1password.com/events/1.0/openapi.json',
+                    ],
+                ],
+            ],
+        ];
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('not OpenAPI 3.x');
+
+        CorpusSupport::selectApisGuruSpecs($catalog, [0]);
+    }
+
+    public function testManualCorpusCommandsDoNotChangePinnedWorkflow(): void
+    {
+        $composer = json_decode(CorpusSupport::readFile(dirname(__DIR__, 2) . '/composer.json'), true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame('@php -d xdebug.mode=off tests/Corpus/run.php upstream', $composer['scripts']['check-corpus-upstream']);
+        self::assertSame(
+            '@php -d memory_limit=2G -d xdebug.mode=off tests/Corpus/run.php apis-guru',
+            $composer['scripts']['check-corpus-apis-guru'],
+        );
+        self::assertSame(
+            [
+                'Composer\\Config::disableProcessTimeout',
+                '@php -d memory_limit=2G -d xdebug.mode=off tests/Corpus/run.php apis-guru-all',
+            ],
+            $composer['scripts']['check-corpus-apis-guru-all'],
+        );
+        self::assertSame(
+            [
+                'Composer\\Config::disableProcessTimeout',
+                '@php -d memory_limit=2G -d xdebug.mode=off tests/Corpus/run.php apis-guru-full',
+            ],
+            $composer['scripts']['check-corpus-apis-guru-full'],
+        );
+        $workflow = (new YamlParser())->parsePlainArray(CorpusSupport::readFile(
+            dirname(__DIR__, 2) . '/.github/workflows/corpus.yml',
+        ));
+        self::assertSame(['workflow_dispatch'], array_keys($workflow['on']));
+        self::assertNotContains('composer check-corpus-apis-guru-all', array_column($workflow['jobs']['corpus']['steps'], 'run'));
+    }
+
     public function testManifestUsesPinnedRedistributableInputsWithExplicitExpectations(): void
     {
-        $manifest = json_decode(file_get_contents(__DIR__ . '/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+        $manifest = json_decode(CorpusSupport::readFile(__DIR__ . '/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame(['github', 'openai', 'adyen'], array_keys($manifest));
         foreach ($manifest as $id => $entry) {
             self::assertMatchesRegularExpression('/^[a-f0-9]{40}$/', $entry['revision']);
@@ -117,7 +346,7 @@ final class CorpusSupportTest extends TestCase
             if ($entry['support'] === 'unsupported') {
                 $expectedFile = __DIR__ . '/expected/' . $id . '.json';
                 self::assertFileExists($expectedFile);
-                $rows = json_decode(file_get_contents($expectedFile), true, 512, JSON_THROW_ON_ERROR);
+                $rows = json_decode(CorpusSupport::readFile($expectedFile), true, 512, JSON_THROW_ON_ERROR);
                 self::assertNotEmpty($rows);
                 $snapshots = array_is_list($rows) ? ['server-contracts' => $rows] : $rows;
                 foreach ($snapshots as $snapshot) {
@@ -132,7 +361,7 @@ final class CorpusSupportTest extends TestCase
 
     public function testWorkflowDoesNotAddDownloadsToOrdinaryBuilds(): void
     {
-        $workflow = (new YamlParser())->parsePlainArray(file_get_contents(
+        $workflow = (new YamlParser())->parsePlainArray(CorpusSupport::readFile(
             dirname(__DIR__, 2) . '/.github/workflows/corpus.yml',
         ));
 
@@ -146,7 +375,7 @@ final class CorpusSupportTest extends TestCase
 
     public function testLongCorpusRunsDisableOnlyTheirOwnComposerTimeout(): void
     {
-        $composer = json_decode(file_get_contents(dirname(__DIR__, 2) . '/composer.json'), true, 512, JSON_THROW_ON_ERROR);
+        $composer = json_decode(CorpusSupport::readFile(dirname(__DIR__, 2) . '/composer.json'), true, 512, JSON_THROW_ON_ERROR);
 
         self::assertSame('Composer\\Config::disableProcessTimeout', $composer['scripts']['check-corpus'][0]);
         self::assertSame('Composer\\Config::disableProcessTimeout', $composer['scripts']['corpus:download'][0]);

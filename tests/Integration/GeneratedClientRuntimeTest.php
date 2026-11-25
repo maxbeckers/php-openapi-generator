@@ -69,6 +69,72 @@ final class GeneratedClientRuntimeTest extends TestCase
         }
     }
 
+    public function testNormalizedApiTagCollisionsGenerateDistinctClientClasses(): void
+    {
+        $adapter = HttpClientAdapter::Guzzle;
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'api-tag-name-collisions.yaml');
+        $clientFiles = [];
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->generatedCodeOutputDir, \FilesystemIterator::SKIP_DOTS),
+        );
+        foreach ($files as $file) {
+            if ($file->isFile()
+                && str_ends_with($file->getFilename(), 'Client.php')
+                && !str_ends_with($file->getFilename(), 'ClientInterface.php')
+            ) {
+                $clientFiles[] = $file->getPathname();
+            }
+        }
+        self::assertCount(2, $clientFiles);
+
+        foreach ($clientFiles as $clientFile) {
+            $clientClass = $this->namespace . '\\Api\\' . basename($clientFile, '.php');
+            self::assertInstanceOf(
+                $clientClass,
+                new $clientClass($this->guzzleClient(), self::BASE_URL),
+            );
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testMultipleRequestMediaTypesRequireAndUseAnExplicitSelection(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'multiple-request-media-types.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Archives');
+        $this->queueResponse(204, [], '');
+
+        $client->uploadArchive('Application/X-Tar; charset=binary', 'archive-1', 'query-value', 'archive-bytes');
+
+        self::assertSame('PUT', $this->requests[0]['method']);
+        self::assertSame(
+            'https://api.example.test/v1/archives/archive-1?requestMediaType=query-value',
+            $this->requests[0]['url'],
+        );
+        self::assertSame('application/x-tar', $this->requests[0]['headers']['content-type']);
+        self::assertSame('archive-bytes', $this->requests[0]['body']);
+
+        try {
+            $client->uploadArchive('application/zip', 'archive-1', 'query-value', 'archive-bytes');
+            self::fail('Undeclared request media types should be rejected.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('application/zip', $exception->getMessage());
+        }
+        self::assertCount(1, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testArrayRequestBodyIsDocumentedInClientAndInterface(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'array-request-body.yaml');
+        foreach (['RecordsApiClient.php', 'RecordsApiClientInterface.php'] as $file) {
+            $source = file_get_contents($this->generatedCodeOutputDir . DIRECTORY_SEPARATOR . 'Api' . DIRECTORY_SEPARATOR . $file);
+            self::assertIsString($source);
+            self::assertStringContainsString('@param array<array-key, mixed>|null $body', $source);
+            self::assertStringContainsString('function createUnconstrained(mixed $filter, mixed $body)', $source);
+        }
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
     #[DataProvider('adapters')]
     public function testOpenApi32QueryMethodSendsBody(HttpClientAdapter $adapter): void
     {
@@ -151,6 +217,42 @@ final class GeneratedClientRuntimeTest extends TestCase
             . '&query=https://example.test/a' . $questionMark . 'b&c=d%23frag',
             $this->requests[0]['url'],
         );
+    }
+
+    #[DataProvider('adapters')]
+    public function testSameWireParameterNameInDifferentLocationsGetsUniqueArguments(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'parameter-name-collisions.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Lists');
+        $this->queueResponse(204, [], '');
+
+        $client->getList(listIdPath: 'path-1', listIdQuery: 'query-1');
+
+        self::assertSame(
+            'https://api.example.test/v1/lists/path-1?list_id=query-1',
+            $this->requests[0]['url'],
+        );
+    }
+
+    #[DataProvider('adapters')]
+    public function testBooleanEnumParametersSerializeBooleanWireValues(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'boolean-enums.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Flags');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+
+        $client->getFlag(
+            disabled: ($this->model('Disabled'))::FalseValue,
+            state: ($this->model('SwitchState'))::FalseValue,
+        );
+        $client->getFlag(
+            disabled: ($this->model('Disabled'))::FalseValue,
+            state: ($this->model('SwitchState'))::TrueValue,
+        );
+
+        self::assertSame('https://api.example.test/v1/flags/false?state=false', $this->requests[0]['url']);
+        self::assertSame('https://api.example.test/v1/flags/false?state=true', $this->requests[1]['url']);
     }
 
     #[DataProvider('adapters')]
@@ -302,6 +404,32 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertStringContainsString("Content-Disposition: form-data; name=\"labels\"\r\nContent-Type: text/plain\r\n\r\nprivate\r\n", $request['body']);
         self::assertStringNotContainsString('name="note"', $request['body']);
         self::assertStringEndsWith('--' . explode('=', $request['headers']['content-type'])[1] . "--\r\n", $request['body']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testUrlEncodedRequestBodiesSerializeScalarsAndRepeatedArrays(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'request-representations.yaml');
+        $client = $this->instantiateClient($adapter);
+        $this->queueResponse(204, [], '');
+
+        $payload = ($this->model('FormPayload'))::fromArray([
+            'title' => 'hello world&+=',
+            'count' => 7,
+            'enabled' => false,
+            'rating' => 1.5,
+            'tags' => ['red blue', 'green&gold'],
+            'note' => null,
+        ]);
+        $client->createFormPayload($payload);
+
+        self::assertSame('POST', $this->requests[0]['method']);
+        self::assertSame('https://api.example.test/v1/form', $this->requests[0]['url']);
+        self::assertSame('application/x-www-form-urlencoded', $this->requests[0]['headers']['content-type'] ?? null);
+        self::assertSame(
+            'title=hello+world%26%2B%3D&count=7&enabled=false&rating=1.5&tags=red+blue&tags=green%26gold',
+            $this->requests[0]['body'],
+        );
     }
 
     #[DataProvider('adapters')]
@@ -817,7 +945,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         return match ($adapter) {
             HttpClientAdapter::SymfonyHttpClient => new $clientClass($this->symfonyClient(), self::BASE_URL, ...$extra),
             HttpClientAdapter::Guzzle => new $clientClass($this->guzzleClient(), self::BASE_URL, ...$extra),
-            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union', 'Presence'], true)
+            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union', 'Presence', 'Archives'], true)
                 ? new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), new HttpFactory(), ...$extra)
                 : new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), ...$extra),
         };

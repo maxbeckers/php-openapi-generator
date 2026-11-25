@@ -39,7 +39,7 @@ jobs:
         run: composer install --prefer-dist --no-progress
 
       - name: Run test suite
-        run: composer test-fast
+        run: composer test
 
       - name: Check generated code
         run: composer check-generated

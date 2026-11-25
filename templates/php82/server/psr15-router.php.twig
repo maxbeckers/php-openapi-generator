@@ -7,6 +7,7 @@
 {% set hasJsonBodies = false %}
 {% set hasRawBodies = false %}
 {% set hasMultipartBodies = false %}
+{% set hasFormBodies = false %}
 {% set hasEnumBodies = false %}
 {% set hasPathParams = routes|filter(route => route.names is not empty)|length > 0 %}
 {% for group in groups %}
@@ -18,6 +19,7 @@
 {% set hasJsonBodies = hasJsonBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'json') %}
 {% set hasRawBodies = hasRawBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'raw') %}
 {% set hasMultipartBodies = hasMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'multipart') %}
+{% set hasFormBodies = hasFormBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'form') %}
 {% set hasEnumBodies = hasEnumBodies or op.requestBodyIsEnum %}
 {% endfor %}
 {% endfor %}

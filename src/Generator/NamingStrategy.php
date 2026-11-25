@@ -158,6 +158,32 @@ class NamingStrategy
         return $this->makeUniqueNames($candidates, false, [], $overrides);
     }
 
+    /**
+     * Resolve generated API group class names together so normalized tag
+     * collisions remain distinct without changing names for non-colliding tags.
+     *
+     * @param list<string> $tags
+     *
+     * @return array<array-key, string> tag => generated class name
+     */
+    public function apiGroupNames(array $tags): array
+    {
+        $candidates = [];
+        $alternatives = [];
+        foreach (array_unique($tags) as $tag) {
+            $candidate = $this->className($tag . 'Api');
+            $candidates[$tag] = $candidate;
+            $letters = preg_replace('/[^a-zA-Z]/', '', $tag) ?? '';
+            if ($letters !== '') {
+                $case = strtolower($letters) === $letters ? 'Lowercase'
+                    : (strtoupper($letters) === $letters ? 'Uppercase' : 'MixedCase');
+                $alternatives[$tag] = [$candidate . $case, ...$this->readableAlternatives($tag, $candidate, true)];
+            }
+        }
+
+        return $this->makeUniqueNames($candidates, true, $alternatives);
+    }
+
     public function validateOverride(mixed $name, bool $className): string
     {
         if (!is_string($name) || preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/D', $name) !== 1

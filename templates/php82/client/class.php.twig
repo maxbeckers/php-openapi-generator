@@ -4,6 +4,8 @@
 {% set hasParameterValues = group.operations|filter(op => op.allParams() is not empty)|length > 0 %}
 {% set hasRequestBodies = group.operations|filter(op => op.requestBodyType is not null)|length > 0 %}
 {% set hasEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['raw', 'multipart'])|length > 0 %}
+{% set hasFormEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'form')|length > 0 %}
+{% set hasMultipleRequestMediaTypes = group.operations|filter(op => op.requestBodyContentTypes|length > 1)|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.returnType != 'void')|length > 0 %}
 {% set needsClientPayloadValidation = (config.validateClientRequest and hasParameterValues) or (config.validateClientResponse and hasResponsePayloads) %}
 {% set needsClientRequestValidation = config.validateClientRequest and hasRequestBodies %}
@@ -71,11 +73,16 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                 } else {
                     if ($item instanceof \BackedEnum) {
                         $item = $item->value;
+                    } elseif (is_object($item) && method_exists($item, 'toArray')) {
+                        $item = $item->toArray();
                     } elseif ($item instanceof \DateTimeInterface) {
                         $item = $item->format(\DateTimeInterface::ATOM);
                     }
                     if (!is_scalar($item)) {
                         throw new \InvalidArgumentException(sprintf('Multipart field "%s" must contain scalar values.', $fieldName));
+                    }
+                    if (is_bool($item)) {
+                        $item = $item ? 'true' : 'false';
                     }
                     $contents = (string) $item;
                 }
@@ -100,12 +107,76 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     }
 
 {% endif %}
+{% if hasFormEncodedRequestBodies %}
+    /**
+     * @param array<array-key, mixed> $fields
+     * @param array<string, array{type: string, array: bool}> $metadata
+     */
+    private function encodeUrlEncodedRequestBody(array $fields, array $metadata): string
+    {
+        $pairs = [];
+        foreach ($fields as $name => $value) {
+            if ($value === null) {
+                continue;
+            }
+            if (is_object($value) && method_exists($value, 'toArray')) {
+                $value = $value->toArray();
+            }
+
+            $fieldName = (string) $name;
+            $fieldMetadata = $metadata[$fieldName] ?? ['type' => 'string', 'array' => false];
+            if ($fieldMetadata['array']) {
+                if (!is_array($value) || !array_is_list($value)) {
+                    throw new \InvalidArgumentException(sprintf('Form field "%s" must be a list.', $fieldName));
+                }
+                $values = $value;
+            } else {
+                if (is_array($value)) {
+                    throw new \InvalidArgumentException(sprintf('Form field "%s" must be scalar.', $fieldName));
+                }
+                $values = [$value];
+            }
+
+            foreach ($values as $item) {
+                if ($item === null) {
+                    throw new \InvalidArgumentException(sprintf('Form field "%s" cannot contain null values.', $fieldName));
+                }
+                $pairs[] = urlencode($fieldName) . '=' . urlencode($this->serializeParameterValue($item));
+            }
+        }
+
+        return implode('&', $pairs);
+    }
+
+{% endif %}
 {% set hasQueryParameters = group.operations|filter(op => op.queryParams is not empty)|length > 0 or 'apiKey:query' in securityKinds %}
-{% if hasQueryParameters or group.operations|filter(op => op.headerParams is not empty or op.cookieParams is not empty)|length > 0 %}
+{% if hasMultipleRequestMediaTypes %}
+    /** @param list<string> $allowed */
+    private function resolveRequestMediaType(string $requested, array $allowed): string
+    {
+        $requestedMediaType = strtolower(trim(explode(';', $requested, 2)[0]));
+        foreach ($allowed as $contentType) {
+            $declaredMediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            if ($requestedMediaType === $declaredMediaType) {
+                return $contentType;
+            }
+        }
+
+        throw new \InvalidArgumentException(sprintf(
+            'Unsupported request media type "%s". Expected one of: %s.',
+            $requested,
+            implode(', ', $allowed),
+        ));
+    }
+
+{% endif %}
+{% if hasQueryParameters or hasFormEncodedRequestBodies or group.operations|filter(op => op.headerParams is not empty or op.cookieParams is not empty)|length > 0 %}
     private function serializeParameterValue(mixed $value): string
     {
         if ($value instanceof \BackedEnum) {
             $value = $value->value;
+        } elseif (is_object($value) && method_exists($value, 'toArray')) {
+            $value = $value->toArray();
         }
 
         if (is_bool($value)) {
@@ -472,9 +543,12 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% endif %}
 {% for op in group.operations %}
 
-{{ operation.renderDocblock(op, '    ', false, config.typedResponses) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
+{{ operation.renderDocblock(op, '    ', true, config.typedResponses, true) }}{% set signature = operation.renderSignature(op, config.typedResponses, true)|trim("\n\r") %}
     {{ signature }}
     {
+{% if op.requestBodyContentTypes|length > 1 %}
+        ${{ op.requestMediaTypeParameterName }} = $this->resolveRequestMediaType(${{ op.requestMediaTypeParameterName }}, {{ op.requestBodyContentTypes|php_export|raw }});
+{% endif %}
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateClientRequest %}
 {% for p in op.allParams() %}
         $this->validateNativePayload(${{ p.name }});
@@ -516,7 +590,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% set hasCookies = op.cookieParams is not empty or hasSecurityCookies %}
 {% set hasHeaders = op.headerParams is not empty or hasCookies or isSecured or op.responseAcceptHeader() != '' %}
 {% if op.headerParams is not empty %}
-        $headers = array_filter([
+        $headers = {% if op.headerParams|filter(p => not p.required)|length > 0 %}array_filter({% endif %}[
 {% for p in op.headerParams %}
 {% if p.isArray() %}
 {% set serialized = "implode(',', array_map(fn($value) => $this->serializeParameterValue($value), $" ~ p.name ~ "))" %}
@@ -529,7 +603,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             '{{ p.wireName }}' => ${{ p.name }} === null ? null : {{ serialized }},
 {% endif %}
 {% endfor %}
-        ], static fn($value) => $value !== null);
+        ]{% if op.headerParams|filter(p => not p.required)|length > 0 %}, static fn($value) => $value !== null){% endif %};
 {% if isSecured %}
         $headers = array_merge($headers, $security['headers']);
 {% endif %}

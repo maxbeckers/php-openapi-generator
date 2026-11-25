@@ -48,6 +48,19 @@ paths:
       responses:
         '204':
           description: Uploaded
+  /form:
+    post:
+      operationId: createFormPayload
+      tags: [Widgets]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FormPayload'
+      responses:
+        '204':
+          description: Submitted
 components:
   schemas:
     MultipartUpload:
@@ -60,6 +73,24 @@ components:
         purpose:
           type: string
         labels:
+          type: array
+          items:
+            type: string
+        note:
+          type: string
+    FormPayload:
+      type: object
+      required: [title, count, enabled, rating, tags]
+      properties:
+        title:
+          type: string
+        count:
+          type: integer
+        enabled:
+          type: boolean
+        rating:
+          type: number
+        tags:
           type: array
           items:
             type: string

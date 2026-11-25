@@ -25,8 +25,11 @@ readonly class OperationContext
      * @param string|null         $requestBodyType FQCN or scalar type string, null if no body
      * @param bool                $requestBodyRequired
      * @param string|null         $requestBodyContentType
-     * @param string              $requestBodyEncoding json, raw, or multipart
+     * @param list<string>        $requestBodyContentTypes
+     * @param string              $requestMediaTypeParameterName
+     * @param string              $requestBodyEncoding json, raw, multipart, or form
      * @param array<string, array{binary: bool, contentType: string|null}> $requestBodyMultipartFields
+     * @param array<string, array{type: string, array: bool}> $requestBodyFormFields
      * @param string              $returnType   PHP return type (e.g. 'PetDto', 'PetDto[]', 'void')
      * @param bool                $returnsArray Whether the primary return type is an array of models
      * @param string|null         $summary
@@ -69,9 +72,12 @@ readonly class OperationContext
         public ?array $security = null,
         public bool $returnsEnum = false,
         public ?string $requestBodyContentType = null,
+        public array $requestBodyContentTypes = [],
+        public string $requestMediaTypeParameterName = 'requestMediaType',
         public string $requestBodyEncoding = 'json',
         public array $requestBodyMultipartFields = [],
         public bool $requestBodyIsEnum = false,
+        public array $requestBodyFormFields = [],
     ) {
     }
 
@@ -347,7 +353,7 @@ readonly class OperationContext
         }, explode('|', $this->requestBodyType));
         $type = implode('|', array_values(array_unique($types)));
 
-        if ($this->requestBodyRequired) {
+        if ($this->requestBodyRequired || $type === 'mixed' || $type === 'null' || in_array('null', $types, true)) {
             return $type;
         }
 

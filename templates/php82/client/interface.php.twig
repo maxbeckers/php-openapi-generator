@@ -17,7 +17,7 @@ namespace {{ group.namespace }};
 interface {{ group.className }}ClientInterface
 {
 {% for op in group.operations %}
-{{ operation.renderDocblock(op, '    ', false, config.typedResponses) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
+{{ operation.renderDocblock(op, '    ', true, config.typedResponses, true) }}{% set signature = operation.renderSignature(op, config.typedResponses, true)|trim("\n\r") %}
     {{ signature }};
 {% endfor %}
 }

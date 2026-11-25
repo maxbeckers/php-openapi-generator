@@ -83,6 +83,21 @@ class NamingStrategyTest extends TestCase
         self::assertCount(3, array_unique(array_map('strtolower', $resolved)));
     }
 
+    public function testApiGroupNameCollisionsAreResolvedWithoutChangingUniqueNames(): void
+    {
+        $naming = $this->makeNaming(PropertyNaming::CamelCase);
+        $tags = ['Widgets', 'segmenting contacts', 'Segmenting Contacts'];
+        $resolved = $naming->apiGroupNames($tags);
+        $reversed = $naming->apiGroupNames(array_reverse($tags));
+        ksort($resolved);
+        ksort($reversed);
+
+        self::assertSame($resolved, $reversed);
+        self::assertSame('WidgetsApi', $resolved['Widgets']);
+        self::assertNotSame($resolved['segmenting contacts'], $resolved['Segmenting Contacts']);
+        self::assertCount(3, array_unique(array_map('strtolower', $resolved)));
+    }
+
     public function testPropertyCollisionNamesAreStableForEveryNamingMode(): void
     {
         foreach (PropertyNaming::cases() as $mode) {

@@ -21,9 +21,27 @@ paths:
       requestBody:
         required: true
         content:
+          application/xml:
+            schema:
+              type: object
+      responses:
+        "204":
+          description: Uploaded
+  /upload/form-nested:
+    post:
+      operationId: uploadNestedForm
+      requestBody:
+        required: true
+        content:
           application/x-www-form-urlencoded:
             schema:
               type: object
+              properties:
+                options:
+                  type: object
+                  properties:
+                    enabled:
+                      type: boolean
       responses:
         "204":
           description: Uploaded

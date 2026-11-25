@@ -44,6 +44,14 @@ readonly class OperationContextBuilder
         $securitySchemes = $isClient && $this->config->generateSecuritySchemes
             ? $this->buildSecuritySchemes($spec->components)
             : [];
+        $apiTags = [];
+        foreach ($spec->paths as $pathItem) {
+            foreach ($pathItem->getOperations() as $operation) {
+                $tag = $operation->tags[0] ?? 'Default';
+                $apiTags[$tag] = $tag;
+            }
+        }
+        $apiGroupNames = $this->naming->apiGroupNames(array_values($apiTags));
 
         foreach ($spec->paths as $path => $pathItem) {
             foreach ($pathItem->getOperations() as $httpMethod => $operation) {
@@ -74,7 +82,7 @@ readonly class OperationContextBuilder
         $result = [];
 
         foreach ($groups as $tag => $operations) {
-            $className = $this->naming->className($tag . 'Api');
+            $className = $apiGroupNames[$tag];
             $imports = new ImportManager($apiNamespace);
             $interfaceImports = new ImportManager($apiNamespace);
             $groupSchemes = [];
@@ -263,7 +271,13 @@ readonly class OperationContextBuilder
                 : '$' . $this->naming->propertyName($parameterName);
             $needsCast = true;
             if ($pathParam !== null && $pathParam->shortValueType() !== null && !$pathParam->isArray()) {
-                $valueExpression .= '->value';
+                $valueExpression .= $pathParam->isBooleanEnum
+                    ? "->toArray() ? 'true' : 'false'"
+                    : '->value';
+                if ($pathParam->isBooleanEnum) {
+                    $valueExpression = '(' . $valueExpression . ')';
+                    $needsCast = false;
+                }
             } elseif ($pathParam !== null && $pathParam->valueType === 'bool' && !$pathParam->isArray()) {
                 $valueExpression = '(' . $valueExpression . " ? 'true' : 'false')";
                 $needsCast = false;
@@ -276,10 +290,19 @@ readonly class OperationContextBuilder
             }
         }
 
-        [$requestBodyType, $requestBodyRequired, $requestBodyContentType, $requestBodyEncoding, $requestBodyMultipartFields] = $this->resolveRequestBody(
+        [$requestBodyType, $requestBodyRequired, $requestBodyContentType, $requestBodyContentTypes, $requestBodyEncoding, $requestBodyMultipartFields, $requestBodyFormFields] = $this->resolveRequestBody(
             $operation,
             $components,
         );
+        $requestMediaTypeParameterName = 'requestMediaType';
+        $parameterNames = array_map(
+            static fn (ParameterContext $parameter): string => $parameter->name,
+            [...$pathParams, ...$queryParams, ...$headerParams, ...$cookieParams],
+        );
+        $suffix = 2;
+        while (in_array($requestMediaTypeParameterName, $parameterNames, true)) {
+            $requestMediaTypeParameterName = 'requestMediaType' . $suffix++;
+        }
 
         [$returnType, $returnsArray, $successCodes, $errorCodes, $successResponses, $returnTypes, $returnsNullable, $errorResponses] = $this->resolveReturnType(
             $operation,
@@ -313,9 +336,12 @@ readonly class OperationContextBuilder
             security: $security,
             returnsEnum: $this->isEnumType($returnType, $components),
             requestBodyContentType: $requestBodyContentType,
+            requestBodyContentTypes: $requestBodyContentTypes,
+            requestMediaTypeParameterName: $requestMediaTypeParameterName,
             requestBodyEncoding: $requestBodyEncoding,
             requestBodyMultipartFields: $requestBodyMultipartFields,
             requestBodyIsEnum: $requestBodyType !== null && $this->isEnumType(str_ends_with($requestBodyType, '[]') ? substr($requestBodyType, 0, -2) : $requestBodyType, $components),
+            requestBodyFormFields: $requestBodyFormFields,
         );
     }
 
@@ -389,8 +415,36 @@ readonly class OperationContextBuilder
         $query = [];
         $header = [];
         $cookie = [];
+        $baseNames = [];
+        $nameCounts = [];
 
-        foreach ($parameters as $param) {
+        foreach ($parameters as $index => $param) {
+            $baseNames[$index] = lcfirst($this->naming->className($param->name));
+            $nameCounts[$baseNames[$index]] = ($nameCounts[$baseNames[$index]] ?? 0) + 1;
+        }
+
+        $usedNames = [];
+        foreach ($nameCounts as $name => $count) {
+            if ($count === 1) {
+                $usedNames[$name] = true;
+            }
+        }
+        $parameterNames = [];
+
+        foreach ($parameters as $index => $param) {
+            $baseName = $baseNames[$index];
+            $name = $baseName;
+            if ($nameCounts[$baseName] > 1) {
+                $location = ucfirst($param->in);
+                $name = $baseName . $location;
+                $suffix = 2;
+                while (isset($usedNames[$name])) {
+                    $name = $baseName . $location . $suffix++;
+                }
+            }
+            $usedNames[$name] = true;
+            $parameterNames[$index] = $name;
+
             $phpType = $param->schema !== null
                 ? $this->schemaToPhpType($param->schema, $components)
                 : 'string';
@@ -413,10 +467,12 @@ readonly class OperationContextBuilder
                 $phpType = 'array';
             }
 
-            if ((!$param->required || ($param->schema !== null && $this->isNullableSchema($param->schema, $components)))
-                && !str_starts_with($phpType, '?')
-            ) {
-                $phpType = str_contains($phpType, '|') ? $phpType . '|null' : '?' . $phpType;
+            if (!$param->required || ($param->schema !== null && $this->isNullableSchema($param->schema, $components))) {
+                if ($phpType !== 'mixed' && $phpType !== 'null'
+                    && !str_starts_with($phpType, '?') && !in_array('null', explode('|', $phpType), true)
+                ) {
+                    $phpType = str_contains($phpType, '|') ? $phpType . '|null' : '?' . $phpType;
+                }
                 if ($docType !== null) {
                     $docType .= '|null';
                 }
@@ -426,7 +482,7 @@ readonly class OperationContextBuilder
             $style = $param->style ?? $defaultStyle;
 
             $ctx = new ParameterContext(
-                name: lcfirst($this->naming->className($param->name)),
+                name: $parameterNames[$index],
                 wireName: $param->name,
                 phpType: $phpType,
                 required: $param->required,
@@ -441,6 +497,7 @@ readonly class OperationContextBuilder
                 isObject: $isObject,
                 allowReserved: $param->allowReserved,
                 objectFieldTypes: $isObject ? $this->parameterObjectFieldTypes($param->schema, $components) : [],
+                isBooleanEnum: $this->isBooleanEnumSchema($param->schema, $components),
             );
 
             match ($param->in) {
@@ -453,6 +510,30 @@ readonly class OperationContextBuilder
         }
 
         return [$path, $query, $header, $cookie];
+    }
+
+    private function isBooleanEnumSchema(?Schema $schema, Components $components): bool
+    {
+        $seen = [];
+        while ($schema?->ref !== null) {
+            $refName = $this->extractRefName($schema->ref);
+            if (isset($seen[$refName])) {
+                return false;
+            }
+            $seen[$refName] = true;
+            $schema = $components->schemas[$refName] ?? null;
+        }
+
+        if ($schema?->enum === null || $schema->enum === []) {
+            return false;
+        }
+        foreach ($schema->enum as $value) {
+            if ($value !== null && !is_bool($value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function isObjectParameterSchema(Schema $schema, Components $components, int $depth = 0): bool
@@ -501,38 +582,36 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return array{string|null, bool, string|null, string, array<string, array{binary: bool, contentType: string|null}>}
+     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null}>, array<string, array{type: string, array: bool}>}
      */
     private function resolveRequestBody(Operation $operation, Components $components): array
     {
         if ($operation->requestBody === null) {
-            return [null, false, null, 'json', []];
+            return [null, false, null, [], 'json', [], []];
         }
 
+        $contentTypes = array_values(array_map('strval', array_keys($operation->requestBody->content)));
         $contentType = (string) array_key_first($operation->requestBody->content);
         $mediaType = $operation->requestBody->content[$contentType] ?? null;
         if ($mediaType === null) {
-            return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, 'json', []];
+            return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, $contentTypes, 'json', [], []];
         }
 
         $normalizedContentType = strtolower(trim(explode(';', $contentType, 2)[0]));
         $encoding = match (true) {
             $normalizedContentType === 'application/json' || str_ends_with($normalizedContentType, '+json') => 'json',
             $normalizedContentType === 'multipart/form-data' => 'multipart',
-            str_starts_with($normalizedContentType, 'text/'), $normalizedContentType === 'application/octet-stream' => 'raw',
-            default => throw new \InvalidArgumentException(sprintf(
-                'Request content type "%s" is not supported for operation "%s".',
-                $contentType,
-                $operation->operationId ?? '(unnamed)',
-            )),
+            $normalizedContentType === 'application/x-www-form-urlencoded' => 'form',
+            default => 'raw',
         };
 
         if ($mediaType->schema === null) {
-            return [$encoding === 'raw' ? 'string' : 'array', $operation->requestBody->required, $contentType, $encoding, []];
+            return [$encoding === 'raw' ? 'string' : 'array', $operation->requestBody->required, $contentType, $contentTypes, $encoding, [], []];
         }
 
         $type = $this->schemaToPhpType($mediaType->schema, $components);
         $multipartFields = [];
+        $formFields = [];
         if ($encoding === 'multipart') {
             $schema = $mediaType->schema;
             while ($schema->ref !== null) {
@@ -554,8 +633,46 @@ readonly class OperationContextBuilder
                 ];
             }
         }
+        if ($encoding === 'form') {
+            $schema = $mediaType->schema;
+            while ($schema->ref !== null) {
+                $refName = $this->extractRefName($schema->ref);
+                $target = $components->schemas[$refName] ?? null;
+                if ($target === null) {
+                    break;
+                }
+                $schema = $target;
+            }
+            foreach ($schema->properties as $name => $property) {
+                $isArray = $property->type === 'array';
+                $valueSchema = $isArray ? $property->items : $property;
+                $valueType = $valueSchema?->type ?? 'string';
+                if ($valueSchema?->ref !== null) {
+                    $refName = $this->extractRefName($valueSchema->ref);
+                    $referencedSchema = $components->schemas[$refName] ?? null;
+                    if ($referencedSchema?->enum !== null) {
+                        $enumValues = array_values(array_filter($referencedSchema->enum, static fn (mixed $value): bool => $value !== null));
+                        $valueType = $enumValues !== [] && is_int($enumValues[0]) ? 'int' : 'string';
+                    } else {
+                        $valueType = $referencedSchema?->type ?? 'string';
+                    }
+                } elseif ($valueSchema?->enum !== null) {
+                    $enumValues = array_values(array_filter($valueSchema->enum, static fn (mixed $value): bool => $value !== null));
+                    $valueType = $enumValues !== [] && is_int($enumValues[0]) ? 'int' : $valueType;
+                }
+                $formFields[$name] = [
+                    'type' => match ($valueType) {
+                        'int', 'integer' => 'int',
+                        'number' => 'float',
+                        'boolean' => 'bool',
+                        default => 'string',
+                    },
+                    'array' => $isArray,
+                ];
+            }
+        }
 
-        return [$type, $operation->requestBody->required, $contentType, $encoding, $multipartFields];
+        return [$type, $operation->requestBody->required, $contentType, $contentTypes, $encoding, $multipartFields, $formFields];
     }
 
     /** @param array<string, true> $seen */

@@ -1,0 +1,39 @@
+openapi: 3.0.3
+info:
+  title: Boolean enums
+  version: 1.0.0
+components:
+  schemas:
+    Disabled:
+      type: boolean
+      enum: [false]
+    SwitchState:
+      type: boolean
+      enum: [false, true]
+    BooleanEnumPayload:
+      type: object
+      required: [disabled, state]
+      properties:
+        disabled:
+          $ref: '#/components/schemas/Disabled'
+        state:
+          $ref: '#/components/schemas/SwitchState'
+paths:
+  /flags/{disabled}:
+    get:
+      operationId: getFlag
+      tags: [Flags]
+      parameters:
+        - name: disabled
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Disabled'
+        - name: state
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/SwitchState'
+      responses:
+        '204':
+          description: No content

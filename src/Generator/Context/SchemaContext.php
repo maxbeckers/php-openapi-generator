@@ -13,6 +13,9 @@ use MaxBeckers\OpenApiGenerator\Spec\Schema;
  */
 class SchemaContext
 {
+    /** @var array<bool> */
+    public array $unionAssignable = [];
+
     /**
      * @param string $schemaName Original OAS component name (e.g. "Pet")
      * @param string $className Generated PHP class/enum/interface name (with prefix/suffix)

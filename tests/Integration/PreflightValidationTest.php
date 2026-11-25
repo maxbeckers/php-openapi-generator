@@ -782,6 +782,18 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('name.operation-collision', $codes);
     }
 
+    public function testApiTagNameCollisionsAreResolvedBeforeGeneration(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/also-pets']['get']['tags'] = ['Segmenting Contacts'];
+        $spec['paths']['/also-pets']['get']['operationId'] = 'listOtherPets';
+        $spec['paths']['/pets']['get']['tags'] = ['segmenting contacts'];
+        $this->writeSpec($spec);
+
+        $codes = array_column($this->service->validate($this->config, $this->directory)->all(), 'code');
+        self::assertNotContains('name.api-collision', $codes);
+    }
+
     public function testInlineNameCollisionIsResolvedBeforeGeneration(): void
     {
         $spec = $this->spec();
@@ -908,6 +920,69 @@ final class PreflightValidationTest extends TestCase
 
         self::assertContains('name.enum-collision', $codes);
         self::assertCount(2, array_filter($codes, static fn (string $code): bool => $code === 'representation.enum'));
+    }
+
+    public function testBooleanEnumsAreSupportedAndObjectEnumsRemainRejected(): void
+    {
+        $spec = $this->spec();
+        $spec['components']['schemas']['BooleanEnum'] = ['type' => 'boolean', 'enum' => [false]];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+
+        $spec['components']['schemas']['ObjectEnum'] = [
+            'type' => 'object',
+            'enum' => [['enabled' => false]],
+        ];
+        $this->writeSpec($spec);
+        $codes = array_column($this->service->validate($this->config, $this->directory)->all(), 'code');
+        self::assertContains('representation.enum', $codes);
+    }
+
+    public function testNullableObjectAllOfIsSupportedOnlyWhenIntersectionIsNonNullable(): void
+    {
+        $spec = [
+            'openapi' => '3.0.3',
+            'info' => ['title' => 'Object intersections', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => [
+                'NullableBase' => [
+                    'type' => 'object',
+                    'nullable' => true,
+                    'properties' => ['id' => ['type' => 'string']],
+                ],
+                'Combined' => ['allOf' => [
+                    ['$ref' => '#/components/schemas/NullableBase'],
+                    ['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string']]],
+                ]],
+            ]],
+        ];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+
+        $spec['components']['schemas']['NullableOnly'] = ['allOf' => [
+            ['$ref' => '#/components/schemas/NullableBase'],
+            ['type' => 'object', 'nullable' => true, 'properties' => ['name' => ['type' => 'string']]],
+        ]];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+
+        $spec['components']['schemas']['NullableOnly'] = ['allOf' => [
+            ['$ref' => '#/components/schemas/NullableBase'],
+            ['type' => 'object', 'properties' => ['id' => ['type' => 'integer']]],
+        ]];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
     }
 
     public function testSymbolsInSharedNamespacesCannotCollideEvenInDifferentDirectories(): void

@@ -479,7 +479,8 @@ final class SpecEdgeCaseCoverageTest extends TestCase
     public static function unsupportedRequestContentTypes(): iterable
     {
         foreach ([
-            'form-urlencoded' => '/upload/form',
+            'xml' => '/upload/form',
+            'nested form object' => '/upload/form-nested',
         ] as $contentType => $path) {
             foreach ([GenerationTarget::Server, GenerationTarget::Client] as $target) {
                 yield $contentType . ' ' . $target->value => [$path, $target];

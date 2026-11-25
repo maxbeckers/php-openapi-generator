@@ -1,7 +1,8 @@
-{% macro renderDocblock(op, indent, includeBody = false, typedResponses = false) %}
+{% macro renderDocblock(op, indent, includeBody = false, typedResponses = false, includeRequestMediaType = false) %}
 {% set documentedParams = op.allParams()|filter(p => p.docType is not null or p.deprecated) %}
 {% set bodyDocType = includeBody ? op.requestBodyDocType() : null %}
-{% if typedResponses or op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null %}
+{% set requestMediaType = includeRequestMediaType and op.requestBodyContentTypes|length > 1 %}
+{% if typedResponses or op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null or requestMediaType %}
 {{ indent }}/**
 {% if op.deprecated %}
 {{ indent }} * @deprecated
@@ -31,6 +32,9 @@
 {% if bodyDocType is not null and bodyDocType|length > maxDocTypeLength %}
 {% set maxDocTypeLength = bodyDocType|length %}
 {% endif %}
+{% if requestMediaType and 'string'|length > maxDocTypeLength %}
+{% set maxDocTypeLength = 'string'|length %}
+{% endif %}
 {% for p in documentedParams %}
 {% set paramDocType = p.docType ?? p.signatureType() %}
 {% if paramDocType|length > maxDocTypeLength %}
@@ -40,6 +44,9 @@
 {% for p in documentedParams %}
 {% set paramDocType = p.docType ?? p.signatureType() %}
 {{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(paramDocType)|raw }} ${{ p.name }}{% if p.deprecated %} (deprecated: "{{ p.wireName }}"){% endif %}{{ "\n" }}{% endfor %}
+{% if requestMediaType %}
+{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format('string')|raw }} ${{ op.requestMediaTypeParameterName }} One of: {{ op.requestBodyContentTypes|join(', ')|php_doc|raw }}.
+{% endif %}
 {% if bodyDocType is not null %}
 {{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(bodyDocType)|raw }} $body
 {% endif %}
@@ -50,6 +57,6 @@
 {% endif %}
 {% endmacro %}
 
-{% macro renderSignature(op, typedResponses = false) %}
-public function {{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}{{ op.requestBodySignatureType() }} $body{% endif %}): {{ typedResponses ? 'ApiResponse' : op.signatureReturnType() }}
+{% macro renderSignature(op, typedResponses = false, includeRequestMediaType = false) %}
+public function {{ op.operationId }}({% if includeRequestMediaType and op.requestBodyContentTypes|length > 1 %}string ${{ op.requestMediaTypeParameterName }}{% endif %}{% for p in op.allParams() %}{% if not loop.first or (includeRequestMediaType and op.requestBodyContentTypes|length > 1) %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty or (includeRequestMediaType and op.requestBodyContentTypes|length > 1) %}, {% endif %}{{ op.requestBodySignatureType() }} $body{% endif %}): {{ typedResponses ? 'ApiResponse' : op.signatureReturnType() }}
 {% endmacro %}

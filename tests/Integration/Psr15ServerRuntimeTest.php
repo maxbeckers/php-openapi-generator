@@ -67,6 +67,18 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(204, $response->getStatusCode());
     }
 
+    public function testBooleanEnumParametersAreParsedFromWireStrings(): void
+    {
+        [$router, $flags] = $this->router(fixture: 'boolean-enums.yaml', group: 'Flags');
+        $disabled = $this->namespace . '\\Model\\Disabled';
+        $state = $this->namespace . '\\Model\\SwitchState';
+        $flags->expects(self::once())->method('getFlag')
+            ->with($disabled::FalseValue, $state::FalseValue);
+
+        self::assertSame(204, $router->handle(new ServerRequest('GET', '/flags/false?state=false'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('GET', '/flags/true?state=false'))->getStatusCode());
+    }
+
     public function testTypedResponsesPreserveVariantStatusHeadersAndEmptyBody(): void
     {
         [$router, $widgets] = $this->router(fixture: 'typed-response-variants.yaml', typedResponses: true);
@@ -111,6 +123,53 @@ final class Psr15ServerRuntimeTest extends TestCase
         $response = $router->handle(new ServerRequest('QUERY', '/search', ['Content-Type' => 'application/json'], '{"term":"example"}'));
         self::assertSame(200, $response->getStatusCode());
         self::assertSame(['value' => 'matched'], json_decode((string) $response->getBody(), true));
+    }
+
+    public function testUrlEncodedRequestBodiesAreParsedAndTyped(): void
+    {
+        [$router, $widgets] = $this->router(fixture: 'request-representations.yaml');
+        $widgets->expects(self::once())->method('createFormPayload')->with(self::callback(
+            static fn ($body): bool => $body->title === 'hello world&+='
+                && $body->count === 7
+                && $body->enabled === false
+                && $body->rating === 1.5
+                && $body->tags === ['red blue', 'green&gold'],
+        ));
+
+        $request = new ServerRequest(
+            'POST',
+            '/form',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            'title=hello+world%26%2B%3D&count=7&enabled=false&rating=1.5&tags=red+blue&tags=green%26gold',
+        );
+        self::assertSame(204, $router->handle($request)->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest(
+            'POST',
+            '/form',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            'title=hello&count=invalid&enabled=true&rating=1.5&tags=one',
+        ))->getStatusCode());
+    }
+
+    public function testMultipleRawRequestMediaTypesAreSelectedFromTheIncomingContentType(): void
+    {
+        [$router, $archives] = $this->router(fixture: 'multiple-request-media-types.yaml', group: 'Archives');
+        $archives->expects(self::once())->method('uploadArchive')
+            ->with('archive-1', 'query-value', 'archive-bytes');
+
+        $request = new ServerRequest(
+            'PUT',
+            '/archives/archive-1?requestMediaType=query-value',
+            ['Content-Type' => 'application/x-tar'],
+            'archive-bytes',
+        );
+        self::assertSame(204, $router->handle($request)->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest(
+            'PUT',
+            '/archives/archive-1?requestMediaType=query-value',
+            ['Content-Type' => 'application/zip'],
+            'archive-bytes',
+        ))->getStatusCode());
     }
 
     public function testOpenApi32QueryAndGetShareAPath(): void
