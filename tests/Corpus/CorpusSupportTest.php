@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Tests\Corpus;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
+use MaxBeckers\OpenApiGenerator\Generator\TemplateEngine;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
@@ -13,6 +15,9 @@ use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\YamlParser\YamlParser;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Twig\Error\Error;
+use Twig\Error\SyntaxError;
+use Twig\Source;
 
 final class CorpusSupportTest extends TestCase
 {
@@ -165,24 +170,37 @@ final class CorpusSupportTest extends TestCase
         $service = new OpenApiService(new OpenApiLoader(), new FileWriter());
 
         try {
-            $diagnostics = CorpusSupport::generateAndCheck($service, $config, $root);
+            $diagnostics = CorpusSupport::generateAndCheck($service, $config, $root, 'fixture@revision / server-contracts');
             self::assertFalse($diagnostics->hasErrors());
             self::assertFileExists($directory . '/.openapi-generator-files.json');
-            file_put_contents($directory . '/invalid.php', '<?php function broken( {');
+            file_put_contents($directory . '/Model/Invalid.php', '<?php function broken( {');
             try {
-                CorpusSupport::checkGeneratedCorpus($directory, $root);
+                CorpusSupport::checkGeneratedCorpus($directory, $root, $config);
                 self::fail('Invalid generated PHP must fail the syntax check.');
             } catch (\RuntimeException $exception) {
-                self::assertStringContainsString('PHP syntax: invalid.php failed', $exception->getMessage());
+                self::assertStringContainsString('PHP syntax: Invalid.php failed', $exception->getMessage());
+                self::assertStringContainsString('Model' . DIRECTORY_SEPARATOR . 'Invalid.php', $exception->getMessage());
+                self::assertStringContainsString('Possible template groups: model, shared', $exception->getMessage());
             }
-            file_put_contents($directory . '/invalid.php', '<?php function wrongReturn(): int { return "string"; }');
+            file_put_contents($directory . '/Model/Invalid.php', '<?php function wrongReturn(): int { return "string"; }');
             try {
-                CorpusSupport::checkGeneratedCorpus($directory, $root);
+                CorpusSupport::checkGeneratedCorpus($directory, $root, $config);
                 self::fail('PHPStan errors in generated PHP must fail the check.');
             } catch (\RuntimeException $exception) {
                 self::assertStringContainsString('PHPStan level 8:', $exception->getMessage());
                 self::assertStringContainsString('failed with exit code', $exception->getMessage());
+                self::assertStringContainsString('Possible template groups: model, server, shared', $exception->getMessage());
             }
+            unlink($directory . '/Model/Invalid.php');
+            file_put_contents($directory . '/Model/Example.php', '<?php namespace Wrong; class Example {}');
+            try {
+                CorpusSupport::checkGeneratedAutoload($config, $root, 'fixture@revision / server-contracts');
+                self::fail('A declaration with the wrong namespace must fail the autoload check.');
+            } catch (\RuntimeException $exception) {
+                self::assertStringContainsString('Generated autoload: fixture@revision / server-contracts failed', $exception->getMessage());
+                self::assertStringContainsString('Possible template groups: model, server, shared', $exception->getMessage());
+            }
+
         } finally {
             if (is_dir($directory)) {
                 $iterator = new \RecursiveIteratorIterator(
@@ -194,6 +212,137 @@ final class CorpusSupportTest extends TestCase
                 }
                 rmdir($directory);
             }
+        }
+    }
+
+    public function testTemplateAttributionUsesTwigSourceAndOtherwiseReportsOnlyPossibleGroups(): void
+    {
+        $config = new GeneratorConfig();
+        $config->generationTarget = GenerationTarget::Client;
+        $source = new Source('', 'model/macros/validation.php.twig', 'templates/custom/model/macros/validation.php.twig');
+        $twigError = new SyntaxError('Broken template', 17, $source);
+        $wrapped = new \RuntimeException('Generation failed', 0, $twigError);
+        self::assertSame(
+            'Twig source template: templates/custom/model/macros/validation.php.twig:17.',
+            CorpusSupport::templateAttribution($wrapped, $config),
+        );
+        self::assertSame(
+            'Template attribution unavailable.',
+            CorpusSupport::templateAttribution(new \RuntimeException('failed'), null),
+        );
+        try {
+            $engine = new TemplateEngine(dirname(__DIR__, 2) . '/templates', '8.2');
+            $engine->render('model/class.php.twig', []);
+            self::fail('Rendering without the required context must fail.');
+        } catch (Error $exception) {
+            $attribution = CorpusSupport::templateAttribution($exception, $config);
+            self::assertStringContainsString('Twig source template:', $attribution);
+            self::assertStringContainsString('class.php.twig:', $attribution);
+        }
+
+        $directory = $this->file . '-groups';
+        $model = $directory . DIRECTORY_SEPARATOR . 'Model';
+        $api = $directory . DIRECTORY_SEPARATOR . 'Api';
+        CorpusSupport::makeDirectory($model);
+        CorpusSupport::makeDirectory($api);
+        $modelFile = $model . DIRECTORY_SEPARATOR . 'Widget.php';
+        $apiFile = $api . DIRECTORY_SEPARATOR . 'Widgets.php';
+        file_put_contents($modelFile, '<?php');
+        file_put_contents($apiFile, '<?php');
+        $config->outputDir = $directory;
+        $config->apiOutputDir = 'Api';
+        try {
+            $failure = new \RuntimeException('failed');
+            self::assertSame('Possible template groups: model, shared (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config, $modelFile));
+            self::assertSame('Possible template groups: client, shared (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config, $apiFile));
+            self::assertSame('Possible template groups: model, client, shared (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config));
+            $config->typedResponses = true;
+            self::assertSame('Possible template groups: client, shared, api (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config, $apiFile));
+            $config->generateContractTests = true;
+            $config->contractTestOutputDir = 'Model';
+            self::assertSame('Possible template groups: model, shared, contract (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config, $modelFile));
+        } finally {
+            unlink($modelFile);
+            unlink($apiFile);
+            rmdir($model);
+            rmdir($api);
+            rmdir($directory);
+        }
+    }
+
+    public function testAutoloadCheckResolvesNestedDeclarationsAndReportsMissingParents(): void
+    {
+        $directory = $this->file . '-autoload';
+        $model = $directory . DIRECTORY_SEPARATOR . 'Model';
+        $api = $directory . DIRECTORY_SEPARATOR . 'Api';
+        $nested = $api . DIRECTORY_SEPARATOR . 'Nested';
+        CorpusSupport::makeDirectory($model);
+        CorpusSupport::makeDirectory($nested);
+        $files = [
+            $model . DIRECTORY_SEPARATOR . 'Base.php' => '<?php namespace Fixture\\Model; class Base {}',
+            $model . DIRECTORY_SEPARATOR . 'State.php' => '<?php namespace Fixture\\Model; enum State { case Ready; }',
+            $api . DIRECTORY_SEPARATOR . 'Contract.php' => '<?php namespace Fixture\\Api; interface Contract {}',
+            $nested . DIRECTORY_SEPARATOR . 'Client.php' => '<?php namespace Fixture\\Api\\Nested; class Client extends \\Fixture\\Model\\Base implements \\Fixture\\Api\\Contract {}',
+        ];
+        foreach ($files as $path => $source) {
+            self::assertNotFalse(file_put_contents($path, $source));
+        }
+        $root = dirname(__DIR__, 2);
+        $mapping = ['Fixture\\Model\\' => $model, 'Fixture\\Api\\' => $api];
+        $command = [
+            PHP_BINARY, '-d', 'auto_prepend_file=', __DIR__ . '/check-autoload.php',
+            $root, $directory, json_encode($mapping, JSON_THROW_ON_ERROR), 'sample@abc123 / client-guzzle',
+        ];
+        try {
+            [$status, $stdout, $stderr] = $this->runAutoloadCheck($command);
+            self::assertSame(0, $status, $stderr);
+            self::assertStringContainsString('Autoloaded 4 generated declaration(s).', $stdout);
+
+            file_put_contents($nested . DIRECTORY_SEPARATOR . 'Client.php', '<?php namespace Fixture\\Api\\Nested; class Client extends MissingParent {}');
+            [$status, $stdout, $stderr] = $this->runAutoloadCheck($command);
+            self::assertNotSame(0, $status);
+            self::assertStringContainsString('sample@abc123 / client-guzzle', $stderr);
+            self::assertStringContainsString('Fixture\\Api\\Nested\\Client', $stderr);
+            self::assertStringContainsString('MissingParent', $stderr);
+
+            file_put_contents($model . DIRECTORY_SEPARATOR . 'Base.php', '<?php namespace Fixture\\Model; final class Base {}');
+            file_put_contents($nested . DIRECTORY_SEPARATOR . 'Client.php', $files[$nested . DIRECTORY_SEPARATOR . 'Client.php']);
+            [$status, $stdout, $stderr] = $this->runAutoloadCheck($command);
+            self::assertNotSame(0, $status);
+            self::assertStringContainsString('sample@abc123 / client-guzzle: fatal error autoloading Fixture\\Api\\Nested\\Client', $stderr);
+        } finally {
+            foreach (array_keys($files) as $path) {
+                unlink($path);
+            }
+            rmdir($nested);
+            rmdir($api);
+            rmdir($model);
+            rmdir($directory);
+        }
+    }
+
+    /**
+     * @param list<string> $command
+     *
+     * @return array{int, string, string}
+     */
+    private function runAutoloadCheck(array $command): array
+    {
+        $stdout = tmpfile();
+        $stderr = tmpfile();
+        self::assertIsResource($stdout);
+        self::assertIsResource($stderr);
+        try {
+            $process = proc_open($command, [STDIN, $stdout, $stderr], $pipes);
+            self::assertIsResource($process);
+            $status = proc_close($process);
+            rewind($stdout);
+            rewind($stderr);
+
+            return [$status, (string) stream_get_contents($stdout), (string) stream_get_contents($stderr)];
+        } finally {
+            fclose($stdout);
+            fclose($stderr);
         }
     }
 

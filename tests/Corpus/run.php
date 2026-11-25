@@ -78,7 +78,12 @@ foreach ($manifest as $id => $entry) {
         exit(2);
     }
     if ($mode === 'check-webhooks') {
-        checkWebhookContracts($file, $id, $projectRoot, $root);
+        try {
+            checkWebhookContracts($file, $id, $projectRoot, $root);
+        } catch (Throwable $exception) {
+            fwrite(STDERR, "[generator/check failure] {$label} / webhooks: {$exception}\n");
+            exit(1);
+        }
         continue;
     }
 
@@ -121,7 +126,7 @@ foreach ($manifest as $id => $entry) {
         $expectedFile = __DIR__ . '/expected/' . $id . '.json';
         try {
             try {
-                $diagnostics = $service->generate($config, $projectRoot);
+                $diagnostics = CorpusSupport::generate($service, $config, $projectRoot);
             } catch (ValidationException $exception) {
                 $diagnostics = $exception->diagnostics;
             }
@@ -160,10 +165,10 @@ foreach ($manifest as $id => $entry) {
                 throw new RuntimeException('Unknown corpus support status: ' . $entry['support']);
             }
             CorpusSupport::assertSnapshot([], $actual);
-            CorpusSupport::checkGeneratedCorpus($directory, $projectRoot);
+            CorpusSupport::checkGeneratedCorpus($directory, $projectRoot, $config);
+            CorpusSupport::checkGeneratedAutoload($config, $projectRoot, $context);
         } catch (Throwable $exception) {
             fwrite(STDERR, "[generator/check failure] {$context}: {$exception}\n");
-            fwrite(STDERR, "Template sources: templates/php82/model, templates/php82/client, templates/php82/server.\n");
             exit(1);
         }
     }
@@ -298,9 +303,9 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full): void
 
             if ($full) {
                 fwrite(STDOUT, "Generated output: {$config->outputDir}\n");
-                $diagnostics = CorpusSupport::generateAndCheck($service, $config, $projectRoot);
+                $diagnostics = CorpusSupport::generateAndCheck($service, $config, $projectRoot, $label . ' / client-guzzle');
             } else {
-                $diagnostics = $service->validate($config, $projectRoot);
+                $diagnostics = CorpusSupport::validate($service, $config, $projectRoot);
             }
         } catch (ValidationException $exception) {
             $diagnostics = $exception->diagnostics;
@@ -312,7 +317,8 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full): void
             exit(2);
         }
         if ($generatorFailure !== null) {
-            fwrite(STDERR, "[generator/check failure] {$label}: {$generatorFailure}\n");
+            $failureContext = $full ? $label . ' / client-guzzle' : $label;
+            fwrite(STDERR, "[generator/check failure] {$failureContext}: {$generatorFailure}\n");
             $failed = true;
             continue;
         }
@@ -335,7 +341,7 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full): void
             fwrite(STDERR, "[generator/check failure] {$label}: {$errors} error diagnostic(s).\n");
             $failed = true;
         } else {
-            $description = $full ? 'generated PHP passed syntax and PHPStan checks' : 'generation preparation completed';
+            $description = $full ? 'generated PHP passed syntax, PHPStan and autoload checks' : 'generation preparation completed';
             fwrite(STDOUT, "SMOKE OK {$label}: {$description} with "
                 . count($diagnostics->all()) . " diagnostic(s).\n");
         }
@@ -378,10 +384,18 @@ function checkWebhookContracts(string $file, string $id, string $projectRoot, st
             throw new RuntimeException('No webhook contracts were built for ' . $id . '.');
         }
 
-        $files = (new WebhookGenerator(
-            $config,
-            new TemplateEngine($projectRoot . '/templates', '8.2'),
-        ))->generate($group);
+        try {
+            $files = (new WebhookGenerator(
+                $config,
+                new TemplateEngine($projectRoot . '/templates', '8.2'),
+            ))->generate($group);
+        } catch (Throwable $exception) {
+            throw new RuntimeException(
+                $target->value . ' webhook generation failed. ' . CorpusSupport::templateAttribution($exception, $config),
+                0,
+                $exception,
+            );
+        }
         foreach ($group->operations as $operation) {
             $method = $target === GenerationTarget::Server
                 ? $operation->providerMethod
@@ -397,7 +411,18 @@ function checkWebhookContracts(string $file, string $id, string $projectRoot, st
             if (file_put_contents($path, $contents) === false) {
                 throw new RuntimeException('Unable to write webhook contract for syntax checking: ' . $path);
             }
-            CorpusSupport::run([PHP_BINARY, '-l', $path], 'Webhook contract syntax: ' . $id . ' / ' . $target->value);
+            try {
+                CorpusSupport::run([PHP_BINARY, '-l', $path], 'Webhook contract syntax: ' . $id . ' / ' . $target->value);
+            } catch (RuntimeException $exception) {
+                $template = $target === GenerationTarget::Server
+                    ? 'server/webhook-provider.php.twig'
+                    : 'client/webhook-handler.php.twig';
+                throw new RuntimeException(
+                    $exception->getMessage() . "\nPrimary template: templates/php82/{$template} (may include other templates).",
+                    0,
+                    $exception,
+                );
+            }
             if (!unlink($path)) {
                 throw new RuntimeException('Unable to remove temporary webhook contract: ' . $path);
             }

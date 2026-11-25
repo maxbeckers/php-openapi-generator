@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Tests\Corpus;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
+use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
 
 final class CorpusSupport
 {
@@ -263,31 +265,173 @@ final class CorpusSupport
         OpenApiService $service,
         GeneratorConfig $config,
         string $projectRoot,
+        string $context,
     ): DiagnosticBag {
-        $diagnostics = $service->generate($config, $projectRoot);
-        self::checkGeneratedCorpus($config->outputDir, $projectRoot);
+        $diagnostics = self::generate($service, $config, $projectRoot);
+        self::checkGeneratedCorpus($config->outputDir, $projectRoot, $config);
+        self::checkGeneratedAutoload($config, $projectRoot, $context);
 
         return $diagnostics;
     }
 
-    public static function checkGeneratedCorpus(string $directory, string $projectRoot): void
+    public static function generate(OpenApiService $service, GeneratorConfig $config, string $projectRoot): DiagnosticBag
+    {
+        try {
+            return $service->generate($config, $projectRoot);
+        } catch (ValidationException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            throw new \RuntimeException(
+                'Generation failed. ' . self::templateAttribution($exception, $config),
+                0,
+                $exception,
+            );
+        }
+    }
+
+    public static function validate(OpenApiService $service, GeneratorConfig $config, string $projectRoot): DiagnosticBag
+    {
+        try {
+            return $service->validate($config, $projectRoot);
+        } catch (ValidationException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            throw new \RuntimeException(
+                'Generation preparation failed. ' . self::templateAttribution($exception, $config),
+                0,
+                $exception,
+            );
+        }
+    }
+
+    public static function checkGeneratedCorpus(string $directory, string $projectRoot, ?GeneratorConfig $config = null): void
     {
         $files = 0;
         $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
         foreach ($iterator as $file) {
             if ($file->isFile() && $file->getExtension() === 'php') {
-                self::run([PHP_BINARY, '-l', $file->getPathname()], 'PHP syntax: ' . $file->getFilename());
+                try {
+                    self::run([PHP_BINARY, '-l', $file->getPathname()], 'PHP syntax: ' . $file->getFilename());
+                } catch (\RuntimeException $exception) {
+                    throw new \RuntimeException(
+                        $exception->getMessage() . "\nGenerated file: " . $file->getPathname()
+                        . "\n" . self::templateAttribution($exception, $config, $file->getPathname()),
+                        0,
+                        $exception,
+                    );
+                }
                 $files++;
             }
         }
         if ($files === 0) {
             throw new \RuntimeException('Generation produced no PHP files.');
         }
-        self::run([
-            PHP_BINARY, $projectRoot . '/vendor/phpstan/phpstan/phpstan.phar',
-            'analyse', '--configuration=' . __DIR__ . '/phpstan.neon',
-            '--memory-limit=2G', '--no-progress', $directory,
-        ], 'PHPStan level 8: ' . $directory);
+        try {
+            self::run([
+                PHP_BINARY, $projectRoot . '/vendor/phpstan/phpstan/phpstan.phar',
+                'analyse', '--configuration=' . __DIR__ . '/phpstan.neon',
+                '--memory-limit=2G', '--no-progress', $directory,
+            ], 'PHPStan level 8: ' . $directory);
+        } catch (\RuntimeException $exception) {
+            throw new \RuntimeException(
+                $exception->getMessage() . "\n" . self::templateAttribution($exception, $config),
+                0,
+                $exception,
+            );
+        }
+    }
+
+    public static function checkGeneratedAutoload(GeneratorConfig $config, string $projectRoot, string $context): void
+    {
+        $output = realpath($config->outputDir);
+        if ($output === false || !is_dir($output)) {
+            throw new \RuntimeException($context . ': generated output directory does not exist: ' . $config->outputDir);
+        }
+        $modelNamespace = rtrim($config->modelNamespace, '\\');
+        $apiNamespace = rtrim($config->apiNamespace, '\\');
+        if ($apiNamespace === '') {
+            $parts = explode('\\', $modelNamespace);
+            array_pop($parts);
+            $apiNamespace = implode('\\', $parts) . '\\Api';
+        }
+        $apiDirectory = $config->apiOutputDir !== ''
+            ? $config->apiOutputDir
+            : ($config->generationTarget === GenerationTarget::Client ? 'Client' : 'Server');
+        $mappings = [
+            $modelNamespace . '\\' => $output . DIRECTORY_SEPARATOR . trim($config->modelOutputDir, '/\\'),
+            $apiNamespace . '\\' => $output . DIRECTORY_SEPARATOR . trim($apiDirectory, '/\\'),
+        ];
+        try {
+            self::run([
+                PHP_BINARY, '-d', 'auto_prepend_file=', __DIR__ . '/check-autoload.php',
+                $projectRoot, $output, json_encode($mappings, JSON_THROW_ON_ERROR), $context,
+            ], 'Generated autoload: ' . $context);
+        } catch (\RuntimeException $exception) {
+            throw new \RuntimeException(
+                $exception->getMessage() . "\n" . self::templateAttribution($exception, $config),
+                0,
+                $exception,
+            );
+        }
+    }
+
+    public static function templateAttribution(\Throwable $exception, ?GeneratorConfig $config, ?string $generatedFile = null): string
+    {
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof \Twig\Error\Error && $cause->getSourceContext() !== null) {
+                $source = $cause->getSourceContext();
+                $path = $source->getPath() !== '' ? $source->getPath() : $source->getName();
+                if ($path !== '') {
+                    $line = $cause->getTemplateLine();
+
+                    return 'Twig source template: ' . $path . ($line > 0 ? ':' . $line : '') . '.';
+                }
+            }
+        }
+        if ($config === null) {
+            return 'Template attribution unavailable.';
+        }
+
+        $apiGroup = $config->generationTarget === GenerationTarget::Client ? 'client' : 'server';
+        $apiGroups = [$apiGroup, 'shared'];
+        if ($config->typedResponses) {
+            $apiGroups[] = 'api';
+        }
+        $groups = ['model', ...$apiGroups];
+        if ($config->generateContractTests) {
+            $groups[] = 'contract';
+        }
+        if ($generatedFile !== null) {
+            $output = realpath($config->outputDir);
+            $file = realpath($generatedFile);
+            if ($output !== false && $file !== false) {
+                $apiDirectory = $config->apiOutputDir !== '' ? $config->apiOutputDir
+                    : ($config->generationTarget === GenerationTarget::Client ? 'Client' : 'Server');
+                $directories = [
+                    [$config->modelOutputDir, ['model', 'shared']],
+                    [$apiDirectory, $apiGroups],
+                ];
+                if ($config->generateContractTests) {
+                    $directories[] = [$config->contractTestOutputDir, ['contract']];
+                }
+                $matched = [];
+                foreach ($directories as [$relativeDirectory, $directoryGroups]) {
+                    $path = realpath($output . DIRECTORY_SEPARATOR . $relativeDirectory);
+                    if ($path !== false && str_starts_with($file, rtrim($path, '/\\') . DIRECTORY_SEPARATOR)) {
+                        foreach ($directoryGroups as $group) {
+                            if (!in_array($group, $matched, true)) {
+                                $matched[] = $group;
+                            }
+                        }
+                    }
+                }
+                if ($matched !== []) {
+                    $groups = $matched;
+                }
+            }
+        }
+
+        return 'Possible template groups: ' . implode(', ', $groups) . ' (exact source unavailable).';
     }
 
     /** @param list<string> $command */

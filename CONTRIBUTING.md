@@ -55,9 +55,12 @@ If the project maintainer has any additional requirements, you will find them li
   These smoke checks render code in memory without writing or analysing it.
   `composer check-corpus-apis-guru-full` downloads current inputs for the whole
   allowlist, generates Guzzle clients into unique `var/corpus/runs/apis-guru-*`
-  directories, and checks PHP syntax and PHPStan level 8 without comparing
+  directories, and checks PHP syntax, PHPStan level 8, and isolated generated
+  declaration autoloading without comparing
   pinned snapshots. Pass a count or indexes as above to limit the selection.
   Output directories are retained for inspection; upstream changes can affect results.
+  Supported pinned corpus cases run the same syntax, PHPStan and autoload checks
+  for server contracts and each client adapter.
   Run `php tests/Corpus/run.php check-webhooks github` and
   `php tests/Corpus/run.php check-webhooks openai` to verify typed provider and
   consumer webhook contracts from the pinned declarations. These checks require
