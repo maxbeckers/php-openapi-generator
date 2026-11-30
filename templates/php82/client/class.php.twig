@@ -3,56 +3,96 @@
 {% import 'shared/generation-meta-macros.php.twig' as generation %}
 {% set hasParameterValues = group.operations|filter(op => op.allParams() is not empty)|length > 0 %}
 {% set hasRequestBodies = group.operations|filter(op => op.requestBodyType is not null)|length > 0 %}
-{% set hasEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['raw', 'multipart'])|length > 0 %}
+{% set hasEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['multipart', 'json-multipart'] and op.requestBodyType is not null)|length > 0 %}
 {% set hasFormEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'form')|length > 0 %}
 {% set hasMultipleRequestMediaTypes = group.operations|filter(op => op.requestBodyContentTypes|length > 1)|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.returnType != 'void')|length > 0 %}
-{% set needsClientPayloadValidation = (config.validateClientRequest and hasParameterValues) or (config.validateClientResponse and hasResponsePayloads) %}
+{% set hasValidatableResponsePayloads = group.operations|filter(op => (op.returnType != 'mixed' and (op.returnsArray or op.returnsModel())) or op.clientSuccessMediaArms()|filter(type => '\\' in type)|length > 0)|length > 0 %}
+{% set needsClientPayloadValidation = (config.validateClientRequest and hasParameterValues) or (config.validateClientResponse and hasValidatableResponsePayloads) %}
 {% set needsClientRequestValidation = config.validateClientRequest and hasRequestBodies %}
 {% set needsSymfonyValidator = config.validationStrategy.name == 'SymfonyConstraints' and (needsClientPayloadValidation or needsClientRequestValidation) %}
+{% set clientUses = useStatements %}
+{% if config.httpClient.value == 'guzzle' %}
+{% set clientUses = clientUses|merge(['use GuzzleHttp\\ClientInterface;', 'use GuzzleHttp\\RequestOptions;']) %}
+{% elseif config.httpClient.value == 'psr18' %}
+{% set clientUses = clientUses|merge(['use Psr\\Http\\Client\\ClientInterface;', 'use Psr\\Http\\Message\\RequestFactoryInterface;']) %}
+{% if hasRequestBodies %}
+{% set clientUses = clientUses|merge(['use Psr\\Http\\Message\\StreamFactoryInterface;']) %}
+{% endif %}
+{% endif %}
+{% if needsSymfonyValidator %}
+{% set clientUses = clientUses|merge(['use Symfony\\Component\\Validator\\Validation;', 'use Symfony\\Component\\Validator\\Validator\\ValidatorInterface;']) %}
+{% endif %}
+{% if config.httpClient.value == 'symfony' %}
+{% set clientUses = clientUses|merge(['use Symfony\\Contracts\\HttpClient\\HttpClientInterface;']) %}
+{% endif %}
 <?php
 
 declare(strict_types=1);
 
 namespace {{ group.namespace }};
 
-{% for use in useStatements %}
+{% for use in clientUses|sort %}
 {{ use }}
 {% endfor %}
-{% if config.httpClient.value == 'guzzle' %}
-use GuzzleHttp\ClientInterface;
-use GuzzleHttp\RequestOptions;
-{% elseif config.httpClient.value == 'psr18' %}
-use Psr\Http\Client\ClientInterface;
-use Psr\Http\Message\RequestFactoryInterface;
-{% if hasRequestBodies %}
-use Psr\Http\Message\StreamFactoryInterface;
-{% endif %}
-{% endif %}
-{% if needsSymfonyValidator %}
-use Symfony\Component\Validator\Validation;
-use Symfony\Component\Validator\Validator\ValidatorInterface;
-{% endif %}
-{% if config.httpClient.value == 'symfony' %}
-use Symfony\Contracts\HttpClient\HttpClientInterface;
-{% endif %}
 
 {{ generation.renderFileHeader(generationMeta, '') }}
 
 final class {{ group.className }}Client implements {{ group.className }}ClientInterface
 {
 {% set securityKinds = group.securityKinds() %}
+{% if group.operations|filter(op => op.multiSegmentRequirements() is not empty)|length > 0 %}
+    private function encodeMultiSegmentPath(string $value): string
+    {
+        $segments = explode('/', $value);
+        foreach ($segments as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                throw new \InvalidArgumentException('Multi-segment path parameters cannot contain empty or dot segments.');
+            }
+        }
+
+        return implode('/', array_map(rawurlencode(...), $segments));
+    }
+
+{% endif %}
 {% if hasEncodedRequestBodies %}
     /**
      * Encodes multipart fields as bytes so every HTTP adapter sends identical content.
      *
-     * @param array<array-key, mixed> $fields
-     * @param array<string, array{binary: bool, contentType: string|null}> $metadata
+     * @param array<array-key, mixed>                                                   $fields
+     * @param array<string, array{binary: bool, contentType: string|null, json?: bool}> $metadata
+     * @param array<array-key, mixed>                                                   $files
      *
      * @return array{body: string, contentType: string}
      */
-    private function encodeMultipartRequestBody(array $fields, array $metadata): array
+    private function encodeMultipartRequestBody(array $fields, array $metadata, array $files = []): array
     {
+        foreach ($files as $name => $options) {
+            if (!is_string($name) || !isset($metadata[$name]) || !$metadata[$name]['binary']
+                || !array_key_exists($name, $fields) || $fields[$name] === null
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart file metadata refers to an absent or unknown file field "%s".', $name));
+            }
+            if (!is_array($options) || array_diff(array_keys($options), ['filename', 'contentType']) !== []) {
+                throw new \InvalidArgumentException(sprintf('Invalid multipart file metadata for "%s".', $name));
+            }
+            if (array_key_exists('filename', $options)
+                && (!is_string($options['filename']) || $options['filename'] === '' || preg_match('/[\x00-\x1F\x7F]/', $options['filename']) === 1)
+            ) {
+                throw new \InvalidArgumentException(sprintf('Invalid multipart filename for "%s".', $name));
+            }
+            if (array_key_exists('contentType', $options)) {
+                $contentType = $options['contentType'];
+                if (!is_string($contentType)
+                    || preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $contentType) !== 1
+                    || preg_match('/[\x00-\x1F\x7F]/', $contentType) === 1
+                    || ($metadata[$name]['contentType'] !== null && strcasecmp($metadata[$name]['contentType'], $contentType) !== 0)
+                ) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart content type for "%s".', $name));
+                }
+            }
+        }
+
         $boundary = '--------------------------' . bin2hex(random_bytes(12));
         $parts = [];
         foreach ($fields as $name => $value) {
@@ -62,7 +102,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 
             $fieldName = (string) $name;
             $fieldMetadata = $metadata[$fieldName] ?? ['binary' => false, 'contentType' => null];
-            $values = is_array($value) && !$fieldMetadata['binary'] ? $value : [$value];
+            $values = is_array($value) && !$fieldMetadata['binary'] && !($fieldMetadata['json'] ?? false) ? $value : [$value];
             foreach ($values as $item) {
                 $isBinary = $fieldMetadata['binary'];
                 if ($isBinary) {
@@ -70,6 +110,15 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                         throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be supplied as a byte string.', $fieldName));
                     }
                     $contents = $item;
+                } elseif ($fieldMetadata['json'] ?? false) {
+                    if (!is_array($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be an object.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode((object) $item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
                 } else {
                     if ($item instanceof \BackedEnum) {
                         $item = $item->value;
@@ -87,14 +136,16 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                     $contents = (string) $item;
                 }
 
-                $safeName = str_replace(["\\", '"', "\r", "\n"], ["\\\\", '\\"', '', ''], $fieldName);
+                $safeName = str_replace(['\\', '"', "\r", "\n"], ['\\\\', '\\"', '', ''], $fieldName);
                 $part = '--' . $boundary . "\r\n";
                 $part .= 'Content-Disposition: form-data; name="' . $safeName . '"';
                 if ($isBinary) {
-                    $part .= '; filename="' . $safeName . '"';
+                    $filename = $files[$fieldName]['filename'] ?? str_replace(["\r", "\n"], '', $fieldName);
+                    $safeFilename = str_replace(['\\', '"'], ['\\\\', '\\"'], $filename);
+                    $part .= '; filename="' . $safeFilename . '"';
                 }
                 $part .= "\r\n";
-                $contentType = $fieldMetadata['contentType'] ?? ($isBinary ? 'application/octet-stream' : 'text/plain');
+                $contentType = $files[$fieldName]['contentType'] ?? $fieldMetadata['contentType'] ?? ($isBinary ? 'application/octet-stream' : (($fieldMetadata['json'] ?? false) ? 'application/json' : 'text/plain'));
                 $part .= 'Content-Type: ' . $contentType . "\r\n\r\n";
                 $parts[] = $part . $contents . "\r\n";
             }
@@ -202,22 +253,56 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     /**
      * Serializes query parameters according to their OpenAPI style and explode settings.
      *
-     * @param list<array{string, mixed, string, bool, bool}> $parameters
+     * @param list<array{string, mixed, string, bool, bool, 5?: array{minProperties: int|null, maxProperties: int|null, minKeyLength: int|null, maxKeyLength: int|null, minValueLength: int|null, maxValueLength: int|null}|null, 6?: list<string>|null, 7?: bool}> $parameters
      */
     private function buildQueryString(array $parameters): string
     {
         $pairs = [];
-        foreach ($parameters as [$name, $value, $style, $explode, $allowReserved]) {
+        foreach ($parameters as $parameter) {
+            [$name, $value, $style, $explode, $allowReserved] = $parameter;
+            $mapBounds = $parameter[5] ?? null;
+            $objectFields = $parameter[6] ?? null;
+            $nullableDeepObject = $parameter[7] ?? false;
+{% if group.operations|filter(op => op.queryParams|filter(p => p.nullableDeepObject)|length > 0)|length > 0 %}
+            if ($value === UnsetValue::Value) {
+                continue;
+            }
+{% endif %}
             if ($value === null) {
+                if ($nullableDeepObject) {
+                    $pairs[] = rawurlencode($name) . '=null';
+                }
+
                 continue;
             }
 
             $encodedName = rawurlencode($name);
+            if ($objectFields !== null && is_object($value) && method_exists($value, 'toArray')) {
+                $value = $value->toArray();
+            }
             if ($style === 'deepObject' && is_object($value) && method_exists($value, 'toArray')) {
                 $value = $value->toArray();
             }
             if ($style === 'deepObject' && !is_array($value)) {
                 throw new \InvalidArgumentException('A deepObject query parameter must be an object or associative array.');
+            }
+            if ($style === 'form' && $explode && is_array($value) && $objectFields !== null) {
+                foreach ($value as $fieldName => $item) {
+                    if (!in_array((string) $fieldName, $objectFields, true)) {
+                        throw new \InvalidArgumentException(sprintf(
+                            'Unknown field "%s" in exploded object query parameter "%s".',
+                            (string) $fieldName,
+                            $name,
+                        ));
+                    }
+                    if ($item === null) {
+                        continue;
+                    }
+                    $pairs[] = rawurlencode((string) $fieldName) . '='
+                        . $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved);
+                }
+
+                continue;
             }
             if (!is_array($value)) {
                 $pairs[] = $encodedName . '=' . $this->encodeQueryValue($this->serializeParameterValue($value), $allowReserved);
@@ -226,8 +311,11 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             }
 
             if ($style === 'deepObject') {
+                if ($mapBounds !== null) {
+                    $this->validateQueryMap($value, $name, $mapBounds);
+                }
                 foreach ($value as $key => $item) {
-                    $pairs[] = $encodedName . '[' . rawurlencode((string) $key) . ']='
+                    $pairs[] = $encodedName . ($mapBounds !== null ? '%5B' : '[') . rawurlencode((string) $key) . ($mapBounds !== null ? '%5D' : ']') . '='
                         . $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved);
                 }
 
@@ -261,6 +349,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         return implode('&', $pairs);
     }
 
+{% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\InvalidArgumentException'} %}
     private function encodeQueryValue(string $value, bool $allowReserved): string
     {
         $encoded = rawurlencode($value);
@@ -315,7 +404,8 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         }
     }
 
-    private function createApiException(int $statusCode, string $operationId, string $responseBody, mixed $payload): ApiException
+    /** @param array<array-key, array<array-key, string>> $headers */
+    private function createApiException(int $statusCode, string $operationId, string $responseBody, mixed $payload, array $headers): ApiException
     {
         $message = sprintf('API operation "%s" failed with HTTP status %d.', $operationId, $statusCode);
 {% set groupErrorClasses = {} %}
@@ -326,18 +416,19 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% endfor %}
 {% if groupErrorClasses is empty %}
 
-        return new ApiException($message, $statusCode, $operationId, $responseBody, $payload);
+        return new ApiException($message, $statusCode, $operationId, $responseBody, $payload, headers: $headers);
 {% else %}
 
         return match ($statusCode) {
 {% for entry in groupErrorClasses|sort((a, b) => a.code <=> b.code) %}
-            {{ entry.code }} => new {{ entry.name }}($message, $statusCode, $operationId, $responseBody, $payload),
+            {{ entry.code }} => new {{ entry.name }}($message, $statusCode, $operationId, $responseBody, $payload, headers: $headers),
 {% endfor %}
-            default => new ApiException($message, $statusCode, $operationId, $responseBody, $payload),
+            default => new ApiException($message, $statusCode, $operationId, $responseBody, $payload, headers: $headers),
         };
 {% endif %}
     }
 {% else %}
+{% if group.operations|filter(op => not op.hasErrorAlternatives()) is not empty %}
     private function assertSuccessfulStatus(int $statusCode, string $operationId): void
     {
         if ($statusCode < 200 || $statusCode >= 300) {
@@ -348,6 +439,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             ));
         }
     }
+{% endif %}
 {% endif %}
 {% if group.securitySchemes is not empty %}
 
@@ -412,7 +504,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     /**
      * @param list<string> $declaredContentTypes
      */
-    private function responseContentTypeMatches(string $contentType, array $declaredContentTypes): bool
+    private function responseContentTypeMatches(string $contentType, array $declaredContentTypes{% if group.operations|filter(op => op.hasStatusSpecificResponseContentTypes()) is not empty %}, bool $allowJsonAliases = true{% endif %}): bool
     {
         $actual = strtolower(trim(explode(';', $contentType, 2)[0]));
         $actualParts = explode('/', $actual, 2);
@@ -430,7 +522,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             }
         }
 
-        if ($actualParts[0] === 'application'
+        if ({% if group.operations|filter(op => op.hasStatusSpecificResponseContentTypes()) is not empty %}$allowJsonAliases && {% endif %}$actualParts[0] === 'application'
             && ($actualParts[1] === 'json' || str_ends_with($actualParts[1], '+json'))
         ) {
             foreach ($declaredContentTypes as $declaredContentType) {
@@ -455,6 +547,9 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         string $operationId,
         ?string $defaultEncoding,
         array $declaredContentTypes,
+{% if group.operations|filter(op => op.hasStatusSpecificResponseContentTypes()) is not empty %}
+        bool $allowJsonAliases = true,
+{% endif %}
     ): mixed {
         if ($contentType === '') {
             if ($defaultEncoding === null) {
@@ -465,7 +560,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             }
             $encoding = $defaultEncoding;
         } else {
-            if (!$this->responseContentTypeMatches($contentType, $declaredContentTypes)) {
+            if (!$this->responseContentTypeMatches($contentType, $declaredContentTypes{% if group.operations|filter(op => op.hasStatusSpecificResponseContentTypes()) is not empty %}, $allowJsonAliases{% endif %})) {
                 throw new \UnexpectedValueException(sprintf(
                     'Expected a declared response Content-Type for operation "%s", got content type "%s".',
                     $operationId,
@@ -529,7 +624,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     '    ',
     config.validateClientRequest and hasParameterValues,
     needsClientRequestValidation,
-    config.validateClientResponse and hasResponsePayloads
+    config.validateClientResponse and hasValidatableResponsePayloads
 )|trim("\n", 'right') }}
 {% endif %}
 {% if config.validationStrategy.name == 'SymfonyConstraints' and (config.validateClientRequest or config.validateClientResponse) %}
@@ -538,7 +633,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     '    ',
     config.validateClientRequest and hasParameterValues,
     needsClientRequestValidation,
-    config.validateClientResponse and hasResponsePayloads
+    config.validateClientResponse and hasValidatableResponsePayloads
 )|trim("\n", 'right') }}
 {% endif %}
 {% for op in group.operations %}
@@ -546,8 +641,13 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {{ operation.renderDocblock(op, '    ', true, config.typedResponses, true) }}{% set signature = operation.renderSignature(op, config.typedResponses, true)|trim("\n\r") %}
     {{ signature }}
     {
+{% if op.hasMultipartFiles() and not op.requestBodyRequired %}
+        if ($body === null && ${{ op.multipartFilesParameterName }} !== []) {
+            throw new \InvalidArgumentException('Multipart file metadata requires a request body.');
+        }
+{% endif %}
 {% if op.requestBodyContentTypes|length > 1 %}
-        ${{ op.requestMediaTypeParameterName }} = $this->resolveRequestMediaType(${{ op.requestMediaTypeParameterName }}, {{ op.requestBodyContentTypes|php_export|raw }});
+        ${{ op.requestMediaTypeParameterName }} = $this->resolveRequestMediaType(${{ op.requestMediaTypeParameterName }}, [{% for type in op.requestBodyContentTypes %}{{ type|php_export|raw }}{% if not loop.last %}, {% endif %}{% endfor %}]);
 {% endif %}
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateClientRequest %}
 {% for p in op.allParams() %}
@@ -578,7 +678,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% if hasQuery %}
         $queryString = $this->buildQueryString([
 {% for p in op.queryParams %}
-            ['{{ p.wireName }}', {{ p.wireValueExpression() }}, '{{ p.style }}', {{ p.explode ? 'true' : 'false' }}, {{ p.allowReserved ? 'true' : 'false' }}],
+            ['{{ p.wireName }}', {{ p.wireValueExpression() }}, '{{ p.style }}', {{ p.explode ? 'true' : 'false' }}, {{ p.allowReserved ? 'true' : 'false' }}{% if p.queryMapBounds is not null or p.isObject %}, {{ p.queryMapBounds|php_export_inline|raw }}{% endif %}{% if p.isObject %}, {{ p.objectFieldTypes|keys|php_export_inline|raw }}{% endif %}{% if p.nullableDeepObject %}, true{% endif %}],
 {% endfor %}
 {% if hasSecurityQuery %}
             ...$security['query'],

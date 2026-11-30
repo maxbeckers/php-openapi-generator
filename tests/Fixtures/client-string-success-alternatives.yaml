@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: Client string success alternatives
+  version: 1.0.0
+paths:
+  /skills/{id}/content:
+    get:
+      operationId: downloadSkill
+      tags: [Downloads]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A ZIP file or a JSON string
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: string
+        '204':
+          description: No content
+  /videos/{id}/content:
+    get:
+      operationId: downloadVideo
+      tags: [Downloads]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A JSON string, video or image
+          content:
+            application/json:
+              schema:
+                type: string
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary

@@ -1,0 +1,162 @@
+openapi: 3.1.0
+info:
+  title: JSON object shape
+  version: 1.0.0
+paths:
+  /empty:
+    get:
+      operationId: getEmpty
+      tags: [Objects]
+      responses:
+        '200':
+          description: Empty object
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmptyObject'}
+    post:
+      operationId: postEmpty
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmptyObject'}
+      responses:
+        '204':
+          description: Accepted
+  /objects:
+    get:
+      operationId: getObjects
+      tags: [Objects]
+      responses:
+        '200':
+          description: Array of objects
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/EmptyObject'}
+    post:
+      operationId: postObjects
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {$ref: '#/components/schemas/EmptyObject'}
+      responses:
+        '204':
+          description: Accepted
+  /nested:
+    get:
+      operationId: getNested
+      tags: [Objects]
+      responses:
+        '200':
+          description: Nested objects
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Container'}
+    post:
+      operationId: postNested
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Container'}
+      responses:
+        '204':
+          description: Accepted
+  /state:
+    get:
+      operationId: getState
+      tags: [Objects]
+      responses:
+        '200':
+          description: Enum
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/State'}
+    post:
+      operationId: postState
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/State'}
+      responses:
+        '204':
+          description: Accepted
+  /boolean-state:
+    get:
+      operationId: getBooleanState
+      tags: [Objects]
+      responses:
+        '200':
+          description: Boolean enum
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BooleanState'}
+    post:
+      operationId: postBooleanState
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BooleanState'}
+      responses:
+        '204':
+          description: Accepted
+  /boolean-states:
+    get:
+      operationId: getBooleanStates
+      tags: [Objects]
+      responses:
+        '200':
+          description: Boolean enum array
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/BooleanState'}
+    post:
+      operationId: postBooleanStates
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {$ref: '#/components/schemas/BooleanState'}
+      responses:
+        '204':
+          description: Accepted
+components:
+  schemas:
+    State:
+      type: string
+      enum: [ready, waiting]
+    BooleanState:
+      type: boolean
+      enum: [true, false]
+    EmptyObject:
+      type: object
+      properties:
+        name: {type: string, minLength: 2}
+    Container:
+      type: object
+      required: [child, children, empty_array]
+      properties:
+        child: {$ref: '#/components/schemas/EmptyObject'}
+        children:
+          type: array
+          items: {$ref: '#/components/schemas/EmptyObject'}
+        empty_array:
+          type: array
+          items: {type: string}

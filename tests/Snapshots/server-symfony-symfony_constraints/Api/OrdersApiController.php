@@ -156,7 +156,7 @@ abstract class OrdersApiController implements OrdersApiInterface
         );
         $this->validateSymfonyResponsePayload($result);
 
-        return new JsonResponse($result->toResponseArray(), 201);
+        return new JsonResponse($result->toResponseJsonValue(), 201);
     }
 
     /**

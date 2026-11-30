@@ -1,0 +1,25 @@
+openapi: 3.1.0
+info:
+  title: Scalar and object union
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    TranscriptionChunkingStrategy:
+      type: object
+      oneOf:
+        - type: string
+          enum: [auto]
+        - $ref: '#/components/schemas/VadConfig'
+    VadConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [server_vad]
+        threshold:
+          type: number
+          minimum: 0
+          maximum: 1
+      required: [type, threshold]

@@ -2,17 +2,37 @@
 {% set requestValidator = null %}
 {% if op.requestBodyIsModel() %}
 {% set bodyClass = op.requestBodyType|split('\\')|last %}
+{% endif %}
+{% if op.requestBodyIsModel() or (op.requestBodyType ends with '[]' and '\\' in op.requestBodyType) %}
 {% if config.validateServerRequest and config.validationStrategy.name == 'NativeMethod' %}
 {% set requestValidator = 'validateNativeRequestPayload' %}
 {% elseif config.validateServerRequest and config.validationStrategy.name == 'SymfonyConstraints' %}
 {% set requestValidator = 'validateSymfonyRequestPayload' %}
 {% endif %}
 {% endif %}
-{% if op.requestBodyEncoding == 'multipart' %}
+{% if op.requestBodyEncoding == 'json-multipart' %}
+        $contentType = strtolower(trim(explode(';', $request->headers->get('Content-Type', ''), 2)[0]));
+{% if not op.requestBodyRequired %}
+        if ($contentType === '' && $request->getContent() === '' && $request->request->all() === [] && $request->files->all() === []) {
+            $body = null;
+        } else {
+{% endif %}
+        $this->assertRequestContentType($request, ['application/json', 'multipart/form-data']);
+        if ($contentType === 'multipart/form-data') {
+            $body = $this->parseMultipartRequestBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data), {{ op.requestBodyRequired ? 'true' : 'false' }}, true);
+        } else {
+            if (trim($request->getContent()) !== '' && !str_starts_with(ltrim($request->getContent()), '{')) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
+            }
+            $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
+        }
+{% if not op.requestBodyRequired %}        }
+{% endif %}
+{% elseif op.requestBodyEncoding == 'multipart' %}
 {% if op.requestBodyIsModel() %}
-        $body = $this->parseMultipartRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
+        $body = $this->parseMultipartRequestBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
 {% else %}
-        $body = $this->parseMultipartRequestBody($request, static fn(array $data): array => $data{% if not op.requestBodyRequired %}, false{% endif %});
+        $body = $this->parseMultipartRequestBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, static fn(array $data): array => $data{% if not op.requestBodyRequired %}, false{% endif %});
 {% endif %}
 {% elseif op.requestBodyEncoding == 'form' %}
 {% if op.requestBodyIsModel() %}
@@ -21,7 +41,59 @@
         $body = $this->parseUrlEncodedRequestBody($request, {{ op.requestBodyFormFields|php_export|raw }}, static fn(array $data): array => $data{% if not op.requestBodyRequired %}, false{% endif %});
 {% endif %}
 {% elseif op.requestBodyEncoding == 'raw' %}
-        $body = $this->parseRawRequestBody($request, {{ (op.requestBodyContentTypes|length > 1 ? op.requestBodyContentTypes : op.requestBodyContentType)|php_export|raw }}{% if not op.requestBodyRequired %}, false{% endif %});
+        $body = $this->parseRawRequestBody($request, {% if op.requestBodyContentTypes|length > 1 %}[{% for type in op.requestBodyContentTypes %}{{ type|php_export|raw }}{% if not loop.last %}, {% endif %}{% endfor %}]{% else %}{{ op.requestBodyContentType|php_export|raw }}{% endif %}{% if not op.requestBodyRequired %}, false{% endif %});
+{% elseif op.requestBodyIsEnum and op.requestBodyIsModel() %}
+        $data = $this->parseJsonRequestBodyValue($request{% if not op.requestBodyRequired %}, false{% endif %});
+{% if not op.requestBodyRequired %}
+        if ($data === null && trim($request->getContent()) === '') {
+            $body = null;
+        } else {
+{% endif %}
+        try {
+            $body = {{ bodyClass }}::fromArray($data);
+            if (!$body instanceof {{ bodyClass }}) {
+                throw new \InvalidArgumentException('Invalid enum value.');
+            }
+        } catch (\InvalidArgumentException|\ValueError|\TypeError $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body enum value.', $exception);
+        }
+{% if not op.requestBodyRequired %}
+        }
+{% endif %}
+{% elseif op.requestBodyType ends with '[]' and '\\' in op.requestBodyType %}
+{% set itemClass = op.requestBodyType|slice(0, -2)|split('\\')|last %}
+        $data = $this->parseJsonRequestBodyValue($request{% if not op.requestBodyRequired %}, false{% endif %});
+{% if not op.requestBodyRequired %}
+        if ($data === null && trim($request->getContent()) === '') {
+            $body = null;
+        } else {
+{% endif %}
+        $wireItems = json_decode($request->getContent(), false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($wireItems) || !is_array($data)) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON array.');
+        }
+        $body = [];
+        foreach ($data as $index => $item) {
+            try {
+{% if op.requestBodyIsEnum %}
+                $value = {{ itemClass }}::fromArray($item);
+                if (!$value instanceof {{ itemClass }}) {
+                    throw new \InvalidArgumentException('Invalid enum value.');
+                }
+{% else %}
+                if (!$wireItems[$index] instanceof \stdClass || !is_array($item)) {
+                    throw new \InvalidArgumentException('Request body items must be JSON objects.');
+                }
+                $value = {{ itemClass }}::fromRequestArray($item);
+{% endif %}
+                $body[] = $value;
+            } catch (\InvalidArgumentException|\ValueError|\TypeError $exception) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body item.', $exception);
+            }
+        }
+{% if not op.requestBodyRequired %}
+        }
+{% endif %}
 {% elseif op.requestBodyIsModel() %}
         $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
 {% else %}

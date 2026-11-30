@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: Client success media alternatives
+  version: 1.0.0
+components:
+  schemas:
+    Widget:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+paths:
+  /widgets/{id}:
+    get:
+      operationId: fetchWidget
+      tags: [Widgets]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A widget or its raw diff representation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+            application/vnd.github.diff:
+              schema:
+                type: string
+            application/vnd.github.patch:
+              schema:
+                type: string

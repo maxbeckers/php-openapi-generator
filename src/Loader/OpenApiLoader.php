@@ -29,6 +29,8 @@ class OpenApiLoader
     /** @var array<string, mixed> */
     private array $inspectedDocument = [];
 
+    private bool $supportsOpenApi30Nullable = true;
+
     public function __construct(private readonly ?LocalReferenceResolver $referenceResolver = null)
     {
     }
@@ -43,7 +45,7 @@ class OpenApiLoader
         return $this->load($raw);
     }
 
-    public function inspectFile(string $path, DiagnosticBag $diagnostics): ?OpenApiSpec
+    public function inspectFile(string $path, DiagnosticBag $diagnostics, bool $allowNullableObjectIntersection = false): ?OpenApiSpec
     {
         $resolver = $this->referenceResolver ?? new LocalReferenceResolver();
         $this->inspectedResolver = $resolver;
@@ -72,6 +74,19 @@ class OpenApiLoader
             return null;
         }
 
+        if ($allowNullableObjectIntersection && preg_match('/^3\.[12]\.\d+$/', (string) ($raw['openapi'] ?? '')) === 1) {
+            foreach ((new NullableObjectIntersectionCompatibility())->normalize($raw) as $pointer) {
+                [$document, $sourcePointer] = $resolver->sourceLocation($pointer);
+                $diagnostics->add(new Diagnostic(
+                    'schema.nullable-object-compatibility',
+                    'warning',
+                    $sourcePointer,
+                    'A null-only intersection with an object reference was interpreted as a nullable object.',
+                    'Disable allowNullableObjectIntersection to enforce the original schema.',
+                    $document,
+                ));
+            }
+        }
         $this->inspectedDocument = $raw;
 
         return $this->load($raw);
@@ -103,6 +118,7 @@ class OpenApiLoader
     {
         $spec = new OpenApiSpec();
         $spec->openapi = (string) ($data['openapi'] ?? '');
+        $this->supportsOpenApi30Nullable = preg_match('/^3\.0\.\d+$/', $spec->openapi) === 1;
         $spec->info = $this->loadInfo($data['info'] ?? []);
         $spec->servers = $this->loadServers($data['servers'] ?? []);
         $supportsOpenApi32 = preg_match('/^3\.2\.\d+$/', $spec->openapi) === 1;
@@ -238,7 +254,10 @@ class OpenApiLoader
     /** @param array<string, mixed> $data */
     public function loadSchema(array $data): Schema
     {
+        $data = RedundantStringUnion::simplify($data);
         $schema = new Schema();
+        $schema->requiredPropertyUnion = RequiredPropertyUnion::matches($data);
+        $schema->openScalarObject = OpenScalarObject::matches($data);
 
         if (isset($data['$ref'])) {
             $schema->ref = (string) $data['$ref'];
@@ -259,7 +278,7 @@ class OpenApiLoader
         } else {
             $schema->type = $rawType !== null ? (string) $rawType : null;
             $schema->types = $schema->type !== null && $schema->type !== 'null' ? [$schema->type] : [];
-            $schema->nullable = (bool) ($data['nullable'] ?? false);
+            $schema->nullable = $this->supportsOpenApi30Nullable && (bool) ($data['nullable'] ?? false);
         }
 
         if (array_key_exists('default', $data)) {
@@ -332,6 +351,9 @@ class OpenApiLoader
         }
         $schema->minProperties = isset($data['minProperties']) ? (int) $data['minProperties'] : null;
         $schema->maxProperties = isset($data['maxProperties']) ? (int) $data['maxProperties'] : null;
+        if (isset($data['propertyNames']) && is_array($data['propertyNames'])) {
+            $schema->propertyNames = $this->loadSchema($data['propertyNames']);
+        }
 
         if (isset($data['additionalProperties'])) {
             if (is_bool($data['additionalProperties'])) {
@@ -571,6 +593,7 @@ class OpenApiLoader
         $resp = new Response();
         $resp->description = (string) ($data['description'] ?? '');
         $resp->extensions = $this->extractExtensions($data);
+        $resp->headers = is_array($data['headers'] ?? null) ? $data['headers'] : [];
 
         foreach ($data['content'] ?? [] as $contentType => $mediaData) {
             if (is_array($mediaData)) {

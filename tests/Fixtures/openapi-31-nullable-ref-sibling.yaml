@@ -1,0 +1,22 @@
+openapi: 3.1.0
+info:
+  title: OpenAPI 3.1 Nullable Ref Sibling
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Text:
+      type: string
+    NullableRefSiblings:
+      type: object
+      properties:
+        direct:
+          $ref: '#/components/schemas/Text'
+          nullable: true
+        intersected:
+          allOf:
+            - $ref: '#/components/schemas/Text'
+            - nullable: true
+      required:
+        - direct
+        - intersected

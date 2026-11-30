@@ -97,7 +97,7 @@ readonly class OpenApiService
         $validator = new PreflightValidator();
         $validator->validateConfig($config, $diagnostics);
         $specFile = $this->resolvePath($config->specFile, $configDir);
-        $spec = $this->loader->inspectFile($specFile, $diagnostics);
+        $spec = $this->loader->inspectFile($specFile, $diagnostics, $config->allowNullableObjectIntersection);
         if ($spec === null) {
             return [];
         }
@@ -168,8 +168,8 @@ readonly class OpenApiService
                 }
             }
         }
+        $hasOptionalProperties = false;
         if ($config->propertyPresenceMode === PropertyPresenceMode::Sentinel) {
-            $hasOptionalProperties = false;
             foreach ($contexts as $context) {
                 foreach ($context->schema->properties as $property) {
                     if (!$property->required) {
@@ -178,15 +178,34 @@ readonly class OpenApiService
                     }
                 }
             }
-            if ($hasOptionalProperties) {
-                $this->addSymbol(
-                    $symbols,
-                    $naming->modelNamespace() . '\\UnsetValue',
-                    $diagnostics,
-                );
-                foreach ($modelGenerator->generateUnsetValue() as $path => $content) {
-                    $this->addFile($files, $filePaths, $path, $content, $diagnostics);
+        }
+        $hasNullableDeepObjectParameter = false;
+        foreach ($spec->paths as $pathItem) {
+            foreach ($pathItem->parameters as $parameter) {
+                if ($this->isNullableDeepObjectParameter($parameter)) {
+                    $hasNullableDeepObjectParameter = true;
+                    break 2;
                 }
+            }
+            foreach ($pathItem->getOperations() as $operation) {
+                foreach ($operation->parameters as $parameter) {
+                    if ($this->isNullableDeepObjectParameter($parameter)) {
+                        $hasNullableDeepObjectParameter = true;
+                        break 3;
+                    }
+                }
+            }
+        }
+        if (($config->propertyPresenceMode === PropertyPresenceMode::Sentinel && $hasOptionalProperties)
+            || $hasNullableDeepObjectParameter
+        ) {
+            $this->addSymbol(
+                $symbols,
+                $naming->modelNamespace() . '\\UnsetValue',
+                $diagnostics,
+            );
+            foreach ($modelGenerator->generateUnsetValue() as $path => $content) {
+                $this->addFile($files, $filePaths, $path, $content, $diagnostics);
             }
         }
 
@@ -227,8 +246,16 @@ readonly class OpenApiService
                 if ($groups[0]->allSecuritySchemes !== []) {
                     $this->addSymbol($symbols, $groups[0]->namespace . '\\ApiCredentials', $diagnostics);
                 }
-                if ($config->typedErrorResponses) {
+                $hasErrorAlternatives = false;
+                foreach ($groups as $group) {
+                    foreach ($group->operations as $operation) {
+                        $hasErrorAlternatives = $hasErrorAlternatives || $operation->hasErrorAlternatives();
+                    }
+                }
+                if ($config->typedErrorResponses || $hasErrorAlternatives) {
                     $this->addSymbol($symbols, $groups[0]->namespace . '\\Exception\\ApiException', $diagnostics);
+                }
+                if ($config->typedErrorResponses) {
                     $exceptionClasses = [];
                     foreach ($groups as $group) {
                         foreach ($group->operations as $operation) {
@@ -282,6 +309,20 @@ readonly class OpenApiService
         }
 
         return $files;
+    }
+
+    private function isNullableDeepObjectParameter(\MaxBeckers\OpenApiGenerator\Spec\Parameter $parameter): bool
+    {
+        $schema = $parameter->schema;
+
+        return $parameter->in === 'query'
+            && ($parameter->style ?? 'form') === 'deepObject'
+            && !$parameter->required
+            && $schema !== null
+            && $schema->hasType('object')
+            && $schema->hasType('null')
+            && $schema->additionalProperties instanceof \MaxBeckers\OpenApiGenerator\Spec\Schema
+            && $schema->additionalProperties->type === 'string';
     }
 
     /**

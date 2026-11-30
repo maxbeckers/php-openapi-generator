@@ -1,0 +1,32 @@
+openapi: 3.1.0
+info:
+  title: OpenAPI 3.1 Object Ref Sibling
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Alpha:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [alpha]
+        value:
+          type: string
+      required: [kind, value]
+    Beta:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [beta]
+        count:
+          type: integer
+      required: [kind, count]
+    Choice:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/Alpha'
+          type: object
+        - $ref: '#/components/schemas/Beta'
+          type: object

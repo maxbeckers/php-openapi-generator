@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
+use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\Context\GenerationContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\PropertyContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\SchemaContext;
@@ -102,6 +103,7 @@ class ModelGenerator implements GeneratorInterface
     public function buildContexts(Components $components, array $kinds): array
     {
         $this->resolvePropertyNames($components);
+        $unionWrapperRoots = $this->getUndiscriminatedUnionWrapperRoots($components);
         $contexts = [];
 
         foreach ($kinds as $schemaName => $kind) {
@@ -114,7 +116,13 @@ class ModelGenerator implements GeneratorInterface
                 continue;
             }
 
-            $schemaContext = $this->buildSchemaContext($schemaName, $schema, $kind, $components);
+            $schemaContext = $this->buildSchemaContext(
+                $schemaName,
+                $schema,
+                $kind,
+                $components,
+                isset($unionWrapperRoots[$schemaName]),
+            );
             $contexts[] = new GenerationContext($this->config, $schemaContext);
         }
 
@@ -140,6 +148,7 @@ class ModelGenerator implements GeneratorInterface
 
             if ($sc->kind === SchemaKind::Object
                 && (!empty($schema->oneOf) || !empty($schema->anyOf))
+                && !$sc->isUnionWrapper
             ) {
                 $baseFqcn = $sc->namespace . '\\' . $sc->className;
                 foreach ($this->getDiscriminatorChildSchemaNames($schema) as $childSchemaName) {
@@ -176,6 +185,15 @@ class ModelGenerator implements GeneratorInterface
             $sc = $ctx->schema;
             $contextsByName[$sc->schemaName] = $sc;
             $contextsByClass[strtolower($sc->namespace . '\\' . $sc->className)] = $sc;
+        }
+        foreach ($contexts as $ctx) {
+            $parentClass = $ctx->schema->parentClass;
+            if ($parentClass !== null) {
+                $parent = $contextsByClass[strtolower($parentClass)] ?? null;
+                if ($parent !== null) {
+                    $parent->schema->openScalarObject = false;
+                }
+            }
         }
         foreach ($contexts as $ctx) {
             $sc = $ctx->schema;
@@ -265,6 +283,7 @@ class ModelGenerator implements GeneratorInterface
         Schema     $schema,
         SchemaKind $kind,
         Components $components,
+        bool $isUnionWrapper = false,
     ): SchemaContext
     {
         $namespace = $this->naming->modelNamespace();
@@ -312,6 +331,8 @@ class ModelGenerator implements GeneratorInterface
                         $refName = $this->extractRefName($sub->ref);
                         $fqcn = $namespace . '\\' . $this->generatedSchemaName($refName);
                         $unionTypes[] = $imports->add($fqcn);
+                    } elseif ($isUnionWrapper) {
+                        $unionTypes[] = null;
                     }
                 }
             }
@@ -319,7 +340,11 @@ class ModelGenerator implements GeneratorInterface
 
         $discriminatorCases = $this->buildDiscriminatorCases($schemaName, $schema, $components, $imports);
 
+        $hasScalarUnionBranch = $isUnionWrapper && $this->hasScalarUnionBranch($schema);
         $validationSchema = $this->buildValidationSchemaData($schema, $components);
+        if ($hasScalarUnionBranch) {
+            unset($validationSchema['type']);
+        }
         $validationSchemas = $this->buildValidationSchemaRegistry($schema, $components);
         $ctx = new SchemaContext(
             schemaName: $schemaName,
@@ -339,6 +364,9 @@ class ModelGenerator implements GeneratorInterface
             validationSchemas: $validationSchemas,
             hasAdvancedValidationRules: $this->containsAdvancedValidationRules([$validationSchema, ...array_values($validationSchemas)]),
             imports: $imports,
+            isUnionWrapper: $isUnionWrapper,
+            hasScalarUnionBranch: $hasScalarUnionBranch,
+            closedObjectProperties: $this->closedObjectProperties($schema, $components),
         );
 
         foreach ($this->schemaPlugins as $plugin) {
@@ -346,6 +374,206 @@ class ModelGenerator implements GeneratorInterface
         }
 
         return $ctx;
+    }
+
+    /**
+     * Return the property names allowed by every closed object assertion in
+     * this schema's allOf/reference graph.
+     *
+     * @return list<string>|null
+     */
+    private function closedObjectProperties(Schema $schema, Components $components): ?array
+    {
+        $closedSets = [];
+        $visitedRefs = [];
+        $visit = function (Schema $current) use (&$visit, &$closedSets, &$visitedRefs, $components): void {
+            if ($current->additionalProperties === false) {
+                $closedSets[] = array_map('strval', array_keys($current->properties));
+            }
+            if ($current->ref !== null) {
+                $refName = $this->extractRefName($current->ref);
+                if ($refName !== '' && !isset($visitedRefs[$refName]) && isset($components->schemas[$refName])) {
+                    $visitedRefs[$refName] = true;
+                    $visit($components->schemas[$refName]);
+                }
+            }
+            foreach ($current->allOf as $member) {
+                $visit($member);
+            }
+        };
+        $visit($schema);
+        if ($closedSets === []) {
+            return null;
+        }
+
+        $allowed = array_shift($closedSets);
+        foreach ($closedSets as $closedSet) {
+            $allowed = array_values(array_intersect($allowed, $closedSet));
+        }
+
+        return array_values(array_unique($allowed));
+    }
+
+    /**
+     * Shared branches and inline object branches cannot be represented through
+     * PHP inheritance. Use wrapper models for those undiscriminated unions.
+     *
+     * @return array<string, true>
+     */
+    private function getUndiscriminatedUnionWrapperRoots(Components $components): array
+    {
+        $owners = [];
+        $wrapperRoots = [];
+        foreach ($components->schemas as $rootName => $schema) {
+            if ($schema->discriminator !== null
+                || $schema->allOf !== []
+                || ($schema->type !== 'object' && $schema->properties === [])
+                || (
+                    $this->config->validationStrategy === ValidationStrategy::NativeMethod
+                    && $this->config->propertyPresenceMode === PropertyPresenceMode::Sentinel
+                    && $schema->requiredPropertyUnion
+                )
+            ) {
+                continue;
+            }
+            $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+            if ($members === []) {
+                continue;
+            }
+            $hasRawValueBranch = false;
+            $allBranchesSupported = true;
+            foreach ($members as $member) {
+                if ($member->ref === null) {
+                    if (($member->type === 'object' || $member->properties !== [])
+                        && $member->allOf === []
+                    ) {
+                        $hasRawValueBranch = true;
+                        continue;
+                    }
+                    if ($this->isSupportedInlineComposedObjectUnionBranch($member, $components)) {
+                        $hasRawValueBranch = true;
+                        continue;
+                    }
+                    if ($this->isRequiredOnlyUnionBranch($member)) {
+                        $hasRawValueBranch = true;
+                        continue;
+                    }
+                    if ($this->isScalarUnionBranch($member)
+                        && $schema->properties === []
+                        && $schema->required === []
+                    ) {
+                        $hasRawValueBranch = true;
+                        continue;
+                    }
+                    $allBranchesSupported = false;
+                    continue;
+                }
+                $branchName = str_replace(['~1', '~0'], ['/', '~'], $this->extractRefName($member->ref));
+                $branch = $components->schemas[$branchName] ?? null;
+                if ($branch === null
+                    || ($branch->type !== 'object' && $branch->properties === [])
+                    || $branch->allOf !== []
+                ) {
+                    $allBranchesSupported = false;
+                    continue;
+                }
+                $owners[$branchName][$rootName] = true;
+            }
+            if ($hasRawValueBranch && $allBranchesSupported) {
+                $wrapperRoots[$rootName] = true;
+            }
+        }
+
+        foreach ($owners as $roots) {
+            if (count($roots) < 2) {
+                continue;
+            }
+            foreach ($roots as $rootName => $_) {
+                $wrapperRoots[$rootName] = true;
+            }
+        }
+
+        return $wrapperRoots;
+    }
+
+    private function isRequiredOnlyUnionBranch(Schema $schema): bool
+    {
+        return $schema->ref === null
+            && $schema->type === null
+            && $schema->types === []
+            && $schema->properties === []
+            && $schema->required !== []
+            && $schema->allOf === []
+            && $schema->oneOf === []
+            && $schema->anyOf === [];
+    }
+
+    private function hasScalarUnionBranch(Schema $schema): bool
+    {
+        if ($schema->properties !== [] || $schema->required !== []) {
+            return false;
+        }
+
+        $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+
+        foreach ($members as $member) {
+            if ($this->isScalarUnionBranch($member)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isScalarUnionBranch(Schema $schema): bool
+    {
+        $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+
+        return $schema->ref === null
+            && count($types) === 1
+            && in_array($types[0], ['string', 'integer', 'number', 'boolean'], true)
+            && $schema->properties === []
+            && $schema->allOf === []
+            && $schema->oneOf === []
+            && $schema->anyOf === [];
+    }
+
+    private function isSupportedInlineComposedObjectUnionBranch(Schema $schema, Components $components): bool
+    {
+        if ($schema->ref !== null
+            || $schema->allOf === []
+            || $schema->oneOf !== []
+            || $schema->anyOf !== []
+        ) {
+            return false;
+        }
+
+        foreach ($schema->allOf as $member) {
+            if ($member->ref !== null) {
+                $branchName = str_replace(['~1', '~0'], ['/', '~'], $this->extractRefName($member->ref));
+                $branch = $components->schemas[$branchName] ?? null;
+                if ($branch === null
+                    || ($branch->type !== 'object' && $branch->properties === [])
+                    || $branch->allOf !== []
+                    || $branch->oneOf !== []
+                    || $branch->anyOf !== []
+                ) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (($member->type !== 'object' && $member->properties === [])
+                || $member->allOf !== []
+                || $member->oneOf !== []
+                || $member->anyOf !== []
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -424,7 +652,7 @@ class ModelGenerator implements GeneratorInterface
         $resolvedPropertyNames = $this->propertyNames[$schemaName];
         foreach ($allProperties as $wireName => $propSchema) {
             $wireName = (string)$wireName;
-            $propSchema = $this->resolvePropertyAlias($propSchema, $components);
+            $propSchema = $this->resolvePropertyAlias($this->normalizeNullableModelReference($propSchema, $components), $components);
             if ($propSchema->items !== null) {
                 $propSchema = clone $propSchema;
                 $propSchema->items = $this->resolvePropertyAlias($propSchema->items, $components);
@@ -778,6 +1006,65 @@ class ModelGenerator implements GeneratorInterface
         return '';
     }
 
+    private function normalizeNullableModelReference(Schema $schema, Components $components): Schema
+    {
+        if (count($schema->anyOf) !== 2) {
+            return $schema;
+        }
+        $outer = $this->withoutSchemaAnnotations($schema);
+        $outer->anyOf = [];
+        if ($outer != new Schema()) {
+            return $schema;
+        }
+        $reference = null;
+        $hasNull = false;
+        foreach ($schema->anyOf as $branch) {
+            $plain = $this->withoutSchemaAnnotations($branch);
+            if ($plain->ref !== null) {
+                $ref = $plain->ref;
+                $plain->ref = null;
+                $name = $this->extractRefName($ref);
+                if ($reference !== null || $plain != new Schema()
+                    || !isset($components->schemas[$name]) || $this->resolver->getKind($name) !== SchemaKind::Object
+                ) {
+                    return $schema;
+                }
+                $reference = $ref;
+            } else {
+                $nullSchema = new Schema();
+                $nullSchema->type = 'null';
+                if ($hasNull || $plain != $nullSchema) {
+                    return $schema;
+                }
+                $hasNull = true;
+            }
+        }
+        if (!$hasNull || $reference === null) {
+            return $schema;
+        }
+        $result = clone $schema;
+        $result->anyOf = [];
+        $result->ref = $reference;
+        $result->nullable = true;
+
+        return $result;
+    }
+
+    private function withoutSchemaAnnotations(Schema $schema): Schema
+    {
+        $result = clone $schema;
+        $result->description = null;
+        $result->deprecated = false;
+        $result->readOnly = false;
+        $result->writeOnly = false;
+        $result->default = null;
+        $result->hasDefault = false;
+        $result->example = null;
+        $result->extensions = [];
+
+        return $result;
+    }
+
     private function resolvePropertyAlias(Schema $schema, Components $components): Schema
     {
         $seen = [];
@@ -909,12 +1196,18 @@ class ModelGenerator implements GeneratorInterface
         if ($schema->ref !== null) {
             $name = $this->extractRefName($schema->ref);
             if (isset($components->schemas[$name])) {
-                $definition['$ref'] = $name;
+                if ($schema->nullable && $schema->type === null && $schema->types === []
+                    && $schema->anyOf === [] && $schema->oneOf === []
+                ) {
+                    $definition['anyOf'] = [['$ref' => $name], ['type' => 'null']];
+                } else {
+                    $definition['$ref'] = $name;
+                }
                 $references[$name] = true;
             }
         }
         $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
-        if ($schema->nullable && !in_array('null', $types, true)) {
+        if ($schema->nullable && !isset($definition['anyOf']) && !in_array('null', $types, true)) {
             $types[] = 'null';
         }
         if ($types !== []) {

@@ -42,7 +42,7 @@ final class GeneratedClientRuntimeTest extends TestCase
     /** @var list<array{method: string, url: string, headers: array<string, string>, body: string}> */
     private array $requests = [];
 
-    /** @var list<array{int, array<string, string>, string}> */
+    /** @var list<array{int, array<string, string|list<string>>, string}> */
     private array $responses = [];
 
     private ?MockHandler $guzzleHandler = null;
@@ -68,6 +68,108 @@ final class GeneratedClientRuntimeTest extends TestCase
         foreach (HttpClientAdapter::cases() as $adapter) {
             yield $adapter->value => [$adapter];
         }
+    }
+
+    #[DataProvider('adapters')]
+    public function testJsonRequestObjectShapes(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'response-json-objects.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Objects');
+        $empty = $this->model('EmptyObject');
+        $container = $this->model('Container');
+        $state = $this->model('State');
+        $booleanState = $this->model('BooleanState');
+        for ($i = 0; $i < 7; ++$i) {
+            $this->queueResponse(204, [], '');
+        }
+        $client->postEmpty($empty::fromArray([]));
+        $client->postObjects([$empty::fromArray([])]);
+        $client->postObjects([]);
+        $client->postNested($container::fromArray(['child' => [], 'children' => [[]], 'empty_array' => []]));
+        $client->postState($state::fromArray('ready'));
+        $client->postBooleanState($booleanState::fromArray(false));
+        $client->postBooleanStates([$booleanState::fromArray(false), $booleanState::fromArray(true)]);
+        self::assertSame(
+            ['{}', '[{}]', '[]', '{"child":{},"children":[{}],"empty_array":[]}', '"ready"', 'false', '[false,true]'],
+            array_column($this->requests, 'body'),
+        );
+    }
+
+    #[DataProvider('adapters')]
+    public function testJsonEnumArrayResponses(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'response-json-objects.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Objects');
+        $enum = $this->model('BooleanState');
+        $this->queueResponse(200, self::JSON, '[false,true]');
+        $this->queueResponse(200, self::JSON, '[null]');
+        self::assertSame([$enum::fromArray(false), $enum::fromArray(true)], $client->getBooleanStates());
+        $this->expectException(\UnexpectedValueException::class);
+        $client->getBooleanStates();
+    }
+
+    #[DataProvider('adapters')]
+    public function testInvalidJsonEnumResponseIsReported(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'response-json-objects.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Objects');
+        $this->queueResponse(200, self::JSON, '"not-a-boolean"');
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('valid enum response');
+        $client->getBooleanState();
+    }
+
+    #[DataProvider('adapters')]
+    public function testModelResponsesPreserveObjectAndArrayShapes(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'response-json-objects.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Objects');
+        $this->queueResponse(200, self::JSON, '{}');
+        $this->queueResponse(200, self::JSON, '[]');
+        $this->queueResponse(200, self::JSON, '[{}]');
+        self::assertInstanceOf($this->model('EmptyObject'), $client->getEmpty());
+        self::assertSame([], $client->getObjects());
+        self::assertInstanceOf($this->model('EmptyObject'), $client->getObjects()[0]);
+
+        foreach ([
+            ['getEmpty', '[]'],
+            ['getEmpty', '[{}]'],
+            ['getObjects', '{}'],
+            ['getObjects', '[[]]'],
+            ['getObjects', '[{},[]]'],
+        ] as [$method, $body]) {
+            $this->queueResponse(200, self::JSON, $body);
+            try {
+                $client->$method();
+                self::fail('Expected an invalid JSON shape to be rejected.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertStringContainsString('JSON', $exception->getMessage());
+            }
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testNestedDirectionalRequestSerialization(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'nested-directional-models.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Records');
+        $class = $this->model('Derived');
+        $child = ['name' => 'Ada', 'id' => 17, 'secret' => 'private'];
+        $model = $class::fromArray([
+            'child' => $child,
+            'children' => [$child],
+            'base_id' => 'server',
+            'base_secret' => 'client',
+            'extra' => $child,
+        ]);
+        $this->queueResponse(200, self::JSON, json_encode($model->toResponseArray(), JSON_THROW_ON_ERROR));
+        $client->createRecord($model);
+        $payload = json_decode($this->requests[0]['body'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(['name' => 'Ada', 'secret' => 'private'], $payload['child']);
+        self::assertSame([['name' => 'Ada', 'secret' => 'private']], $payload['children']);
+        self::assertSame(['name' => 'Ada', 'secret' => 'private'], $payload['extra']);
+        self::assertArrayNotHasKey('base_id', $payload);
+        self::assertSame('client', $payload['base_secret']);
     }
 
     public function testNormalizedApiTagCollisionsGenerateDistinctClientClasses(): void
@@ -120,7 +222,73 @@ final class GeneratedClientRuntimeTest extends TestCase
         } catch (\InvalidArgumentException $exception) {
             self::assertStringContainsString('application/zip', $exception->getMessage());
         }
+
         self::assertCount(1, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testJsonAndMultipartRequestsSelectWireEncoding(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'json-multipart-request.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Containers');
+        $model = $this->model('CreateContainerFileBody');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $client->createContainerFile('application/json', 'c1', $model::fromArray(['file_id' => 'file-1']));
+        $client->createContainerFile('Multipart/Form-Data; boundary=ignored', 'c1', $model::fromArray(['file' => "\x00\xFFdata"]), ['file' => ['filename' => 'data.bin']]);
+        $client->createContainerFile('application/json', 'c1', $model::fromArray([]));
+        self::assertSame('application/json', $this->requests[0]['headers']['content-type']);
+        self::assertSame(['file_id' => 'file-1'], json_decode($this->requests[0]['body'], true, 512, JSON_THROW_ON_ERROR));
+        self::assertStringStartsWith('multipart/form-data; boundary=', $this->requests[1]['headers']['content-type']);
+        self::assertStringContainsString('filename="data.bin"', $this->requests[1]['body']);
+        self::assertStringContainsString("\x00\xFFdata", $this->requests[1]['body']);
+        self::assertSame('{}', $this->requests[2]['body']);
+        $this->queueResponse(204, [], '');
+        $client->optionalUpload('application/json', null);
+        self::assertSame('', $this->requests[3]['body']);
+        try {
+            $client->createContainerFile('application/json', 'c1', $model::fromArray(['file_id' => 'file-1']), ['file' => ['filename' => 'data.bin']]);
+            self::fail('JSON requests must not silently discard multipart metadata.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('Multipart', $exception->getMessage());
+        }
+        try {
+            $client->optionalUpload('application/json', null, ['file' => ['filename' => 'data.bin']]);
+            self::fail('JSON requests must not silently discard multipart metadata.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('Multipart', $exception->getMessage());
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testGitHubRawMarkdownRequestMediaTypes(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'github-markdown-raw.yaml');
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+        $client = $this->instantiateClient($adapter, api: 'Markdown');
+        $body = "# Hello **world**\n\x00";
+
+        foreach (['text/plain', 'text/x-markdown'] as $index => $mediaType) {
+            $this->queueResponse(204, [], '');
+            $client->renderRaw($mediaType, $body);
+            self::assertSame('POST', $this->requests[$index]['method']);
+            self::assertSame('https://api.example.test/v1/markdown/raw', $this->requests[$index]['url']);
+            self::assertSame($mediaType, $this->requests[$index]['headers']['content-type'] ?? null);
+            self::assertSame($body, $this->requests[$index]['body']);
+        }
+
+        $this->queueResponse(204, [], '');
+        $client->renderRaw('text/plain', null);
+        self::assertSame('', $this->requests[2]['body']);
+
+        try {
+            $client->renderRaw('application/json', $body);
+            self::fail('Undeclared request media types should be rejected.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('application/json', $exception->getMessage());
+        }
+        self::assertCount(3, $this->requests);
     }
 
     #[DataProvider('adapters')]
@@ -150,6 +318,33 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertSame('QUERY', $this->requests[0]['method']);
         self::assertSame('https://api.example.test/v1/search', $this->requests[0]['url']);
         self::assertSame(['term' => 'example'], json_decode($this->requests[0]['body'], true));
+    }
+
+    #[DataProvider('adapters')]
+    public function testGitHubMultiSegmentPathEncoding(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'github-multi-segment-paths.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Repositories');
+        foreach (range(1, 4) as $_) {
+            $this->queueResponse(204, [], '');
+        }
+        $client->getContent('some org', 'dir/a b/ü#%.txt');
+        $client->getStorageRecords('sha256:abc/part');
+        $client->getPlain('a/b');
+        $client->getQuery('refs/heads/main');
+        self::assertSame('https://api.example.test/v1/repos/some%20org/contents/dir/a%20b/%C3%BC%23%25.txt', $this->requests[0]['url']);
+        self::assertSame('https://api.example.test/v1/artifacts/sha256%3Aabc/part/metadata/storage-records', $this->requests[1]['url']);
+        self::assertSame('https://api.example.test/v1/plain/a%2Fb', $this->requests[2]['url']);
+        self::assertSame('https://api.example.test/v1/query?ref=refs%2Fheads%2Fmain', $this->requests[3]['url']);
+        foreach (['', '/a', 'a/', 'a//b', '.', '..', 'a/../b', 'a/./b'] as $invalid) {
+            try {
+                $client->getContent('owner', $invalid);
+                self::fail('Unsafe multi-segment path must be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        self::assertCount(4, $this->requests);
     }
 
     #[DataProvider('adapters')]
@@ -221,6 +416,86 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     #[DataProvider('adapters')]
+    public function testExplodedFormObjectQueryParametersAreFlattened(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'parameter-serialization.yaml');
+        $client = $this->instantiateClient($adapter);
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+
+        $filter = ($this->model('Filter'))::fromArray(['term' => 'a b', 'page' => 2]);
+        $client->searchFlatWidgets($filter);
+        $client->searchFlatWidgets(null);
+        $client->searchFlatWidgets(($this->model('Filter'))::fromArray([]));
+
+        self::assertSame(
+            'https://api.example.test/v1/search-flat?term=a%20b&page=2',
+            $this->requests[0]['url'],
+        );
+        self::assertSame('https://api.example.test/v1/search-flat', $this->requests[1]['url']);
+        self::assertSame('https://api.example.test/v1/search-flat', $this->requests[2]['url']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testMetadataQueryMapsPreserveValuesAndEnforceBounds(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'openai-metadata-query.yaml');
+        $client = $this->instantiateClient($adapter);
+        $this->queueResponse(204, [], '');
+        $client->listSessions(['k ey' => '', 'topic' => 'a&b', str_repeat('k', 64) => str_repeat('v', 512)], 3);
+        $url = $this->requests[0]['url'];
+        self::assertStringContainsString('k%20ey', $url);
+        self::assertStringContainsString('=a%26b', $url);
+        self::assertStringContainsString(str_repeat('k', 64), $url);
+        self::assertStringContainsString(str_repeat('v', 512), $url);
+        self::assertStringContainsString('limit=3', $url);
+
+        foreach ([
+            ['' => 'v'],
+            [str_repeat('k', 65) => 'v'],
+            ['key' => str_repeat('v', 513)],
+            array_fill_keys(array_map(static fn (int $i): string => 'k' . $i, range(1, 17)), 'v'),
+            ['key' => 3],
+            ['key' => ['nested']],
+            ["\xff" => 'v'],
+        ] as $invalid) {
+            try {
+                $client->listSessions($invalid, null);
+                self::fail('Expected invalid metadata to be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('metadata', $exception->getMessage());
+            }
+        }
+        $this->queueResponse(204, [], '');
+        $client->listSessions([], null);
+        self::assertSame('https://api.example.test/v1/sessions', $this->requests[1]['url']);
+        $this->queueResponse(204, [], '');
+        $client->listSessions([str_repeat('é', 64) => str_repeat('é', 512)], null);
+        self::assertStringContainsString('%C3%A9', $this->requests[2]['url']);
+        $this->queueResponse(204, [], '');
+        $client->listSessions(array_fill_keys(array_map(static fn (int $i): string => 'k' . $i, range(1, 16)), ''), null);
+        self::assertSame(16, substr_count($this->requests[3]['url'], '='));
+
+        $unsetValue = $this->model('UnsetValue');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $client->listFineTuningJobs($unsetValue::Value);
+        $client->listFineTuningJobs(null);
+        $client->listFineTuningJobs([]);
+        $client->listFineTuningJobs(['k ey' => '']);
+        $client->listFineTuningJobs(['' => 'value']);
+        self::assertSame('https://api.example.test/v1/fine-tuning/jobs', $this->requests[4]['url']);
+        self::assertSame('https://api.example.test/v1/fine-tuning/jobs?metadata=null', $this->requests[5]['url']);
+        self::assertSame('https://api.example.test/v1/fine-tuning/jobs', $this->requests[6]['url']);
+        self::assertSame('https://api.example.test/v1/fine-tuning/jobs?metadata%5Bk%20ey%5D=', $this->requests[7]['url']);
+        self::assertSame('https://api.example.test/v1/fine-tuning/jobs?metadata%5B%5D=value', $this->requests[8]['url']);
+    }
+
+    #[DataProvider('adapters')]
     public function testSameWireParameterNameInDifferentLocationsGetsUniqueArguments(HttpClientAdapter $adapter): void
     {
         $this->generateClient($adapter, ValidationStrategy::None, fixture: 'parameter-name-collisions.yaml');
@@ -283,6 +558,260 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     #[DataProvider('adapters')]
+    public function testClientSelectsJsonModelAndRawSuccessByResponseMediaType(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient(
+            $adapter,
+            ValidationStrategy::None,
+            fixture: 'client-success-media-alternatives.yaml',
+        );
+        $client = $this->instantiateClient($adapter);
+        $this->queueResponse(200, ['Content-Type' => 'application/json'], '{"id":"w1","name":"Widget"}');
+        $this->queueResponse(200, ['Content-Type' => 'application/vnd.github.diff'], 'diff --git a/file b/file');
+        $this->queueResponse(200, ['Content-Type' => 'application/vnd.github.patch'], '--- a/file');
+
+        $widget = $client->fetchWidget('w1');
+        self::assertInstanceOf($this->model('Widget'), $widget);
+        self::assertSame('w1', $widget->id);
+        self::assertSame('Widget', $widget->name);
+        self::assertSame('diff --git a/file b/file', $client->fetchWidget('w1'));
+        self::assertSame('--- a/file', $client->fetchWidget('w1'));
+
+        $this->queueResponse(200, [], 'ambiguous body');
+        $this->expectException(\UnexpectedValueException::class);
+        $client->fetchWidget('w1');
+    }
+
+    #[DataProvider('adapters')]
+    public function testSuccessContentTypeIsSelectedForItsStatus(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'client-response-status-media.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Documents');
+        $this->queueResponse(200, ['Content-Type' => 'text/html; charset=utf-8'], '<p>ok</p>');
+        self::assertSame('<p>ok</p>', $client->getDocument());
+
+        $this->queueResponse(200, self::JSON, '{"message":"not a document"}');
+        $this->expectException(\UnexpectedValueException::class);
+        $client->getDocument();
+    }
+
+    #[DataProvider('adapters')]
+    public function testSuccessRejectsJsonMediaDeclaredOnlyForErrors(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'client-response-status-media.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Documents');
+        $this->queueResponse(200, self::JSON, '{"message":"ok"}');
+        self::assertSame('ok', $client->getJsonDocument()->message);
+
+        $this->queueResponse(200, ['Content-Type' => 'application/problem+json'], '{"message":"not a document"}');
+        $this->expectException(\UnexpectedValueException::class);
+        $client->getJsonDocument();
+    }
+
+    #[DataProvider('adapters')]
+    public function testMediaSelectedModelsRejectJsonArrays(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'client-success-media-alternatives.yaml');
+        $client = $this->instantiateClient($adapter);
+        foreach (['[]', '[{"id":"w1","name":"Widget"}]'] as $body) {
+            $this->queueResponse(200, self::JSON, $body);
+            try {
+                $client->fetchWidget('w1');
+                self::fail('Expected a JSON object response.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertStringContainsString('JSON object', $exception->getMessage());
+            }
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testTypedClientReturnsMediaSelectedBodyAndHeaders(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient(
+            $adapter,
+            ValidationStrategy::None,
+            fixture: 'client-success-media-alternatives.yaml',
+            typedResponses: true,
+        );
+        $client = $this->instantiateClient($adapter);
+        $this->queueResponse(200, ['Content-Type' => 'application/vnd.github.diff', 'X-Page' => '1'], 'diff --git a/file b/file');
+
+        $response = $client->fetchWidget('w1');
+
+        self::assertInstanceOf($this->namespace . '\\Api\\ApiResponse', $response);
+        self::assertSame('diff --git a/file b/file', $response->body);
+        self::assertSame(['1'], array_change_key_case($response->headers, CASE_LOWER)['x-page']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testClientHydratesModelArraysBySuccessMediaType(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient(
+            $adapter,
+            ValidationStrategy::NativeMethod,
+            fixture: 'client-success-array-media-alternatives.yaml',
+            typedResponses: true,
+        );
+        $client = $this->instantiateClient($adapter, api: 'Activity');
+        $this->queueResponse(200, ['Content-Type' => 'application/json'], '[{"id":7,"name":"widget"}]');
+        $this->queueResponse(
+            200,
+            ['Content-Type' => 'application/vnd.github.v3.star+json', 'X-Page' => '2'],
+            '[{"starred_at":"2026-11-27T09:00:00Z","repo":{"id":7,"name":"widget"}}]',
+        );
+
+        $repositoryResponse = $client->listStarredRepositories();
+        $repositories = $repositoryResponse->body;
+        self::assertCount(1, $repositories);
+        self::assertInstanceOf($this->model('Repository'), $repositories[0]);
+        self::assertSame(7, $repositories[0]->id);
+
+        $starredResponse = $client->listStarredRepositories();
+        $starred = $starredResponse->body;
+        self::assertCount(1, $starred);
+        self::assertInstanceOf($this->model('StarredRepository'), $starred[0]);
+        self::assertInstanceOf($this->model('Repository'), $starred[0]->repo);
+        self::assertSame('2026-11-27T09:00:00+00:00', $starred[0]->starredAt->format(DATE_ATOM));
+        self::assertSame(['2'], array_change_key_case($starredResponse->headers, CASE_LOWER)['x-page']);
+        $returnDoc = (new \ReflectionMethod($client, 'listStarredRepositories'))->getDocComment();
+        self::assertIsString($returnDoc);
+        self::assertStringContainsString('list<\\' . $this->model('Repository') . '|\\' . $this->model('StarredRepository') . '>', $returnDoc);
+
+        $this->queueResponse(200, [], '[]');
+        try {
+            $client->listStarredRepositories();
+            self::fail('A response media type is required to select the model array.');
+        } catch (\UnexpectedValueException) {
+            self::assertTrue(true);
+        }
+        foreach (['{}', '[[]]', '[{"id":7,"name":"widget"},[]]'] as $body) {
+            $this->queueResponse(200, self::JSON, $body);
+            try {
+                $client->listStarredRepositories();
+                self::fail('Expected a JSON array of objects.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertStringContainsString('JSON', $exception->getMessage());
+            }
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testClientReturnsOpenJsonObjectBySuccessMediaType(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient(
+            $adapter,
+            ValidationStrategy::NativeMethod,
+            fixture: 'client-success-open-json-alternatives.yaml',
+        );
+        $client = $this->instantiateClient($adapter, api: 'CodeScanning');
+        $this->queueResponse(200, ['Content-Type' => 'application/json'], '{"id":7,"tool":"CodeQL"}');
+        $this->queueResponse(200, ['Content-Type' => 'application/sarif+json'], '{"version":"2.1.0","runs":[],"nested":{}}');
+        $this->queueResponse(200, ['Content-Type' => 'application/sarif+json'], '{}');
+        $this->queueResponse(204, [], '');
+
+        $summary = $client->getAnalysis(7);
+        self::assertInstanceOf($this->model('AnalysisSummary'), $summary);
+        self::assertSame(7, $summary->id);
+
+        $sarif = $client->getAnalysis(7);
+        self::assertInstanceOf(\stdClass::class, $sarif);
+        self::assertSame('2.1.0', $sarif->version);
+        self::assertSame([], $sarif->runs);
+        self::assertInstanceOf(\stdClass::class, $sarif->nested);
+
+        self::assertInstanceOf(\stdClass::class, $client->getAnalysis(7));
+        self::assertNull($client->getAnalysis(7));
+        foreach (['null', '[]'] as $body) {
+            $this->queueResponse(200, ['Content-Type' => 'application/sarif+json'], $body);
+            try {
+                $client->getAnalysis(7);
+                self::fail('Expected a non-object response to be rejected.');
+            } catch (\UnexpectedValueException) {
+                self::assertTrue(true);
+            }
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testClientDecodesJsonAndBinaryStringSuccessAlternatives(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'client-string-success-alternatives.yaml', typedResponses: true);
+        $client = $this->instantiateClient($adapter, api: 'Downloads');
+        $bytes = "PK\x00\xff";
+        $this->queueResponse(200, ['Content-Type' => 'application/zip', 'X-Version' => '1'], $bytes);
+        $this->queueResponse(200, ['Content-Type' => 'APPLICATION/JSON; charset=utf-8'], '"hello\nworld"');
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(200, ['Content-Type' => 'video/mp4'], $bytes);
+        $this->queueResponse(200, ['Content-Type' => 'image/webp'], 'image');
+        $this->queueResponse(200, ['Content-Type' => 'application/json'], '"preview"');
+        $zip = $client->downloadSkill('s1');
+        self::assertSame($bytes, $zip->body);
+        self::assertSame(['1'], array_change_key_case($zip->headers, CASE_LOWER)['x-version']);
+        self::assertSame("hello\nworld", $client->downloadSkill('s1')->body);
+        self::assertNull($client->downloadSkill('s1')->body);
+        self::assertSame($bytes, $client->downloadVideo('v1')->body);
+        self::assertSame('image', $client->downloadVideo('v1')->body);
+        self::assertSame('preview', $client->downloadVideo('v1')->body);
+
+        foreach ([
+            [[], 'body'],
+            [['Content-Type' => 'application/other+json'], '"body"'],
+            [['Content-Type' => 'application/json'], '[]'],
+            [['Content-Type' => 'application/json'], 'null'],
+            [['Content-Type' => 'application/json'], 'not-json'],
+        ] as [$headers, $body]) {
+            $this->queueResponse(200, $headers, $body);
+            try {
+                $client->downloadSkill('s1');
+                self::fail('Expected an invalid response to be rejected.');
+            } catch (\UnexpectedValueException) {
+                self::assertTrue(true);
+            }
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testGitHubMarkdownTypedNotModifiedResponse(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, typedErrors: true, fixture: 'github-markdown-typed.yaml', typedResponses: true);
+        $client = $this->instantiateClient($adapter, api: 'Markdown');
+        $this->queueResponse(200, ['Content-Type' => 'text/html', 'X-CommonMarker-Version' => '1'], '<p>Hello</p>');
+        $this->queueResponse(304, ['ETag' => '"abc"'], '');
+        $this->queueResponse(302, ['Location' => '/other'], '');
+
+        $response = $client->renderRaw('text/plain', 'Hello');
+        self::assertSame(200, $response->statusCode);
+        self::assertSame('<p>Hello</p>', $response->body);
+        self::assertSame('1', array_change_key_case($response->headers, CASE_LOWER)['x-commonmarker-version'][0]);
+        $response = $client->renderRaw('text/plain', 'Hello');
+        self::assertSame(304, $response->statusCode);
+        self::assertNull($response->body);
+        self::assertSame('"abc"', array_change_key_case($response->headers, CASE_LOWER)['etag'][0]);
+        $this->expectException(\RuntimeException::class);
+        $client->renderRaw('text/plain', 'Hello');
+    }
+
+    #[DataProvider('adapters')]
+    public function testNotModifiedRequiresDocumentedTypedResponse(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'typed-response-variants.yaml', typedResponses: true);
+        $client = $this->instantiateClient($adapter, api: 'Widgets');
+        $this->queueResponse(304, [], '');
+        $this->expectException(\RuntimeException::class);
+        $client->fetchWidget('w1');
+    }
+
+    #[DataProvider('adapters')]
+    public function testNotModifiedDoesNotChangeUntypedClientBehavior(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'github-markdown-typed.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Markdown');
+        $this->queueResponse(304, [], '');
+        $this->expectException(\RuntimeException::class);
+        $client->renderRaw('text/plain', 'Hello');
+    }
+
+    #[DataProvider('adapters')]
     public function testTypedResponsesDoNotConvertErrorStatusesIntoSuccessVariants(HttpClientAdapter $adapter): void
     {
         $this->generateClient(
@@ -314,6 +843,26 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertSame('https://api.example.test/v1/widgets', $request['url']);
         self::assertStringStartsWith('application/json', $request['headers']['content-type'] ?? '');
         self::assertSame(['name' => 'Gizmo', 'color' => 'red'], json_decode($request['body'], true));
+    }
+
+    #[DataProvider('adapters')]
+    public function testRequiredPropertyAlternativesAreValidatedBeforeSending(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'required-property-union.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter);
+        $class = $this->model('Update');
+        foreach ([['scopes' => []], ['expires_in_seconds' => 3], ['scopes' => ['a'], 'expires_in_seconds' => 3]] as $index => $input) {
+            $this->queueResponse(204, [], '');
+            $client->update($class::fromArray($input));
+            self::assertSame($input, json_decode($this->requests[$index]['body'], true));
+        }
+        try {
+            $client->update($class::fromArray([]));
+            self::fail('A request without either property must be rejected.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('anyOf', $exception->getMessage());
+        }
+        self::assertCount(3, $this->requests);
     }
 
     #[DataProvider('adapters')]
@@ -404,6 +953,200 @@ final class GeneratedClientRuntimeTest extends TestCase
             self::assertStringContainsString("name=\"labels\"\r\nContent-Type: text/plain\r\n\r\n" . $label . "\r\n", $request['body']);
         }
         self::assertStringEndsWith('--' . explode('=', $request['headers']['content-type'])[1] . "--\r\n", $request['body']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testOpenAiLiveModelIsSentAndValidated(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'openai-live-model-id.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Live');
+        $class = $this->model('LiveCallAcceptSession');
+        $this->queueResponse(204, [], '');
+        $client->acceptCall($class::fromArray(['model' => 'custom-live']));
+        self::assertSame(['model' => 'custom-live'], json_decode($this->requests[0]['body'], true));
+
+        try {
+            $client->acceptCall($class::fromArray(['model' => '']));
+            self::fail('Empty model must fail validation before sending.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('model', $exception->getMessage());
+        }
+        self::assertCount(1, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testMultipartJsonObjectIsEncoded(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'multipart-json-object.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Files');
+        $class = $this->model('Upload');
+        $this->queueResponse(204, [], '');
+        $client->uploadFile($class::fromRequestArray([
+            'file' => "\x00\xFFfile",
+            'purpose' => 'batch',
+            'expires_after' => ['anchor' => 'created_at', 'seconds' => 3600, 'extra' => (object) ['nested' => (object) []], 'values' => [null, 2]],
+            'details' => [],
+        ]), ['file' => ['filename' => 'input.jsonl']]);
+        $body = $this->requests[0]['body'];
+        self::assertStringContainsString("name=\"expires_after\"\r\nContent-Type: application/json\r\n\r\n{\"extra\":{\"nested\":{}},\"values\":[null,2],\"anchor\":\"created_at\",\"seconds\":3600}\r\n", $body);
+        self::assertStringContainsString("name=\"details\"\r\nContent-Type: application/json\r\n\r\n{}\r\n", $body);
+        self::assertStringContainsString("filename=\"input.jsonl\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\xFFfile\r\n", $body);
+        $this->queueResponse(204, [], '');
+        $client->uploadFile($class::fromRequestArray(['file' => 'file bytes', 'purpose' => 'batch']));
+        self::assertStringNotContainsString('name="expires_after"', $this->requests[1]['body']);
+        self::assertStringNotContainsString('name="details"', $this->requests[1]['body']);
+        try {
+            $client->uploadFile($class::fromRequestArray([
+                'file' => 'file bytes',
+                'purpose' => 'batch',
+                'expires_after' => ['anchor' => 'created_at', 'seconds' => 1],
+            ]));
+            self::fail('Out-of-range expiration was accepted.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('seconds', $exception->getMessage());
+        }
+        self::assertCount(2, $this->requests);
+        try {
+            $client->uploadFile($class::fromRequestArray([
+                'file' => 'file bytes',
+                'purpose' => 'batch',
+                'expires_after' => ['anchor' => 'created_at', 'seconds' => 3600, 'extra' => "\xFF"],
+            ]));
+            self::fail('Invalid JSON string was accepted.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('expires_after', $exception->getMessage());
+        }
+        self::assertCount(2, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testOpenAiFileUploadJsonPartWithDefaultPresence(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'openai-files-multipart.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Files');
+        $class = $this->model('CreateFileRequest');
+        $this->queueResponse(204, [], '');
+        $client->createFile($class::fromRequestArray([
+            'file' => "\x00\xFFfile",
+            'purpose' => 'batch',
+            'expires_after' => ['anchor' => 'created_at', 'seconds' => 3600, 'extra' => (object) ['nested' => (object) []], 'values' => [null, 2]],
+        ]), ['file' => ['filename' => 'input.jsonl']]);
+        self::assertStringContainsString("name=\"expires_after\"\r\nContent-Type: application/json\r\n\r\n{\"extra\":{\"nested\":{}},\"values\":[null,2],\"anchor\":\"created_at\",\"seconds\":3600}\r\n", $this->requests[0]['body']);
+        self::assertStringContainsString("filename=\"input.jsonl\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\xFFfile\r\n", $this->requests[0]['body']);
+
+        $this->queueResponse(204, [], '');
+        $client->createFile($class::fromRequestArray(['file' => 'data', 'purpose' => 'batch']));
+        self::assertStringNotContainsString('name="expires_after"', $this->requests[1]['body']);
+        foreach ([['seconds' => 3600], ['anchor' => 'created_at'], ['anchor' => 'created_at', 'seconds' => null], ['anchor' => 'created_at', 'seconds' => 1]] as $invalid) {
+            try {
+                $client->createFile($class::fromRequestArray(['file' => 'data', 'purpose' => 'batch', 'expires_after' => $invalid]));
+                self::fail('Invalid expiration policy must not be sent.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        try {
+            $client->createFile($class::fromRequestArray([
+                'file' => 'data', 'purpose' => 'batch',
+                'expires_after' => ['anchor' => 'created_at', 'seconds' => 3600, 'extra' => "\xFF"],
+            ]));
+            self::fail('Invalid JSON extras must not be sent.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('expires_after', $exception->getMessage());
+        }
+        self::assertCount(2, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testMultipartScalarFieldsAreEncoded(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'multipart-scalar-fields.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Audio');
+        $class = $this->model('CreateTranslationRequest');
+        $this->queueResponse(204, [], '');
+        $client->createTranslation($class::fromArray([
+            'file' => "\x00\xFFaudio",
+            'model' => 'custom-whisper',
+            'prompt' => 'hello',
+            'response_format' => 'text',
+            'temperature' => 0.5,
+            'count' => 7,
+            'enabled' => false,
+            'weights' => [1.5, 2.5],
+        ]));
+
+        $request = $this->requests[0];
+        self::assertMatchesRegularExpression('/^multipart\/form-data; boundary=([-A-Za-z0-9]+)$/', $request['headers']['content-type'] ?? '');
+        self::assertStringContainsString("Content-Type: application/octet-stream\r\n\r\n\x00\xFFaudio\r\n", $request['body']);
+        foreach (['model' => 'custom-whisper', 'prompt' => 'hello', 'response_format' => 'text', 'temperature' => '0.5', 'count' => '7', 'enabled' => 'false', 'weights' => '1.5'] as $name => $value) {
+            self::assertStringContainsString("name=\"{$name}\"\r\nContent-Type: text/plain\r\n\r\n{$value}\r\n", $request['body']);
+        }
+        $this->queueResponse(204, [], '');
+        $client->createTranslation($class::fromArray(['file' => 'audio', 'model' => 'whisper-1']));
+        self::assertStringContainsString("name=\"model\"\r\nContent-Type: text/plain\r\n\r\nwhisper-1\r\n", $this->requests[1]['body']);
+        self::assertStringNotContainsString('name="prompt"', $this->requests[1]['body']);
+        self::assertStringNotContainsString('name="weights"', $this->requests[1]['body']);
+
+        $this->queueResponse(204, [], '');
+        $client->createTranslation(
+            $class::fromArray(['file' => "\x00\xFFaudio", 'model' => 'whisper-1']),
+            ['file' => ['filename' => 'voice "one".wav', 'contentType' => 'audio/wav']],
+        );
+        self::assertStringContainsString('name="file"; filename="voice \\"one\\".wav"', $this->requests[2]['body']);
+        self::assertStringContainsString("Content-Type: audio/wav\r\n\r\n\x00\xFFaudio\r\n", $this->requests[2]['body']);
+
+        foreach ([
+            ['unknown' => ['filename' => 'x.wav']],
+            ['model' => ['filename' => 'x.wav']],
+            ['file' => ['filename' => "x\r\nInjected: yes"]],
+            ['file' => ['filename' => '']],
+            ['file' => ['filename' => 42]],
+            ['file' => ['contentType' => "audio/wav\r\nInjected: yes"]],
+            ['file' => ['contentType' => 'not-a-media-type']],
+            ['file' => ['contentType' => null]],
+            ['file' => ['unexpected' => 'value']],
+            ['file' => 'invalid'],
+        ] as $invalid) {
+            try {
+                $client->createTranslation($class::fromArray(['file' => 'audio', 'model' => 'whisper-1']), $invalid);
+                self::fail('Invalid file metadata must be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('multipart', strtolower($exception->getMessage()));
+            }
+        }
+        self::assertCount(3, $this->requests);
+        $this->queueResponse(204, [], '');
+        $client->createTranslation($class::fromArray(['file' => 'audio', 'model' => '']));
+        self::assertStringContainsString("name=\"model\"\r\nContent-Type: text/plain\r\n\r\n\r\n", $this->requests[3]['body']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testMultipartMetadataHonorsDeclaredContentTypeAndOptionalBody(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'multipart-file-metadata.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Audio');
+        $body = ($this->model('Upload'))::fromArray(['file' => 'audio']);
+        $this->queueResponse(204, [], '');
+        $client->uploadOptional(null, $body, multipartFiles2: ['file' => ['filename' => 'voice.wav', 'contentType' => 'audio/wav']]);
+        self::assertStringContainsString('filename="voice.wav"', $this->requests[0]['body']);
+        self::assertStringContainsString("Content-Type: audio/wav\r\n\r\naudio\r\n", $this->requests[0]['body']);
+
+        foreach ([
+            [$body, ['file' => ['contentType' => 'audio/mpeg']]],
+            [$body, ['optional_file' => ['filename' => 'missing.wav']]],
+            [null, ['file' => ['filename' => 'voice.wav']]],
+        ] as [$requestBody, $metadata]) {
+            try {
+                $client->uploadOptional(null, $requestBody, $metadata);
+                self::fail('Invalid file metadata must be rejected.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('multipart', strtolower($exception->getMessage()));
+            }
+        }
+        self::assertCount(1, $this->requests);
+        $this->queueResponse(204, [], '');
+        $client->uploadOptional(null, null);
+        self::assertCount(2, $this->requests);
     }
 
     #[DataProvider('adapters')]
@@ -537,6 +1280,32 @@ final class GeneratedClientRuntimeTest extends TestCase
         $pong = $client->ping();
         self::assertInstanceOf($this->model('Pong'), $pong);
         self::assertTrue($pong->ok);
+    }
+
+    #[DataProvider('adapters')]
+    public function testWildcardBinaryResponsesKeepBytesForEveryContentType(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'wildcard-binary-response.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Raw');
+        foreach ([
+            [['Content-Type' => 'application/json'], '{"raw":true}'],
+            [['Content-Type' => 'application/problem+json'], '{"error":"raw"}'],
+            [['Content-Type' => 'text/plain'], "text\n"],
+            [['Content-Type' => 'application/octet-stream'], "\x00\xFF"],
+            [[], '{"without":"header"}'],
+        ] as [$headers, $bytes]) {
+            $this->queueResponse(200, $headers, $bytes);
+            self::assertSame($bytes, $client->downloadFile());
+        }
+        $this->queueResponse(200, ['Content-Type' => 'Image/PNG; charset=binary'], "\x00\xFF");
+        self::assertSame("\x00\xFF", $client->downloadImage());
+        $this->queueResponse(200, ['Content-Type' => 'application/json'], '{"not":"an image"}');
+        try {
+            $client->downloadImage();
+            self::fail('A response outside the declared media range must be rejected.');
+        } catch (\UnexpectedValueException $exception) {
+            self::assertStringContainsString('Content-Type', $exception->getMessage());
+        }
     }
 
     #[DataProvider('adapters')]
@@ -911,6 +1680,178 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     #[DataProvider('adapters')]
+    public function testDefaultErrorsPreserveOpenAiStyleResponseAlternatives(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'openai-error-alternatives.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Live');
+        foreach ([
+            [400, 'application/json', '{"message":"bad"}'],
+            [400, 'text/plain; charset=utf-8', "bad\x00request"],
+            [403, 'text/plain', 'forbidden'],
+            [503, 'application/json', 'invalid JSON'],
+            [400, 'text/plain', ''],
+        ] as [$status, $contentType, $body]) {
+            $this->queueResponse($status, ['Content-Type' => $contentType, 'X-Request-ID' => ['req-123', 'req-456']], $body);
+            try {
+                $client->createSession();
+                self::fail('Expected an API exception.');
+            } catch (\RuntimeException $exception) {
+                self::assertInstanceOf($this->namespace . '\\Api\\Exception\\ApiException', $exception);
+                self::assertSame($status, $exception->statusCode);
+                self::assertSame('createSession', $exception->operationId);
+                self::assertSame($body, $exception->responseBody);
+                self::assertNull($exception->payload);
+                $headers = array_change_key_case($exception->headers, CASE_LOWER);
+                self::assertSame([$contentType], $headers['content-type']);
+                self::assertSame(['req-123', 'req-456'], $headers['x-request-id']);
+            }
+        }
+        $this->queueResponse(204, [], '');
+        self::assertNull($client->createSession());
+        $this->queueResponse(500, [], 'health error');
+        try {
+            $client->checkHealth();
+            self::fail('Expected a runtime exception.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame(\RuntimeException::class, $exception::class);
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testDefaultErrorsPreserveDistinctJsonAlternatives(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'github-json-error-alternatives.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Resources');
+        foreach ([
+            ['application/json', '{"message":"bad"}'],
+            ['application/scim+json; charset=utf-8', '{"detail":"bad"}'],
+            ['application/scim+json', "invalid\x00json"],
+        ] as [$contentType, $body]) {
+            $this->queueResponse(400, ['Content-Type' => $contentType, 'X-Request-ID' => ['a', 'b']], $body);
+            try {
+                $client->getResource();
+                self::fail('Expected an API exception.');
+            } catch (\RuntimeException $exception) {
+                self::assertInstanceOf($this->namespace . '\\Api\\Exception\\ApiException', $exception);
+                self::assertSame(400, $exception->statusCode);
+                self::assertSame('getResource', $exception->operationId);
+                self::assertSame($body, $exception->responseBody);
+                self::assertNull($exception->payload);
+                $headers = array_change_key_case($exception->headers, CASE_LOWER);
+                self::assertSame([$contentType], $headers['content-type']);
+                self::assertSame(['a', 'b'], $headers['x-request-id']);
+            }
+        }
+        $this->queueResponse(204, [], '');
+        self::assertNull($client->getResource());
+        $this->queueResponse(400, ['Content-Type' => 'application/json'], '{"message":"bad"}');
+        try {
+            $client->checkHealth();
+            self::fail('Expected a runtime exception.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame(\RuntimeException::class, $exception::class);
+        }
+    }
+
+    /** @return iterable<string, array{HttpClientAdapter, ValidationStrategy}> */
+    public static function typedJsonErrorAdapters(): iterable
+    {
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod] as $strategy) {
+                yield $adapter->value . '-' . $strategy->value => [$adapter, $strategy];
+            }
+        }
+    }
+
+    #[DataProvider('typedJsonErrorAdapters')]
+    public function testTypedErrorsSelectDistinctJsonModelsByMediaType(HttpClientAdapter $adapter, ValidationStrategy $strategy): void
+    {
+        $this->generateClient($adapter, $strategy, typedErrors: true, fixture: 'github-json-error-alternatives.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Resources');
+        foreach ([
+            ['getResource', 400, 'application/json', '{"message":"bad"}', 'BasicError'],
+            ['getResource', 400, 'Application/Scim+Json; charset=utf-8', '{"detail":"bad"}', 'ScimError'],
+            ['getReversed', 400, 'application/json', '{"message":"bad"}', 'BasicError'],
+            ['getReversed', 400, 'application/scim+json', '{"detail":"bad"}', 'ScimError'],
+            ['getResource', 400, 'application/problem+json', '{"message":"bad"}', null],
+            ['getResource', 400, '', '{"message":"bad"}', null],
+            ['getResource', 400, 'application/json', '{"message":[]}', null],
+            ['getResource', 400, 'application/json', 'invalid', null],
+            ['getResource', 409, 'application/json', '{"message":"bad"}', 'BasicError'],
+            ['getResource', 500, 'application/json', '{"message":"bad"}', 'BasicError'],
+        ] as [$method, $status, $contentType, $body, $model]) {
+            $headers = ['X-Request-ID' => ['a', 'b']];
+            if ($contentType !== '') {
+                $headers['Content-Type'] = $contentType;
+            }
+            $this->queueResponse($status, $headers, $body);
+            try {
+                $client->$method();
+                self::fail('Expected an API exception.');
+            } catch (\RuntimeException $exception) {
+                self::assertInstanceOf($this->namespace . '\\Api\\Exception\\ApiException', $exception);
+                self::assertSame($status, $exception->statusCode);
+                self::assertSame($body, $exception->responseBody);
+                $responseHeaders = array_change_key_case($exception->headers, CASE_LOWER);
+                self::assertSame(['a', 'b'], $responseHeaders['x-request-id']);
+                if ($model !== null) {
+                    self::assertInstanceOf($this->model($model), $exception->payload);
+                } else {
+                    self::assertSame(json_decode($body, true), $exception->payload);
+                }
+            }
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testTypedErrorsPreserveOpenAiStyleResponseAlternatives(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, typedErrors: true, fixture: 'openai-error-alternatives.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Live');
+        foreach ([
+            [400, 'application/json', '{"message":"bad"}', 'Problem'],
+            [400, 'text/plain; charset=utf-8', "bad\x00request", null],
+            [403, 'application/json', '{"message":"forbidden"}', null],
+            [409, 'application/json', '{"message":"conflict"}', 'RangeProblem'],
+            [503, 'application/json', '{"message":"later"}', 'DefaultProblem'],
+            [400, 'text/plain', '', null],
+            [400, 'application/json', 'invalid JSON', null],
+        ] as [$status, $contentType, $body, $model]) {
+            $this->queueResponse($status, ['Content-Type' => $contentType, 'X-Request-ID' => ['req-123', 'req-456']], $body);
+            try {
+                $client->createSession();
+                self::fail('Expected a typed API exception.');
+            } catch (\RuntimeException $exception) {
+                self::assertInstanceOf($this->namespace . '\\Api\\Exception\\ApiException', $exception);
+                self::assertSame($status, $exception->statusCode);
+                self::assertSame($body, $exception->responseBody);
+                $headers = array_change_key_case($exception->headers, CASE_LOWER);
+                self::assertSame([$contentType], $headers['content-type']);
+                self::assertSame(['req-123', 'req-456'], $headers['x-request-id']);
+                if ($model !== null) {
+                    self::assertInstanceOf($this->model($model), $exception->payload);
+                } elseif ($body === '' || ($contentType === 'application/json' && json_decode($body, true) === null)) {
+                    self::assertNull($exception->payload);
+                } elseif ($contentType === 'application/json') {
+                    self::assertSame(json_decode($body, true), $exception->payload);
+                } else {
+                    self::assertSame($body, $exception->payload);
+                }
+
+                $this->queueResponse(400, [], 'no content type');
+                try {
+                    $client->createSession();
+                    self::fail('Expected a typed API exception.');
+                } catch (\RuntimeException $exception) {
+                    self::assertInstanceOf($this->namespace . '\\Api\\Exception\\ApiException', $exception);
+                    self::assertSame('no content type', $exception->responseBody);
+                    self::assertNull($exception->payload);
+                }
+            }
+        }
+    }
+
+    #[DataProvider('adapters')]
     public function testTypedErrorPayloadFallsBackForNonJsonBodies(HttpClientAdapter $adapter): void
     {
         $client = $this->createClient($adapter, typedErrors: true);
@@ -927,7 +1868,7 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $headers
+     * @param array<string, string|list<string>> $headers
      */
     private function queueResponse(int $status, array $headers, string $body): void
     {
@@ -941,7 +1882,7 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     /**
-     * @return array{int, array<string, string>, string}
+     * @return array{int, array<string, string|list<string>>, string}
      */
     private function nextResponse(): array
     {
@@ -982,7 +1923,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         return match ($adapter) {
             HttpClientAdapter::SymfonyHttpClient => new $clientClass($this->symfonyClient(), self::BASE_URL, ...$extra),
             HttpClientAdapter::Guzzle => new $clientClass($this->guzzleClient(), self::BASE_URL, ...$extra),
-            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union', 'Presence', 'Archives', 'Records'], true)
+            HttpClientAdapter::Psr18 => in_array($api, ['Widgets', 'Union', 'Presence', 'Archives', 'Records', 'Markdown', 'Live', 'Audio', 'Files', 'Containers', 'Objects'], true)
                 ? new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), new HttpFactory(), ...$extra)
                 : new $clientClass($this->psr18Client(), self::BASE_URL, new HttpFactory(), ...$extra),
         };
@@ -1008,7 +1949,9 @@ final class GeneratedClientRuntimeTest extends TestCase
             [$status, $responseHeaders, $body] = $this->nextResponse();
             $headerLines = [];
             foreach ($responseHeaders as $name => $value) {
-                $headerLines[] = $name . ': ' . $value;
+                foreach ((array) $value as $line) {
+                    $headerLines[] = $name . ': ' . $line;
+                }
             }
 
             return new MockResponse($body, ['http_code' => $status, 'response_headers' => $headerLines]);

@@ -1,0 +1,69 @@
+openapi: 3.1.0
+info:
+  title: Nullable referenced model
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    User:
+      type: object
+      required: [login]
+      properties:
+        login:
+          type: string
+          minLength: 1
+    Record:
+      type: object
+      required: [author]
+      properties:
+        author:
+          anyOf:
+            - $ref: '#/components/schemas/User'
+            - type: 'null'
+        publisher:
+          readOnly: true
+          anyOf:
+            - $ref: '#/components/schemas/User'
+            - type: 'null'
+        restricted:
+          anyOf:
+            - $ref: '#/components/schemas/User'
+            - type: 'null'
+          not:
+            type: 'null'
+    CompatibilityRecord:
+      type: object
+      required: [author]
+      properties:
+        author:
+          description: The user or null.
+          type: ['null']
+          allOf:
+            - $ref: '#/components/schemas/User'
+    BaseLabel:
+      type: object
+      required: [archived_by]
+      properties:
+        archived_by:
+          type: ['null']
+          allOf:
+            - $ref: '#/components/schemas/User'
+    ArchivedLabel:
+      allOf:
+        - $ref: '#/components/schemas/BaseLabel'
+        - type: object
+          required: [archived_by]
+          properties:
+            archived_by:
+              allOf:
+                - $ref: '#/components/schemas/User'
+    UnarchivedLabel:
+      allOf:
+        - $ref: '#/components/schemas/BaseLabel'
+        - type: object
+          required: [archived_by]
+          properties:
+            archived_by:
+              type: ['null']
+              allOf:
+                - $ref: '#/components/schemas/User'

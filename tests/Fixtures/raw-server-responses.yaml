@@ -1,0 +1,67 @@
+openapi: 3.1.0
+info:
+  title: Raw response representations
+  version: 1.0.0
+paths:
+  /markdown/raw:
+    post:
+      operationId: renderRaw
+      tags: [Raw]
+      requestBody:
+        required: false
+        content:
+          text/plain:
+            schema:
+              type: string
+          text/x-markdown:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: HTML
+          content:
+            text/html:
+              schema:
+                type: string
+  /file:
+    get:
+      operationId: downloadFile
+      tags: [Raw]
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '204':
+          description: No file
+  /zen:
+    get:
+      operationId: getZen
+      tags: [Raw]
+      responses:
+        '200':
+          description: GitHub Zen
+          content:
+            text/plain:
+              schema:
+                type: string
+  /octocat:
+    get:
+      operationId: getOctocat
+      tags: [Raw]
+      parameters:
+        - name: s
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Octocat ASCII art
+          content:
+            application/octocat-stream:
+              schema:
+                type: string

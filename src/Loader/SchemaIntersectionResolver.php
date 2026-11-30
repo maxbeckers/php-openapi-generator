@@ -81,6 +81,9 @@ final class SchemaIntersectionResolver
             }
         }
 
+        $this->distributeCompositionIntersection($schema, $components, $openapi);
+        $this->reduceScalarCompositionIntersection($schema, $components, $openapi);
+
         if ($schema->allOf === []) {
             return;
         }
@@ -93,7 +96,7 @@ final class SchemaIntersectionResolver
             $operands[] = $schema;
         }
         foreach ($schema->allOf as $member) {
-            if (!$this->collectScalarAssertions($member, $components, $activeRefs, $operands)) {
+            if (!$this->collectScalarAssertions($member, $components, $activeRefs, $operands, $openapi)) {
                 return;
             }
         }
@@ -128,6 +131,209 @@ final class SchemaIntersectionResolver
         $schema->allOf = [];
     }
 
+    private function reduceScalarCompositionIntersection(Schema $schema, Components $components, string $openapi): void
+    {
+        if ($schema->oneOf !== [] || $schema->anyOf !== []) {
+            return;
+        }
+
+        $compositionIndex = null;
+        $composition = null;
+        foreach ($schema->allOf as $index => $member) {
+            if ($member->oneOf === [] || $member->anyOf !== []) {
+                continue;
+            }
+            if ($composition !== null) {
+                return;
+            }
+            $compositionIndex = $index;
+            $composition = $member;
+        }
+        if ($compositionIndex === null || $composition === null) {
+            return;
+        }
+
+        $compositionBranches = $composition->oneOf !== [] ? $composition->oneOf : $composition->anyOf;
+        $compositionAssertions = clone $composition;
+        $compositionAssertions->oneOf = [];
+        $compositionAssertions->anyOf = [];
+        $otherAssertions = array_values($schema->allOf);
+        unset($otherAssertions[$compositionIndex]);
+        if ($compositionAssertions->ref !== null) {
+            return;
+        }
+        if ($this->hasScalarAssertions($compositionAssertions)) {
+            $otherAssertions[] = $compositionAssertions;
+        }
+        foreach ($otherAssertions as $assertion) {
+            if ($assertion->ref !== null) {
+                return;
+            }
+        }
+
+        $survivors = [];
+        foreach ($compositionBranches as $branch) {
+            $operands = [];
+            $activeRefs = [];
+            if (!$this->collectScalarAssertions($branch, $components, $activeRefs, $operands, $openapi)) {
+                return;
+            }
+            foreach ($otherAssertions as $assertion) {
+                if (!$this->collectScalarAssertions($assertion, $components, $activeRefs, $operands, $openapi)) {
+                    return;
+                }
+            }
+            $merged = $this->intersect($operands, $components, $openapi);
+            if ($merged === null) {
+                if (!$this->hasDisjointScalarTypes($operands)) {
+                    return;
+                }
+                continue;
+            }
+
+            $branch = clone $branch;
+            $branch->type = $merged->type;
+            $branch->types = $merged->types;
+            $branch->format = $merged->format;
+            $branch->nullable = $merged->nullable;
+            $branch->enum = $merged->enum;
+            $branch->minLength = $merged->minLength;
+            $branch->maxLength = $merged->maxLength;
+            $branch->pattern = $merged->pattern;
+            $branch->patterns = $merged->patterns;
+            $branch->minimum = $merged->minimum;
+            $branch->maximum = $merged->maximum;
+            $branch->exclusiveMinimum = $merged->exclusiveMinimum;
+            $branch->exclusiveMaximum = $merged->exclusiveMaximum;
+            $branch->multipleOf = $merged->multipleOf;
+            $branch->minItems = $merged->minItems;
+            $branch->maxItems = $merged->maxItems;
+            $branch->uniqueItems = $merged->uniqueItems;
+            $branch->items = $merged->items;
+            $branch->ref = null;
+            $branch->allOf = [];
+            $survivors[] = $branch;
+        }
+
+        if (count($survivors) !== 1) {
+            return;
+        }
+
+        $survivor = $survivors[0];
+        $schema->type = $survivor->type;
+        $schema->types = $survivor->types;
+        $schema->format = $survivor->format;
+        $schema->nullable = $survivor->nullable;
+        $schema->enum = $survivor->enum;
+        $schema->minLength = $survivor->minLength;
+        $schema->maxLength = $survivor->maxLength;
+        $schema->pattern = $survivor->pattern;
+        $schema->patterns = $survivor->patterns;
+        $schema->minimum = $survivor->minimum;
+        $schema->maximum = $survivor->maximum;
+        $schema->exclusiveMinimum = $survivor->exclusiveMinimum;
+        $schema->exclusiveMaximum = $survivor->exclusiveMaximum;
+        $schema->multipleOf = $survivor->multipleOf;
+        $schema->minItems = $survivor->minItems;
+        $schema->maxItems = $survivor->maxItems;
+        $schema->uniqueItems = $survivor->uniqueItems;
+        $schema->items = $survivor->items;
+        $schema->allOf = [];
+    }
+
+    /**
+     * @param list<Schema> $operands
+     */
+    private function hasDisjointScalarTypes(array $operands): bool
+    {
+        $types = null;
+        foreach ($operands as $operand) {
+            $operandTypes = $operand->types !== [] ? $operand->types : ($operand->type !== null ? [$operand->type] : []);
+            if ($operandTypes === []) {
+                continue;
+            }
+            $types = $types === null ? $operandTypes : $this->intersectTypes($types, $operandTypes);
+            if ($types === []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function distributeCompositionIntersection(Schema $schema, Components $components, string $openapi): void
+    {
+        if ($schema->oneOf !== [] || $schema->anyOf !== []) {
+            return;
+        }
+
+        $composition = null;
+        $intersections = [];
+        foreach ($schema->allOf as $member) {
+            if ($this->isCompositionOnlyWrapper($member)) {
+                if ($composition !== null) {
+                    return;
+                }
+                $composition = $member;
+            } else {
+                $intersections[] = $member;
+            }
+        }
+        if ($composition === null) {
+            return;
+        }
+        foreach ($intersections as $member) {
+            if ($member->type !== 'object' && ($member->type !== null || $member->properties === [])) {
+                return;
+            }
+        }
+
+        $branches = $composition->oneOf !== [] ? $composition->oneOf : $composition->anyOf;
+        if ($intersections !== []) {
+            $branches = array_map(
+                static function (Schema $branch) use ($intersections): Schema {
+                    $intersection = new Schema();
+                    $intersection->allOf = [$branch, ...$intersections];
+
+                    return $intersection;
+                },
+                $branches,
+            );
+            foreach ($branches as $branch) {
+                $this->resolveSchema($branch, $components, $openapi);
+            }
+        }
+
+        $schema->oneOf = $composition->oneOf !== [] ? $branches : [];
+        $schema->anyOf = $composition->anyOf !== [] ? $branches : [];
+        $schema->description ??= $composition->description;
+        $schema->deprecated = $schema->deprecated || $composition->deprecated;
+        $schema->readOnly = $schema->readOnly || $composition->readOnly;
+        $schema->writeOnly = $schema->writeOnly || $composition->writeOnly;
+        $schema->default = $composition->hasDefault && !$schema->hasDefault ? $composition->default : $schema->default;
+        $schema->hasDefault = $schema->hasDefault || $composition->hasDefault;
+        $schema->example ??= $composition->example;
+        $schema->extensions = array_replace($composition->extensions, $schema->extensions);
+        $schema->allOf = [];
+    }
+
+    private function isCompositionOnlyWrapper(Schema $member): bool
+    {
+        return $member->ref === null && $member->allOf === []
+            && (($member->oneOf !== []) !== ($member->anyOf !== []))
+            && $member->type === null && $member->types === [] && $member->format === null
+            && !$member->nullable && $member->enum === null && !$member->hasConst
+            && $member->properties === [] && $member->required === []
+            && $member->additionalProperties === null && $member->propertyNames === null
+            && $member->items === null && $member->minProperties === null && $member->maxProperties === null
+            && $member->minItems === null && $member->maxItems === null && !$member->uniqueItems
+            && $member->minLength === null && $member->maxLength === null && $member->pattern === null
+            && $member->patterns === [] && $member->minimum === null && $member->maximum === null
+            && !$member->exclusiveMinimum && !$member->exclusiveMaximum && $member->multipleOf === null
+            && $member->not === null && $member->if === null && $member->then === null && $member->else === null
+            && $member->discriminator === null && !$member->openScalarObject && !$member->requiredPropertyUnion;
+    }
+
     private function mergeObjectPropertyIntersections(Schema $schema, Components $components, string $openapi): void
     {
         $branches = [];
@@ -135,7 +341,7 @@ final class SchemaIntersectionResolver
         if (!$this->collectObjectBranches($schema, $components, $activeRefs, $branches)) {
             return;
         }
-        if (!$this->hasNonNullableObjectBranch($branches)) {
+        if (!$this->hasObjectBranch($branches)) {
             return;
         }
 
@@ -149,6 +355,18 @@ final class SchemaIntersectionResolver
             if (count($schemas) < 2) {
                 continue;
             }
+            $firstSchema = $schemas[0];
+            $allIdentical = true;
+            foreach (array_slice($schemas, 1) as $propertySchema) {
+                if ($propertySchema !== $firstSchema) {
+                    $allIdentical = false;
+                    break;
+                }
+            }
+            if ($allIdentical) {
+                continue;
+            }
+
             $intersection = new Schema();
             $intersection->allOf = $schemas;
             foreach ($schemas as $propertySchema) {
@@ -163,6 +381,14 @@ final class SchemaIntersectionResolver
                 $intersection->example = $propertySchema->example ?? $intersection->example;
                 $intersection->extensions = array_replace($intersection->extensions, $propertySchema->extensions);
             }
+            $referenceIntersection = NullableReferenceIntersection::materialize($schemas, $components);
+            if ($referenceIntersection !== null) {
+                $intersection->ref = $referenceIntersection->ref;
+                $intersection->nullable = $referenceIntersection->nullable;
+                $intersection->allOf = [];
+                $schema->properties[$name] = $intersection;
+                continue;
+            }
             $this->resolveSchema($intersection, $components, $openapi);
             $this->materializeObjectPropertyIntersection($intersection, $components);
             $schema->properties[$name] = $intersection;
@@ -174,26 +400,55 @@ final class SchemaIntersectionResolver
         if ($schema->allOf === []) {
             return;
         }
+        $reference = NullableReferenceIntersection::materialize([$schema], $components);
+        if ($reference !== null) {
+            $schema->ref = $reference->ref;
+            $schema->nullable = $reference->nullable;
+            $schema->allOf = [];
+            return;
+        }
         $branches = [];
         $activeRefs = [];
         if (!$this->collectObjectBranches($schema, $components, $activeRefs, $branches)) {
             return;
         }
-        if (!$this->hasNonNullableObjectBranch($branches)) {
+        if (!$this->hasObjectBranch($branches)) {
             return;
         }
 
         $properties = [];
         $required = [];
+        $minProperties = null;
+        $maxProperties = null;
+        $nullable = true;
         foreach ($branches as $branch) {
             $properties = array_replace($properties, $branch->properties);
             $required = array_merge($required, $branch->required);
+            if (($branch->type !== null || $branch->types !== [])
+                && !$branch->nullable
+                && !$branch->hasType('null')
+            ) {
+                $nullable = false;
+            }
+            if ($branch->minProperties !== null) {
+                $minProperties = max($minProperties ?? $branch->minProperties, $branch->minProperties);
+            }
+            if ($branch->maxProperties !== null) {
+                $maxProperties = min($maxProperties ?? $branch->maxProperties, $branch->maxProperties);
+            }
+        }
+        if (($minProperties !== null && $maxProperties !== null && $minProperties > $maxProperties)
+            || ($maxProperties !== null && count(array_unique($required)) > $maxProperties)
+        ) {
+            return;
         }
         $schema->type = 'object';
-        $schema->types = ['object'];
+        $schema->types = $nullable ? ['object', 'null'] : ['object'];
         $schema->properties = $properties;
         $schema->required = array_values(array_unique($required));
-        $schema->nullable = false;
+        $schema->minProperties = $minProperties;
+        $schema->maxProperties = $maxProperties;
+        $schema->nullable = $nullable;
         $schema->ref = null;
         $schema->allOf = [];
     }
@@ -204,10 +459,10 @@ final class SchemaIntersectionResolver
      *
      * @param list<Schema> $branches
      */
-    private function hasNonNullableObjectBranch(array $branches): bool
+    private function hasObjectBranch(array $branches): bool
     {
         foreach ($branches as $branch) {
-            if ($branch->type === 'object' && !$branch->nullable) {
+            if ($branch->hasType('object')) {
                 return true;
             }
         }
@@ -234,13 +489,14 @@ final class SchemaIntersectionResolver
             }
         }
 
-        if (($schema->type !== null && $schema->type !== 'object')
-            || array_diff($schema->types, ['object']) !== []
+        $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+        if (($types !== [] && !in_array('object', $types, true))
+            || array_diff($types, ['object', 'null']) !== []
         ) {
             return false;
         }
-        if ($schema->additionalProperties === false || $schema->additionalProperties instanceof Schema
-            || $schema->items !== null || $schema->oneOf !== [] || $schema->anyOf !== [] || $schema->not !== null
+        if ($schema->additionalProperties instanceof Schema || $schema->items !== null
+            || $schema->oneOf !== [] || $schema->anyOf !== [] || $schema->not !== null
             || $schema->enum !== null || $schema->const !== null
         ) {
             return false;
@@ -263,8 +519,24 @@ final class SchemaIntersectionResolver
      * @param array<string, true> $activeRefs
      * @param list<Schema> $operands
      */
-    private function collectScalarAssertions(Schema $schema, Components $components, array &$activeRefs, array &$operands): bool
-    {
+    private function collectScalarAssertions(
+        Schema $schema,
+        Components $components,
+        array &$activeRefs,
+        array &$operands,
+        string $openapi,
+    ): bool {
+        if ($schema->anyOf !== []) {
+            $nullableUnion = preg_match('/^3\.[12]\.\d+$/', $openapi) === 1
+                ? $this->nullableScalarUnion($schema)
+                : null;
+            if ($nullableUnion === null) {
+                return false;
+            }
+
+            return $this->collectScalarAssertions($nullableUnion, $components, $activeRefs, $operands, $openapi);
+        }
+
         if ($schema->ref !== null) {
             $name = $this->extractRefName($schema->ref);
             if ($name === '' || isset($activeRefs[$name]) || !isset($components->schemas[$name])) {
@@ -273,7 +545,7 @@ final class SchemaIntersectionResolver
 
             $activeRefs[$name] = true;
             $target = $components->schemas[$name];
-            $result = $this->collectScalarAssertions($target, $components, $activeRefs, $operands);
+            $result = $this->collectScalarAssertions($target, $components, $activeRefs, $operands, $openapi);
             unset($activeRefs[$name]);
             if (!$result) {
                 return false;
@@ -283,23 +555,98 @@ final class SchemaIntersectionResolver
         }
 
         if ($schema->allOf !== []) {
-            return $this->collectSchemaAssertions($schema, $components, $activeRefs, $operands);
+            return $this->collectSchemaAssertions($schema, $components, $activeRefs, $operands, $openapi);
         }
 
         return $this->appendScalarOperand($schema, $operands);
+    }
+
+    private function nullableScalarUnion(Schema $schema): ?Schema
+    {
+        if (count($schema->anyOf) !== 2 || $schema->ref !== null || $schema->allOf !== []
+            || $schema->oneOf !== [] || $schema->properties !== [] || $schema->items !== null
+            || $schema->additionalProperties !== null || $schema->not !== null
+            || $schema->required !== [] || $schema->propertyNames !== null
+            || $schema->if !== null || $schema->then !== null || $schema->else !== null
+            || $schema->discriminator !== null || $schema->minProperties !== null
+            || $schema->maxProperties !== null
+            || $schema->type !== null || $schema->types !== [] || $schema->enum !== null
+            || $schema->hasConst || $schema->format !== null || $schema->minLength !== null
+            || $schema->maxLength !== null || $schema->pattern !== null || $schema->patterns !== []
+            || $schema->minimum !== null || $schema->maximum !== null || $schema->multipleOf !== null
+            || $schema->minItems !== null || $schema->maxItems !== null || $schema->uniqueItems
+        ) {
+            return null;
+        }
+
+        $scalarBranch = null;
+        $scalarTypes = null;
+        $hasNullBranch = false;
+        foreach ($schema->anyOf as $branch) {
+            $types = $branch->types !== [] ? $branch->types : ($branch->type !== null ? [$branch->type] : []);
+            if ($types === ['null'] && $branch->ref === null && $branch->allOf === []
+                && $branch->oneOf === [] && $branch->anyOf === [] && $branch->enum === null
+                && !$branch->hasConst && $branch->properties === [] && $branch->required === []
+                && $branch->additionalProperties === null && $branch->propertyNames === null
+                && $branch->items === null && $branch->not === null && $branch->if === null
+                && $branch->then === null && $branch->else === null && $branch->discriminator === null
+                && $branch->minProperties === null && $branch->maxProperties === null
+                && $branch->minimum === null && $branch->maximum === null
+                && !$branch->exclusiveMinimum && !$branch->exclusiveMaximum
+                && $branch->multipleOf === null && $branch->minLength === null
+                && $branch->maxLength === null && $branch->pattern === null
+                && $branch->patterns === [] && $branch->format === null
+                && $branch->minItems === null && $branch->maxItems === null && !$branch->uniqueItems
+            ) {
+                $hasNullBranch = true;
+                continue;
+            }
+
+            if ($scalarBranch !== null || count($types) !== 1
+                || !in_array($types[0], ['string', 'integer', 'number', 'boolean'], true)
+                || $branch->nullable || $branch->ref !== null || $branch->allOf !== []
+                || $branch->oneOf !== [] || $branch->anyOf !== [] || $branch->properties !== []
+                || $branch->hasConst || $branch->required !== [] || $branch->additionalProperties !== null
+                || $branch->propertyNames !== null || $branch->items !== null || $branch->not !== null
+                || $branch->if !== null || $branch->then !== null || $branch->else !== null
+                || $branch->discriminator !== null || $branch->minProperties !== null
+                || $branch->maxProperties !== null || $branch->minItems !== null
+                || $branch->maxItems !== null || $branch->uniqueItems
+            ) {
+                return null;
+            }
+            $scalarBranch = clone $branch;
+            $scalarTypes = $types;
+        }
+        if (!$hasNullBranch || $scalarBranch === null || $scalarTypes === null) {
+            return null;
+        }
+
+        $scalarBranch->types = [...$scalarTypes, 'null'];
+        $scalarBranch->nullable = true;
+        if ($scalarBranch->enum !== null && !in_array(null, $scalarBranch->enum, true)) {
+            $scalarBranch->enum[] = null;
+        }
+
+        return $scalarBranch;
     }
 
     /**
      * @param array<string, true> $activeRefs
      * @param list<Schema> $operands
      */
-    private function collectSchemaAssertions(Schema $schema, Components $components, array &$activeRefs, array &$operands): bool
-    {
+    private function collectSchemaAssertions(
+        Schema $schema,
+        Components $components,
+        array &$activeRefs,
+        array &$operands,
+        string $openapi,
+    ): bool {
         if ($this->hasScalarAssertions($schema) && !$this->appendScalarOperand($schema, $operands)) {
             return false;
         }
         foreach ($schema->allOf as $member) {
-            if (!$this->collectScalarAssertions($member, $components, $activeRefs, $operands)) {
+            if (!$this->collectScalarAssertions($member, $components, $activeRefs, $operands, $openapi)) {
                 return false;
             }
         }
@@ -326,7 +673,7 @@ final class SchemaIntersectionResolver
         $nonNullTypes = array_values(array_filter($types, static fn (string $type): bool => $type !== 'null'));
         $isArray = count($nonNullTypes) === 1 && $nonNullTypes[0] === 'array';
         $hasOnlyScalarTypes = $nonNullTypes === []
-            || (count($nonNullTypes) === 1 && in_array($nonNullTypes[0], ['string', 'integer', 'number', 'boolean'], true));
+            || array_diff($nonNullTypes, ['string', 'integer', 'number', 'boolean']) === [];
 
         return $schema->properties === []
             && !($schema->additionalProperties instanceof Schema)
@@ -387,12 +734,7 @@ final class SchemaIntersectionResolver
                 $typeSet = $types;
             } elseif ($types !== []) {
                 $previousTypes = $typeSet ?? [];
-                $typeSet = array_values(array_intersect($previousTypes, $types));
-                if ($typeSet === [] && in_array('integer', $previousTypes, true) && in_array('number', $types, true)) {
-                    $typeSet = ['integer'];
-                } elseif ($typeSet === [] && in_array('number', $previousTypes, true) && in_array('integer', $types, true)) {
-                    $typeSet = ['integer'];
-                }
+                $typeSet = $this->intersectTypes($previousTypes, $types);
                 if ($typeSet === []) {
                     return null;
                 }
@@ -471,14 +813,15 @@ final class SchemaIntersectionResolver
         if (count($nonNullTypes) > 1) {
             return null;
         }
-        $result->type = count($nonNullTypes) === 1 ? $nonNullTypes[0] : null;
+        $nullOnly = $nonNullTypes === [] && in_array('null', $result->types, true);
+        $result->type = count($nonNullTypes) === 1 ? $nonNullTypes[0] : ($nullOnly ? 'null' : null);
         $typedOperands = array_values(array_filter(
             $operands,
             static fn (Schema $operand): bool => $operand->type !== null || $operand->types !== [],
         ));
-        $result->nullable = preg_match('/^3\.0\./', $openapi) === 1
+        $result->nullable = !$nullOnly && (preg_match('/^3\.0\./', $openapi) === 1
             ? $typedOperands !== [] && array_reduce($typedOperands, static fn (bool $carry, Schema $item): bool => $carry && $item->nullable, true)
-            : in_array('null', $result->types, true);
+            : in_array('null', $result->types, true));
         $result->types = array_values(array_filter($result->types, static fn (string $type): bool => $type !== 'null'));
         if ($result->nullable && $result->types !== []) {
             $result->types[] = 'null';
@@ -500,11 +843,32 @@ final class SchemaIntersectionResolver
         if ($itemSchemas !== []) {
             $result->items = $this->intersectItemSchemas($itemSchemas, $components, $openapi);
             if ($result->items === null) {
-                return null;
+                if (!$this->hasDisjointScalarTypes($itemSchemas) || ($minItems ?? 0) > 0) {
+                    return null;
+                }
+                $result->maxItems = min($result->maxItems ?? 0, 0);
             }
         }
 
         return $result;
+    }
+
+    /**
+     * @param list<string> $left
+     * @param list<string> $right
+     *
+     * @return list<string>
+     */
+    private function intersectTypes(array $left, array $right): array
+    {
+        $types = array_values(array_intersect($left, $right));
+        if ((in_array('integer', $left, true) && in_array('number', $right, true))
+            || (in_array('number', $left, true) && in_array('integer', $right, true))
+        ) {
+            $types[] = 'integer';
+        }
+
+        return array_values(array_unique($types));
     }
 
     private function greatestCommonDivisor(int $left, int $right): int
@@ -529,7 +893,7 @@ final class SchemaIntersectionResolver
         $activeRefs = [];
         $scalarItems = true;
         foreach ($schemas as $itemSchema) {
-            if (!$this->collectScalarAssertions($itemSchema, $components, $activeRefs, $operands)) {
+            if (!$this->collectScalarAssertions($itemSchema, $components, $activeRefs, $operands, $openapi)) {
                 $scalarItems = false;
                 break;
             }

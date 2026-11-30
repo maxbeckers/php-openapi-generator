@@ -17,6 +17,21 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 abstract class CatalogApiController implements CatalogApiInterface
 {
+    private static function serializeResponseItem(mixed $item): mixed
+    {
+        if (is_object($item) && method_exists($item, 'toResponseJsonValue')) {
+            return $item->toResponseJsonValue();
+        }
+        if (is_object($item) && method_exists($item, 'toResponseArray')) {
+            return $item->toResponseArray();
+        }
+        if (is_object($item) && method_exists($item, 'toArray')) {
+            return $item->toArray();
+        }
+
+        return $item;
+    }
+
     private readonly ValidatorInterface $validator;
 
     public function __construct(?ValidatorInterface $validator = null)
@@ -66,7 +81,7 @@ abstract class CatalogApiController implements CatalogApiInterface
         );
         $this->validateSymfonyResponsePayload($result);
 
-        return new \Illuminate\Http\JsonResponse(array_map(static fn($item) => is_object($item) && method_exists($item, 'toResponseArray') ? $item->toResponseArray() : (is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item), $result), 200);
+        return new \Illuminate\Http\JsonResponse(array_map(self::serializeResponseItem(...), $result), 200);
     }
 
     /**

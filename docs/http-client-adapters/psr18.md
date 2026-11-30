@@ -32,7 +32,7 @@ $response = $this->httpClient->sendRequest($request);
 For JSON bodies, the generator sets content type and stream body:
 
 ```php
-$bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR));
+$bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestJsonValue(), JSON_THROW_ON_ERROR));
 $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
 ```
 

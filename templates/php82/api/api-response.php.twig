@@ -8,18 +8,17 @@ namespace {{ namespace }};
 {{ generation.renderFileHeader(generationMeta, '') }}
 
 /**
- * @template T
+ * @template-covariant T
  */
 final readonly class ApiResponse
 {
     /**
      * @param array<string, string|list<string>> $headers
-     * @param T $body
+     * @param T                                  $body
      */
     public function __construct(
         public int $statusCode,
         public mixed $body = null,
         public array $headers = [],
-    ) {
-    }
+    ) {}
 }

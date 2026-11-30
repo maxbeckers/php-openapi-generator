@@ -6,6 +6,7 @@ use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
@@ -87,6 +88,12 @@ foreach ([
     'property-name-collisions' => 'property-name-collisions.yaml',
     'name-collisions' => 'name-collisions.yaml',
     'readable-name-collisions' => 'readable-name-collisions/openapi.yaml',
+    'github-markdown-raw' => 'github-markdown-raw.yaml',
+    'raw-server-responses' => 'raw-server-responses.yaml',
+    'openai-live-model-id' => 'openai-live-model-id.yaml',
+    'openai-metadata-query' => 'openai-metadata-query.yaml',
+    'multipart-scalar-fields' => 'multipart-scalar-fields.yaml',
+    'multipart-file-metadata' => 'multipart-file-metadata.yaml',
 ] as $fixture => $specFile) {
     foreach (HttpClientAdapter::cases() as $adapter) {
         $generatedDirectories[] = generateCombination(
@@ -104,6 +111,11 @@ foreach ([
 
     foreach (FrameworkTarget::cases() as $framework) {
         $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot, 'openai-raw-errors-typed-server-' . $framework->value,
+            GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+            'openai-raw-server-errors.yaml', false, true,
+        );
+        $generatedDirectories[] = generateCombination(
             $service,
             $projectRoot,
             $outputRoot,
@@ -117,8 +129,124 @@ foreach ([
     }
 }
 
+foreach (FrameworkTarget::cases() as $framework) {
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'github-markdown-typed-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'github-markdown-typed.yaml', false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'required-property-union-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'required-property-union.yaml', false, false, true,
+    );
+}
+foreach (HttpClientAdapter::cases() as $adapter) {
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'github-markdown-typed-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'github-markdown-typed.yaml', true, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'required-property-union-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'required-property-union.yaml', false, false, true,
+    );
+}
+
+$generatedDirectories[] = generateCombination(
+    $service,
+    $projectRoot,
+    $outputRoot,
+    'shared-union-server',
+    GenerationTarget::Server,
+    FrameworkTarget::Symfony,
+    null,
+    ValidationStrategy::NativeMethod,
+    'shared-union.yaml',
+    false,
+    false,
+    true,
+);
+$generatedDirectories[] = generateCombination(
+    $service,
+    $projectRoot,
+    $outputRoot,
+    'shared-union-client',
+    GenerationTarget::Client,
+    null,
+    HttpClientAdapter::Guzzle,
+    ValidationStrategy::NativeMethod,
+    'shared-union.yaml',
+    false,
+    false,
+    true,
+);
+
+foreach (FrameworkTarget::cases() as $framework) {
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'raw-response-headers-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'raw-server-response-headers.yaml',
+        false,
+        true,
+    );
+}
+
 // Client runtime fixture: query styles, array/enum parameters, nullable and union success responses.
 foreach (HttpClientAdapter::cases() as $adapter) {
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'github-json-error-alternatives-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'github-json-error-alternatives.yaml',
+    );
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'github-json-error-alternatives-typed-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'github-json-error-alternatives.yaml',
+        true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'openai-error-alternatives-default-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'openai-error-alternatives.yaml',
+    );
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'openai-error-alternatives-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'openai-error-alternatives.yaml',
+        true,
+    );
     foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod] as $validation) {
         $case = 'client-runtime-' . $adapter->value . '-' . $validation->value;
         $generatedDirectories[] = generateCombination(
@@ -168,6 +296,35 @@ foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel] as $framework) {
             'client-runtime.yaml',
         );
     }
+}
+
+foreach (FrameworkTarget::cases() as $framework) {
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot,
+        'multipart-json-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'multipart-json-object.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot,
+        'openai-files-multipart-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'openai-files-multipart.yaml',
+    );
+}
+foreach (HttpClientAdapter::cases() as $adapter) {
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot,
+        'multipart-json-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'multipart-json-object.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot,
+        'openai-files-multipart-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'openai-files-multipart.yaml',
+    );
 }
 
 foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod, ValidationStrategy::SymfonyConstraints] as $validation) {
@@ -266,6 +423,8 @@ function generateCombination(
     ValidationStrategy $validation,
     string $specFile = 'feature-test.yaml',
     bool $typedErrorResponses = false,
+    bool $typedResponses = false,
+    bool $sentinel = false,
 ): string {
     $namespaceSuffix = implode('', array_map('ucfirst', explode('-', $case)));
     $directory = $outputRoot . DIRECTORY_SEPARATOR . $case;
@@ -287,6 +446,10 @@ function generateCombination(
     $config->validateClientRequest = $target === GenerationTarget::Client && $validation !== ValidationStrategy::None;
     $config->validateClientResponse = $target === GenerationTarget::Client && $validation !== ValidationStrategy::None;
     $config->typedErrorResponses = $typedErrorResponses;
+    $config->typedResponses = $typedResponses;
+    if ($sentinel) {
+        $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+    }
     if ($adapter !== null) {
         $config->httpClient = $adapter;
     }

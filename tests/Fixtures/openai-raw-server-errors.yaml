@@ -1,0 +1,68 @@
+openapi: 3.1.0
+info:
+  title: Raw server errors
+  version: 1.0.0
+paths:
+  /sessions:
+    post:
+      operationId: createSession
+      tags: [Live]
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '500':
+          description: Internal error
+          content:
+            text/plain:
+              schema:
+                type: string
+        '502':
+          description: Gateway error
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /health:
+    get:
+      operationId: checkHealth
+      tags: [Live]
+      responses:
+        '204':
+          description: Healthy
+        '503':
+          description: Unavailable
+          content:
+            text/plain:
+              schema:
+                type: string
+  /file:
+    get:
+      operationId: downloadFile
+      tags: [Live]
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '500':
+          description: Internal error
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    Session:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string

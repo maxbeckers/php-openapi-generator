@@ -37,6 +37,79 @@ final class OpenApi32GenerationTest extends TestCase
         yield 'laravel' => [FrameworkTarget::Laravel];
     }
 
+    #[DataProvider('frameworkTargets')]
+    public function testGitHubMultiSegmentFrameworkRoutes(FrameworkTarget $target): void
+    {
+        $namespace = 'Generated\\MultiSegment' . bin2hex(random_bytes(5));
+        $config = new GeneratorConfig();
+        $config->specFile = 'github-multi-segment-paths.yaml';
+        $config->modelNamespace = $namespace . '\\Model';
+        $config->modelOutputDir = 'Model';
+        $config->apiNamespace = $namespace . '\\Api';
+        $config->apiOutputDir = 'Api';
+        $config->frameworkTarget = $target;
+        $output = $this->generateCode($config, __DIR__ . '/../Fixtures', false);
+        $this->assertAllGeneratedFilesLint($output);
+        $loader = static function (string $class) use ($namespace, $output): void {
+            if (str_starts_with($class, $namespace . '\\')) {
+                $path = $output . DIRECTORY_SEPARATOR . str_replace('\\', DIRECTORY_SEPARATOR, substr($class, strlen($namespace) + 1)) . '.php';
+                if (is_file($path)) {
+                    require_once $path;
+                }
+            }
+        };
+        spl_autoload_register($loader);
+        try {
+            $controller = $namespace . '\\Api\\RepositoriesApiController';
+            $handler = $this->getMockBuilder($controller)->onlyMethods(['getContent', 'getStorageRecords'])->getMockForAbstractClass();
+            $handler->expects(self::once())->method('getContent')->with('acme', 'dir/a b/file.txt');
+            $handler->expects(self::once())->method('getStorageRecords')->with('sha256:abc/part');
+            $cases = [
+                ['getContentAction', '/repos/acme/contents/dir/a%20b/file.txt', 'path', 'dir/a b/file.txt'],
+                ['getStorageRecordsAction', '/artifacts/sha256%3Aabc/part/metadata/storage-records', 'digest', 'sha256:abc/part'],
+            ];
+            if ($target === FrameworkTarget::Symfony) {
+                $routes = new \Symfony\Component\Routing\RouteCollection();
+                foreach ($cases as [$action]) {
+                    $attribute = (new \ReflectionMethod($controller, $action))
+                        ->getAttributes(\Symfony\Component\Routing\Attribute\Route::class)[0]->newInstance();
+                    $routes->add($action, new \Symfony\Component\Routing\Route($attribute->path, requirements: $attribute->requirements, methods: $attribute->methods));
+                }
+                $matcher = new \Symfony\Component\Routing\Matcher\UrlMatcher($routes, new \Symfony\Component\Routing\RequestContext(method: 'GET'));
+                foreach ($cases as [$action, $url, $name, $value]) {
+                    $match = $matcher->match($url);
+                    self::assertSame($action, $match['_route']);
+                    self::assertSame($value, $match[$name]);
+                    $request = \Symfony\Component\HttpFoundation\Request::create($url, 'GET');
+                    $request->attributes->add($match);
+                    self::assertSame(204, $handler->$action($request)->getStatusCode());
+                }
+            } else {
+                $container = new \Illuminate\Container\Container();
+                $router = new \Illuminate\Routing\Router($this->createMock(\Illuminate\Contracts\Events\Dispatcher::class), $container);
+                $container->instance('router', $router);
+                $previous = \Illuminate\Support\Facades\Facade::getFacadeApplication();
+                \Illuminate\Support\Facades\Facade::setFacadeApplication($container);
+                try {
+                    ($namespace . '\\Api\\RepositoriesApiRoutes')::register();
+                } finally {
+                    \Illuminate\Support\Facades\Facade::clearResolvedInstance('router');
+                    \Illuminate\Support\Facades\Facade::setFacadeApplication($previous);
+                }
+                foreach ($cases as [$action, $url, $name, $value]) {
+                    $route = $router->getRoutes()->match(\Illuminate\Http\Request::create($url, 'GET'));
+                    self::assertSame($controller . '@' . $action, $route->getActionName());
+                    self::assertSame($value, $route->parameter($name));
+                    $request = \Illuminate\Http\Request::create($url, 'GET');
+                    $request->setRouteResolver(static fn () => $route);
+                    self::assertSame(204, $handler->$action($request)->getStatusCode());
+                }
+            }
+        } finally {
+            spl_autoload_unregister($loader);
+        }
+    }
+
     #[DataProvider('serverTargets')]
     public function testQueryOperationIsGeneratedForServerTargets(FrameworkTarget $target, ?string $file, ?string $expected): void
     {

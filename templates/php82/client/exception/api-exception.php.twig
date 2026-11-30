@@ -10,7 +10,8 @@ namespace {{ namespace }};
 class ApiException extends \RuntimeException
 {
     /**
-     * @param mixed $payload Decoded error payload: a generated model when the response is documented, otherwise the decoded JSON (or null)
+     * @param mixed                                      $payload Generated model, decoded JSON, raw non-JSON body, or null
+     * @param array<array-key, array<array-key, string>> $headers Response headers
      */
     public function __construct(
         string $message,
@@ -19,6 +20,7 @@ class ApiException extends \RuntimeException
         public readonly string $responseBody,
         public readonly mixed $payload = null,
         ?\Throwable $previous = null,
+        public readonly array $headers = [],
     ) {
         parent::__construct($message, $statusCode, $previous);
     }

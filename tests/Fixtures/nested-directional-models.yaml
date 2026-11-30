@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Nested directional models
+  version: 1.0.0
+paths:
+  /records:
+    post:
+      operationId: createRecord
+      tags: [Records]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Derived'}
+      responses:
+        '200':
+          description: Record
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Derived'}
+components:
+  schemas:
+    Child:
+      type: object
+      required: [name, id, secret]
+      properties:
+        name: {type: string}
+        id: {type: integer, readOnly: true}
+        secret: {type: string, writeOnly: true}
+    Parent:
+      type: object
+      required: [child, children, base_id, base_secret]
+      properties:
+        child: {$ref: '#/components/schemas/Child'}
+        children:
+          type: array
+          items: {$ref: '#/components/schemas/Child'}
+        base_id: {type: string, readOnly: true}
+        base_secret: {type: string, writeOnly: true}
+    Derived:
+      allOf:
+        - $ref: '#/components/schemas/Parent'
+        - type: object
+          required: [extra]
+          properties:
+            extra: {$ref: '#/components/schemas/Child'}

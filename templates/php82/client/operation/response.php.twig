@@ -1,24 +1,48 @@
         $statusCode = $response->getStatusCode();
+{% if config.typedResponses and op.hasEmptyNotModifiedResponse() %}
+        if ($statusCode === 304) {
+            return new ApiResponse($statusCode, null, {{ responseHeaders }});
+        }
+{% endif %}
 {% if config.typedErrorResponses %}
         if ($statusCode < 200 || $statusCode >= 300) {
             $errorBody = {{ responseBody }};
             $payload = $this->decodeErrorPayload({{ responseContentType }}, $errorBody);
 {% set errorArms = op.errorModelArms() %}
-{% if errorArms is not empty %}
+{% if errorArms|filter(arm => arm[1] is not null) is not empty %}
 
             try {
-                $payload = match (true) {
+                if (is_array($payload)) {
+                    $payload = match (true) {
 {% for arm in errorArms %}
-                    is_array($payload){% if arm[0] != 'true' %} && {{ arm[0] }}{% endif %} => {{ arm[1] }}::fromResponseArray($payload),
+                        {{ arm[0] == 'true' ? 'default' : arm[0] }} => {% if arm[2] is not empty %}match (strtolower(trim(explode(';', {{ responseContentType }}, 2)[0]))) {
+{% for mediaType, model in arm[2] %}
+                            {{ mediaType|php_export|raw }} => {{ model|php_fqcn }}::fromResponseArray($payload),
 {% endfor %}
-                    default => $payload,
-                };
+                            default => $payload,
+                        }{% elseif arm[1] is not null %}{{ arm[1] }}::fromResponseArray($payload){% else %}$payload{% endif %},
+{% endfor %}
+{% if errorArms|filter(arm => arm[0] == 'true') is empty %}
+                        default => $payload,
+{% endif %}
+                    };
+                }
             } catch (\Throwable) {
                 // Keep the decoded payload when it does not match the documented error model.
             }
 {% endif %}
 
-            throw $this->createApiException($statusCode, '{{ op.operationId }}', $errorBody, $payload);
+            throw $this->createApiException($statusCode, '{{ op.operationId }}', $errorBody, $payload, {{ responseHeaders }});
+        }
+{% elseif op.hasErrorAlternatives() %}
+        if ($statusCode < 200 || $statusCode >= 300) {
+            throw new ApiException(
+                sprintf('API operation "%s" failed with HTTP status %d.', '{{ op.operationId }}', $statusCode),
+                $statusCode,
+                '{{ op.operationId }}',
+                {{ responseBody }},
+                headers: {{ responseHeaders }},
+            );
         }
 {% else %}
         $this->assertSuccessfulStatus($statusCode, '{{ op.operationId }}');
@@ -49,7 +73,68 @@
             default => null,
 {% endif %}
         };
-        $data = $this->decodeResponseBody({{ responseContentType }}, {{ responseBody }}, '{{ op.operationId }}', $defaultEncoding, [{{ op.responseContentTypes()|map(contentType => contentType|php_export)|join(', ')|raw }}]);
+{% set clientMediaArms = op.clientSuccessMediaArms() %}
+{% set stringSuccessMediaTypes = op.clientStringSuccessMediaTypes() %}
+{% if stringSuccessMediaTypes is not empty %}
+        $stringMediaTypes = {{ stringSuccessMediaTypes|php_export_inline|raw }};
+        if (isset($stringMediaTypes[$statusCode])
+            && ({{ responseContentType }}) !== ''
+            && !in_array(strtolower(trim(explode(';', {{ responseContentType }}, 2)[0])), $stringMediaTypes[$statusCode], true)
+        ) {
+            throw new \UnexpectedValueException(sprintf(
+                'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                '{{ op.operationId }}',
+                {{ responseContentType }},
+            ));
+        }
+{% endif %}
+{% if op.clientRawWildcardSuccessTypes() is not empty %}
+        $rawWildcardTypes = {{ op.clientRawWildcardSuccessTypes()|php_export_inline|raw }};
+        if (isset($rawWildcardTypes[$statusCode])) {
+            $contentType = {{ responseContentType }};
+            $actualType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            if ($contentType !== '' && (preg_match('/^[a-z0-9!#$%&\x27+.^_`|~-]+\/[a-z0-9!#$%&\x27+.^_`|~-]+$/', $actualType) !== 1
+                || !$this->responseContentTypeMatches($contentType, [$rawWildcardTypes[$statusCode]]))
+            ) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                    '{{ op.operationId }}',
+                    $contentType,
+                ));
+            }
+            $data = {{ responseBody }};
+        } else {
+{% endif %}
+{% if op.hasStatusSpecificResponseContentTypes() %}
+        $responseContentTypesByStatus = {{ op.responseContentTypesByStatus()|php_export_inline|raw }};
+        $declaredResponseContentTypes = $responseContentTypesByStatus[$statusCode]
+            ?? $responseContentTypesByStatus[(string) intdiv($statusCode, 100) . 'XX']
+            ?? $responseContentTypesByStatus['default']
+            ?? [];
+{% endif %}
+{% set declaredTypes = op.hasStatusSpecificResponseContentTypes() ? '$declaredResponseContentTypes' : '[' ~ (op.responseContentTypes()|map(contentType => contentType|php_export)|join(', ')) ~ ']' %}
+{% if clientMediaArms is not empty or (op.returnsModel() and not op.returnsEnum) %}
+        $responseBody = {{ responseBody }};
+        $data = $this->decodeResponseBody({{ responseContentType }}, $responseBody, '{{ op.operationId }}', $defaultEncoding, {{ declaredTypes|raw }}{% if op.hasStatusSpecificResponseContentTypes() %}, false{% endif %});
+{% else %}
+        $data = $this->decodeResponseBody({{ responseContentType }}, {{ responseBody }}, '{{ op.operationId }}', $defaultEncoding, {{ declaredTypes|raw }}{% if op.hasStatusSpecificResponseContentTypes() %}, false{% endif %});
+{% endif %}
+{% if op.clientRawWildcardSuccessTypes() is not empty %}
+        }
+{% endif %}
+{% if stringSuccessMediaTypes is not empty %}
+        if (isset($stringMediaTypes[$statusCode]) && !is_string($data)) {
+            throw new \UnexpectedValueException('Expected a string response for {{ op.operationId }}.');
+        }
+{% endif %}
+{% if clientMediaArms is empty and op.returnsModel() and not op.returnsEnum %}
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+{% endif %}
+{% if clientMediaArms is not empty %}
+        if ($data === null) {
+            throw new \UnexpectedValueException('Expected a non-null response for {{ op.operationId }}.');
+        }
+{% endif %}
 {% if op.returnsNullable %}
         if ($data === null) {
 {% if config.typedResponses %}
@@ -59,7 +144,51 @@
 {% endif %}
         }
 {% endif %}
-{% if op.returnType == 'mixed' %}
+{% if clientMediaArms is not empty %}
+        $responseMediaType = strtolower(trim(explode(';', {{ responseContentType }}, 2)[0]));
+        $jsonShape = match ($responseMediaType) {
+{% for mediaType, type in clientMediaArms %}
+{% if type == 'object' or '\\' in type %}
+            {{ mediaType|php_export|raw }} => json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR),
+{% endif %}
+{% endfor %}
+            default => null,
+        };
+        $result = match ($responseMediaType) {
+{% for mediaType, type in clientMediaArms %}
+            {{ mediaType|php_export|raw }} => {% if type ends with '[]' %}is_array($jsonShape) && is_array($data) && array_is_list($data)
+                ? array_map(static function (mixed $item, mixed $shape): {{ type|slice(0, -2)|php_fqcn }} {
+                    if (!$shape instanceof \stdClass || !is_array($item)) {
+                        throw new \UnexpectedValueException('Expected each {{ op.operationId }} response item to be a JSON object.');
+                    }
+
+                    return {{ type|slice(0, -2)|php_fqcn }}::fromResponseArray($item);
+                }, $data, $jsonShape)
+                : throw new \UnexpectedValueException('Expected a JSON array response for {{ op.operationId }}.'){% elseif type == 'object' %}$jsonShape instanceof \stdClass
+                ? $jsonShape
+                : throw new \UnexpectedValueException('Expected a JSON object response for {{ op.operationId }}.'){% elseif '\\' in type %}$jsonShape instanceof \stdClass && is_array($data)
+                ? {{ type|php_fqcn }}::fromResponseArray($data)
+                : throw new \UnexpectedValueException('Expected a JSON object response for {{ op.operationId }}.'){% else %}is_string($data)
+                ? $data
+                : throw new \UnexpectedValueException('Expected a raw string response for {{ op.operationId }}.'){% endif %},
+{% endfor %}
+            default => throw new \UnexpectedValueException(sprintf(
+                'Unexpected response Content-Type "%s" for operation "%s".',
+                {{ responseContentType }},
+                '{{ op.operationId }}',
+            )),
+        };
+{% if config.validationStrategy.name == 'NativeMethod' and config.validateClientResponse %}
+        $this->validateNativeResponsePayload($result);
+{% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateClientResponse %}
+        $this->validateSymfonyResponsePayload($result);
+{% endif %}
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $result, {{ responseHeaders }});
+{% else %}
+        return $result;
+{% endif %}
+{% elseif op.returnType == 'mixed' %}
 
 {% if config.typedResponses %}
         return new ApiResponse($statusCode, $data, {{ responseHeaders }});
@@ -71,17 +200,29 @@
 {% endif %}
 {% endif %}
 {% elseif op.returnsArray %}
-        if (!is_array($data) || !array_is_list($data)) {
+        if (!is_array($data) || !array_is_list($data){% if op.returnsModel() and not op.returnsEnum %} || !is_array($jsonShape){% endif %}) {
             throw new \UnexpectedValueException('Expected a JSON array response for {{ op.operationId }}.');
         }
 {% set itemType = op.shortReturnItemType() %}
 {% if '\\' in op.returnType %}
         $result = [];
-        foreach ($data as $item) {
-            if (!is_array($item)) {
+        foreach ($data as $index => $item) {
+{% if op.returnsEnum %}
+            try {
+                $value = {{ itemType }}::fromArray($item);
+            } catch (\ValueError|\TypeError $exception) {
+                throw new \UnexpectedValueException('Expected a valid enum response item for {{ op.operationId }}.', previous: $exception);
+            }
+            if (!$value instanceof {{ itemType }}) {
+                throw new \UnexpectedValueException('Expected a valid enum response item for {{ op.operationId }}.');
+            }
+            $result[] = $value;
+{% else %}
+            if (!is_array($item) || !$jsonShape[$index] instanceof \stdClass) {
                 throw new \UnexpectedValueException('Expected each {{ op.operationId }} response item to be a JSON object.');
             }
             $result[] = {{ itemType }}::fromResponseArray($item);
+{% endif %}
         }
 {% elseif itemType == 'mixed' %}
         $result = $data;
@@ -99,7 +240,11 @@
         }
 {% endif %}
 {% elseif op.returnsEnum %}
-        $result = {{ op.shortReturnItemType() }}::fromArray($data);
+        try {
+            $result = {{ op.shortReturnItemType() }}::fromArray($data);
+        } catch (\ValueError|\TypeError $exception) {
+            throw new \UnexpectedValueException('Expected a valid enum response for {{ op.operationId }}.', previous: $exception);
+        }
         if (!$result instanceof {{ op.shortReturnItemType() }}) {
             throw new \UnexpectedValueException('Expected a valid enum response for {{ op.operationId }}.');
         }
@@ -144,7 +289,7 @@
 {% endif %}
 {% endif %}
 {% else %}
-        if (!is_array($data)) {
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
             throw new \UnexpectedValueException('Expected a JSON object response for {{ op.operationId }}.');
         }
 {% if op.returnTypes|length > 1 %}

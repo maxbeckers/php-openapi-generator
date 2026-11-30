@@ -1,0 +1,22 @@
+openapi: 3.1.0
+info:
+  title: Enum-only requests
+  version: 1.0.0
+paths:
+  /flag:
+    post:
+      operationId: setFlag
+      tags: [Flags]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Flag'}
+      responses:
+        '204':
+          description: Accepted
+components:
+  schemas:
+    Flag:
+      type: boolean
+      enum: [true, false]

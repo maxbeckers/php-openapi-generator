@@ -219,6 +219,9 @@ final class Psr15Router implements RequestHandlerInterface
             if ($item instanceof \BackedEnum) {
                 return $item->value;
             }
+            if (is_object($item) && method_exists($item, 'toResponseJsonValue')) {
+                return $normalize($item->toResponseJsonValue());
+            }
             if (is_object($item) && method_exists($item, 'toResponseArray')) {
                 return $normalize($item->toResponseArray());
             }

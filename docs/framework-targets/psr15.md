@@ -29,10 +29,33 @@ preflight. The router expects the URI path to be relative to its mount point;
 strip any application base path before calling it.
 
 The router maps path, query, header and cookie parameters; JSON, raw text/binary,
-and multipart request bodies; and JSON responses. Multipart requires upstream
+and multipart request bodies; and JSON or single unambiguous raw text/binary
+success responses. With typed responses, exact 4xx and 5xx responses with a
+single unconstrained text or binary string body preserve bytes and headers.
+Typed errors may also select between a referenced JSON object and an
+unconstrained raw string using an explicit `Content-Type` response header.
+Matching JSON and multipart request representations of the same referenced
+object are selected by the incoming content type. Declared raw response
+headers and wildcard binary media ranges require typed responses. A wildcard
+binary response must supply a concrete matching `Content-Type`. Typed responses
+also support selected JSON model, JSON string, open-object, model-array and raw
+alternatives, and exact JSON or bodyless errors; see the
+[server quickstart](../quickstart-server.md#3-use-generated-code).
+Event streams remain unsupported. Multipart requires upstream
 PSR-7 parsing to populate `getParsedBody()` and `getUploadedFiles()`. Repeated
+multipart numeric and boolean fields are converted to their declared element
+types, and invalid values are rejected. With native validation, supported open
+scalar object fields are parsed as JSON with either presence mode; closed
+scalar object fields require sentinel presence. They are read from
+`getParsedBody()`; per-part content-type headers are not available through
+that API. Repeated
 query values are read from the URI query string; when it is empty, the router
-uses `getQueryParams()`. Invalid request mapping returns 400. With native or
+uses `getQueryParams()`. Supported optional `deepObject` string maps enforce
+their key, value and entry-count bounds using `ext-mbstring`; malformed or
+duplicate entries are rejected. Fallback query parameters must contain string
+values, and duplicates cannot be detected after parsing. Missing required
+multipart fields and failed uploads
+return 400, as do other invalid request mappings. With native or
 Symfony validation enabled, invalid request payloads return 422; response
 validation and application exceptions propagate to the host application.
 Laravel validation is not supported by this target. DTO hydration and

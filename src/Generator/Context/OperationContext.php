@@ -14,71 +14,91 @@ use MaxBeckers\OpenApiGenerator\Spec\Operation;
 readonly class OperationContext
 {
     /**
-     * @param string              $operationId  Cleaned PHP method name (camelCase)
-     * @param string              $httpMethod   Lowercase HTTP verb
-     * @param string              $path         OAS path string, e.g. /pets/{petId}
-     * @param string              $phpPath      Path as PHP string literal with {$param} placeholders for interpolation
-     * @param ParameterContext[]  $pathParams   Path parameters
-     * @param ParameterContext[]  $queryParams  Query parameters
-     * @param ParameterContext[]  $headerParams Header parameters
-     * @param ParameterContext[]  $cookieParams Cookie parameters
-     * @param string|null         $requestBodyType FQCN or scalar type string, null if no body
-     * @param bool                $requestBodyRequired
-     * @param string|null         $requestBodyContentType
-     * @param list<string>        $requestBodyContentTypes
-     * @param string              $requestMediaTypeParameterName
-     * @param string              $requestBodyEncoding json, raw, multipart, or form
-     * @param array<string, array{binary: bool, contentType: string|null}> $requestBodyMultipartFields
-     * @param array<string, array{type: string, array: bool}> $requestBodyFormFields
-     * @param string              $returnType   PHP return type (e.g. 'PetDto', 'PetDto[]', 'void')
-     * @param bool                $returnsArray Whether the primary return type is an array of models
-     * @param string|null         $summary
-     * @param string|null         $description
-     * @param bool                $deprecated
-     * @param string[]            $tags
-     * @param string[]            $successCodes HTTP success status codes e.g. ['200', '201']
-     * @param string[]            $errorCodes   HTTP error status codes
+     * @param string $operationId Cleaned PHP method name (camelCase)
+     * @param string $httpMethod Lowercase HTTP verb
+     * @param string $path OAS path string, e.g. /pets/{petId}
+     * @param string $phpPath Path as PHP string literal with {$param} placeholders for interpolation
+     * @param ParameterContext[] $pathParams Path parameters
+     * @param ParameterContext[] $queryParams Query parameters
+     * @param ParameterContext[] $headerParams Header parameters
+     * @param ParameterContext[] $cookieParams Cookie parameters
+     * @param string|null $requestBodyType FQCN or scalar type string, null if no body
+     * @param bool $requestBodyRequired
+     * @param string|null $requestBodyContentType
+     * @param list<string> $requestBodyContentTypes
+     * @param string $requestMediaTypeParameterName
+     * @param string $multipartFilesParameterName
+     * @param string $requestBodyEncoding json, raw, multipart, or form
+     * @param array<string, array{binary: bool, contentType: string|null, json?: bool}> $requestBodyMultipartFields
+     * @param array<string, array{type: string, array: bool, required?: bool}> $requestBodyFormFields
+     * @param string $returnType PHP return type (e.g. 'PetDto', 'PetDto[]', 'void')
+     * @param bool $returnsArray Whether the primary return type is an array of models
+     * @param string|null $summary
+     * @param string|null $description
+     * @param bool $deprecated
+     * @param string[] $tags
+     * @param string[] $successCodes HTTP success status codes e.g. ['200', '201']
+     * @param string[] $errorCodes HTTP error status codes
      * @param array<string, string|null> $successResponses Success status code (or 'default') => PHP type, null for no content
-     * @param string[]            $returnTypes  Distinct non-null success payload types
-     * @param bool                $returnsNullable Whether some success responses have no content while others do
+     * @param string[] $returnTypes Distinct non-null success payload types
+     * @param bool $returnsNullable Whether some success responses have no content while others do
      * @param array<string, string|null> $errorResponses Error status code ('404', '4XX', 'default') => model FQCN, null for no model
-     * @param list<list<string>>|null    $security Alternative security requirements (scheme names), null when not secured
-     * @param bool                       $returnsEnum Whether the operation returns a generated backed enum
+     * @param array<string, array<string, string>> $errorMediaModels Exact status and normalized media type => model FQCN
+     * @param array<string, array<string, string>> $successMediaResponses Exact success status and normalized media type => PHP type
+     * @param array<int, array<string, string>> $serverMediaAlternatives Supported typed server representations
+     * @param list<list<string>>|null $security Alternative security requirements (scheme names), null when not secured
+     * @param bool $returnsEnum Whether the operation returns a generated backed enum
      */
     public function __construct(
-        public string $operationId,
-        public string $httpMethod,
-        public string $path,
-        public string $phpPath,
-        public array $pathParams,
-        public array $queryParams,
-        public array $headerParams,
-        public array $cookieParams,
-        public ?string $requestBodyType,
-        public bool $requestBodyRequired,
-        public string $returnType,
-        public bool $returnsArray,
-        public ?string $summary,
-        public ?string $description,
-        public bool $deprecated,
-        public array $tags,
-        public array $successCodes,
-        public array $errorCodes,
+        public string    $operationId,
+        public string    $httpMethod,
+        public string    $path,
+        public string    $phpPath,
+        public array     $pathParams,
+        public array     $queryParams,
+        public array     $headerParams,
+        public array     $cookieParams,
+        public ?string   $requestBodyType,
+        public bool      $requestBodyRequired,
+        public string    $returnType,
+        public bool      $returnsArray,
+        public ?string   $summary,
+        public ?string   $description,
+        public bool      $deprecated,
+        public array     $tags,
+        public array     $successCodes,
+        public array     $errorCodes,
         public Operation $operation,
-        public array $successResponses = [],
-        public array $returnTypes = [],
-        public bool $returnsNullable = false,
-        public array $errorResponses = [],
-        public ?array $security = null,
-        public bool $returnsEnum = false,
-        public ?string $requestBodyContentType = null,
-        public array $requestBodyContentTypes = [],
-        public string $requestMediaTypeParameterName = 'requestMediaType',
-        public string $requestBodyEncoding = 'json',
-        public array $requestBodyMultipartFields = [],
-        public bool $requestBodyIsEnum = false,
-        public array $requestBodyFormFields = [],
-    ) {
+        public array     $successResponses = [],
+        public array     $returnTypes = [],
+        public bool      $returnsNullable = false,
+        public array     $errorResponses = [],
+        public ?array    $security = null,
+        public bool      $returnsEnum = false,
+        public ?string   $requestBodyContentType = null,
+        public array     $requestBodyContentTypes = [],
+        public string    $requestMediaTypeParameterName = 'requestMediaType',
+        public string    $requestBodyEncoding = 'json',
+        public array     $requestBodyMultipartFields = [],
+        public bool      $requestBodyIsEnum = false,
+        public array     $requestBodyFormFields = [],
+        public string    $multipartFilesParameterName = 'multipartFiles',
+        public array     $errorMediaModels = [],
+        public array     $successMediaResponses = [],
+        public array     $serverMediaAlternatives = [],
+    )
+    {
+    }
+
+    public function hasMultipartFiles(): bool
+    {
+        foreach ($this->requestBodyMultipartFields as $field) {
+            if ($field['binary']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -90,8 +110,8 @@ readonly class OperationContext
     {
         $classes = [];
         foreach (array_keys($this->errorResponses) as $code) {
-            if (HttpStatus::isErrorCode((string) $code)) {
-                $classes[(int) $code] = HttpStatus::exceptionClassName((int) $code);
+            if (HttpStatus::isErrorCode((string)$code)) {
+                $classes[(int)$code] = HttpStatus::exceptionClassName((int)$code);
             }
         }
         ksort($classes);
@@ -103,29 +123,27 @@ readonly class OperationContext
      * PHP match-arm conditions (on $statusCode) mapped to the short model name of the documented JSON error payload,
      * ordered from the most to the least specific status key.
      *
-     * @return list<array{string, string}>
+     * @return list<array{string, string|null, array<string, string>}>
      */
     public function errorModelArms(): array
     {
         $exact = [];
+        $ranges = [];
         $default = [];
         foreach ($this->errorResponses as $code => $type) {
-            if ($type === null) {
-                continue;
-            }
-            $code = (string) $code;
-            $shortType = self::shortType($type);
+            $code = (string)$code;
+            $shortType = $type === null ? null : self::shortType($type);
             if (ctype_digit($code)) {
-                $exact[] = ['$statusCode === ' . (int) $code, $shortType];
+                $exact[] = ['$statusCode === ' . (int)$code, $shortType, $this->errorMediaModels[$code] ?? []];
             } elseif (preg_match('/^([1-5])XX$/i', $code, $matches) === 1) {
-                $lower = (int) $matches[1] * 100;
-                $ranges[] = ['$statusCode >= ' . $lower . ' && $statusCode < ' . ($lower + 100), $shortType];
+                $lower = (int)$matches[1] * 100;
+                $ranges[] = ['$statusCode >= ' . $lower . ' && $statusCode < ' . ($lower + 100), $shortType, []];
             } elseif ($code === 'default') {
-                $default[] = ['true', $shortType];
+                $default[] = ['true', $shortType, []];
             }
         }
 
-        return [...$exact, ...$default];
+        return [...$exact, ...$ranges, ...$default];
     }
 
     /**
@@ -142,7 +160,7 @@ readonly class OperationContext
         }
 
         $types = array_map(
-            static fn (string $type): string => self::shortType($type),
+            static fn(string $type): string => self::shortType($type),
             $this->returnTypes !== [] ? $this->returnTypes : [$this->returnType],
         );
 
@@ -167,11 +185,96 @@ readonly class OperationContext
         $codes = [];
         foreach ($this->successResponses as $code => $type) {
             if ($type === null && is_numeric($code)) {
-                $codes[] = (int) $code;
+                $codes[] = (int)$code;
             }
         }
 
         return $codes;
+    }
+
+    public function hasEmptyNotModifiedResponse(): bool
+    {
+        $response = $this->operation->responses['304'] ?? null;
+
+        return $response !== null && $response->content === [];
+    }
+
+    /** @return list<int> */
+    public function serverBodylessErrorCodes(): array
+    {
+        $codes = [];
+        foreach ($this->operation->responses as $status => $response) {
+            if (preg_match('/^[45][0-9]{2}$/', (string) $status) === 1 && $response->content === []) {
+                $codes[] = (int) $status;
+            }
+        }
+
+        return $codes;
+    }
+
+    public function hasErrorAlternatives(): bool
+    {
+        foreach ($this->operation->responses as $status => $response) {
+            if (preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
+                && (ResponseRepresentation::supportsErrorAlternatives($response)
+                    || ResponseRepresentation::supportsUntypedJsonErrorAlternatives($response))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<int, string> */
+    public function serverRawErrorContentTypes(): array
+    {
+        if ($this->httpMethod === 'head') {
+            return [];
+        }
+        $types = [];
+        foreach ($this->operation->responses as $status => $response) {
+            if (preg_match('/^[45][0-9]{2}$/', (string) $status) !== 1) {
+                continue;
+            }
+            $type = ResponseRepresentation::singleRawErrorContentType($response);
+            if ($type !== null) {
+                $types[(int) $status] = $type;
+            }
+        }
+
+        return $types;
+    }
+
+    /** @return array<int, array{json: string, raw: string, model: string}> */
+    public function serverErrorMediaAlternatives(): array
+    {
+        if ($this->httpMethod === 'head') {
+            return [];
+        }
+        $result = [];
+        foreach ($this->operation->responses as $status => $response) {
+            if (preg_match('/^[45][0-9]{2}$/', (string) $status) !== 1
+                || !ResponseRepresentation::supportsErrorAlternatives($response)
+                || ($this->errorResponses[(string) $status] ?? null) === null
+            ) {
+                continue;
+            }
+            $json = null;
+            $raw = null;
+            foreach ($response->content as $type => $media) {
+                if (ResponseRepresentation::kind((string) $type) === 'json') {
+                    $json = ResponseRepresentation::normalize((string) $type);
+                } else {
+                    $raw = ResponseRepresentation::normalize((string) $type);
+                }
+            }
+            if ($json !== null && $raw !== null) {
+                $result[(int) $status] = ['json' => $json, 'raw' => $raw, 'model' => $this->errorResponses[(string) $status]];
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -184,7 +287,7 @@ readonly class OperationContext
         $contentTypes = [];
         foreach ($this->operation->responses as $response) {
             foreach (array_keys($response->content) as $contentType) {
-                $normalized = ResponseRepresentation::normalize((string) $contentType);
+                $normalized = ResponseRepresentation::normalize((string)$contentType);
                 if ($normalized !== '' && !in_array($normalized, $contentTypes, true)) {
                     $contentTypes[] = $normalized;
                 }
@@ -197,6 +300,60 @@ readonly class OperationContext
     public function responseAcceptHeader(): string
     {
         return implode(', ', $this->responseContentTypes());
+    }
+
+    /** @return array<string, list<string>> */
+    public function responseContentTypesByStatus(): array
+    {
+        $result = [];
+        foreach ($this->operation->responses as $status => $response) {
+            $result[(string) $status] = array_map(
+                static fn (string $contentType): string => ResponseRepresentation::normalize($contentType),
+                array_keys($response->content),
+            );
+        }
+
+        return $result;
+    }
+
+    public function hasStatusSpecificResponseContentTypes(): bool
+    {
+        $allTypes = $this->responseContentTypes();
+        foreach ($this->responseContentTypesByStatus() as $types) {
+            if ($types !== [] && (array_diff($allTypes, $types) !== [] || array_diff($types, $allTypes) !== [])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function serverRawSuccessContentType(bool $typedResponses): ?string
+    {
+        return ResponseRepresentation::serverRawSuccessContentType($this->operation, $typedResponses);
+    }
+
+    /** @return array<int, string> */
+    public function clientRawWildcardSuccessTypes(): array
+    {
+        $result = [];
+        foreach ($this->operation->responses as $status => $response) {
+            if (preg_match('/^2[0-9]{2}$/', (string) $status) !== 1 || count($response->content) !== 1) {
+                continue;
+            }
+            $type = (string) array_key_first($response->content);
+            if (ResponseRepresentation::isRawWildcard($type, $response->content[$type]->schema)) {
+                $result[(int) $status] = ResponseRepresentation::normalize($type);
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return array<int, array<string, string>> */
+    public function serverMediaAlternatives(): array
+    {
+        return $this->serverMediaAlternatives;
     }
 
     /**
@@ -212,16 +369,16 @@ readonly class OperationContext
                 continue;
             }
             $kinds = array_values(array_unique(array_map(
-                static fn (string $contentType): string => ResponseRepresentation::kind($contentType),
+                static fn(string $contentType): string => ResponseRepresentation::kind($contentType),
                 array_keys($response->content),
             )));
             $encoding = count($kinds) === 1 && $kinds[0] !== 'stream' ? $kinds[0] : null;
-            $status = (string) $status;
+            $status = (string)$status;
             if (ctype_digit($status)) {
-                if ((int) $status < 200 || (int) $status >= 300) {
+                if ((int)$status < 200 || (int)$status >= 300) {
                     continue;
                 }
-                $exact[] = ['$statusCode === ' . (int) $status, $encoding];
+                $exact[] = ['$statusCode === ' . (int)$status, $encoding];
             } elseif (preg_match('/^[1-5]XX$/i', $status) === 1) {
                 continue;
             } elseif ($status === 'default') {
@@ -230,6 +387,94 @@ readonly class OperationContext
         }
 
         return [...$exact, ...$ranges, ...$default];
+    }
+
+    /**
+     * Normalized media types mapped to the generated model or raw-string return type.
+     *
+     * @return array<string, string>
+     */
+    public function clientSuccessMediaArms(): array
+    {
+        $successStatuses = array_filter(
+            $this->successMediaResponses,
+            static fn (array $representations): bool => $representations !== [],
+        );
+        if (count($successStatuses) !== 1) {
+            return [];
+        }
+
+        $representations = reset($successStatuses);
+        if (count($representations) < 2) {
+            return [];
+        }
+        $modelTypes = array_values(array_unique(array_filter(
+            $representations,
+            static fn (string $type): bool => str_contains($type, '\\'),
+        )));
+        $rawTypes = array_values(array_unique(array_filter(
+            $representations,
+            static fn (string $type): bool => !str_contains($type, '\\'),
+        )));
+        if ($modelTypes === [] || count($rawTypes) > 1
+            || ($rawTypes !== [] && (
+                count($modelTypes) !== 1 || !in_array($rawTypes, [['string'], ['object']], true)
+            ))
+            || count(array_unique(array_values($representations))) < 2
+        ) {
+            return [];
+        }
+
+        return $representations;
+    }
+
+    /** @return array<string, string> */
+    public function multiSegmentRequirements(): array
+    {
+        $requirements = [];
+        foreach ($this->pathParams as $parameter) {
+            if ($parameter->multiSegment) {
+                $requirements[$parameter->wireName] = '[^/]+(?:/[^/]+)*';
+            }
+        }
+
+        return $requirements;
+    }
+
+    /** @return array<string, list<string>> */
+    public function clientStringSuccessMediaTypes(): array
+    {
+        $result = [];
+        foreach ($this->operation->responses as $status => $response) {
+            $status = (string) $status;
+            if (ResponseRepresentation::supportsClientStringSuccessAlternatives($this->operation, $status)) {
+                $result[$status] = array_map(
+                    static fn (string $mediaType): string => ResponseRepresentation::normalize($mediaType),
+                    array_keys($response->content),
+                );
+            }
+        }
+
+        return $result;
+    }
+
+    public function responseArrayDocType(): string
+    {
+        if ($this->returnType === 'array') {
+            $items = array_map(
+                static fn (string $type): string => '\\' . substr($type, 0, -2),
+                array_values(array_unique(array_filter(
+                    $this->clientSuccessMediaArms(),
+                    static fn (string $type): bool => str_ends_with($type, '[]') && str_contains($type, '\\'),
+                ))),
+            );
+
+            return $items === [] ? 'list<mixed>' : 'list<' . implode('|', $items) . '>';
+        }
+
+        $item = substr($this->returnType, 0, -2);
+
+        return 'list<' . (str_contains($item, '\\') ? '\\' : '') . $item . '>';
     }
 
     /**
@@ -242,7 +487,7 @@ readonly class OperationContext
         $codes = [];
         foreach ($this->successResponses as $code => $type) {
             if ($type !== null && is_numeric($code)) {
-                $codes[(int) $code] = self::shortType($type);
+                $codes[(int)$code] = self::shortType($type);
             }
         }
 
@@ -271,13 +516,13 @@ readonly class OperationContext
     {
         foreach ($this->successResponses as $code => $type) {
             if ($type !== null && is_numeric($code)) {
-                return (int) $code;
+                return (int)$code;
             }
         }
 
         foreach ($this->successCodes as $code) {
             if (is_numeric($code)) {
-                return (int) $code;
+                return (int)$code;
             }
         }
 
@@ -293,8 +538,8 @@ readonly class OperationContext
     {
         $codes = [];
         foreach (array_keys($this->successResponses) as $code) {
-            if (ctype_digit((string) $code)) {
-                $codes[] = (int) $code;
+            if (ctype_digit((string)$code)) {
+                $codes[] = (int)$code;
             }
         }
 
@@ -327,7 +572,7 @@ readonly class OperationContext
         $parts = array_map(static function (string $member): string {
             $parts = explode('\\', $member);
 
-            return (string) end($parts);
+            return (string)end($parts);
         }, explode('|', $type));
 
         return implode('|', $parts);
@@ -349,7 +594,7 @@ readonly class OperationContext
 
             $parts = explode('\\', $type);
 
-            return (string) end($parts);
+            return (string)end($parts);
         }, explode('|', $this->requestBodyType));
         $type = implode('|', array_values(array_unique($types)));
 
@@ -392,14 +637,15 @@ readonly class OperationContext
         return implode('|', $types);
     }
 
-    public function requestBodyWireExpression(bool $nullable = false): string
+    public function requestBodyWireExpression(bool $nullable = false, bool $json = false): string
     {
+        $method = $json ? 'toRequestJsonValue()' : 'toRequestArray()';
         if ($this->requestBodyIsModel()) {
-            return '$body' . ($nullable ? '?->' : '->') . 'toRequestArray()';
+            return '$body' . ($nullable ? '?->' : '->') . $method;
         }
 
         if ($this->requestBodyType !== null && str_ends_with($this->requestBodyType, '[]') && str_contains($this->requestBodyType, '\\')) {
-            $expression = 'array_map(static fn($item) => $item->toRequestArray(), $body)';
+            $expression = 'array_map(static fn($item) => $item->' . $method . ', $body)';
 
             return $nullable ? '$body !== null ? ' . $expression . ' : null' : $expression;
         }

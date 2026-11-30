@@ -195,6 +195,7 @@
 {% set itemSchema = prop.schema.items %}
 {% set itemNullable = itemSchema.nullable or 'null' in itemSchema.types %}
 {{ indent }}foreach ({% if isNullableType %}($this->{{ prop.phpName }} ?? []){% else %}$this->{{ prop.phpName }}{% endif %} as $index => $item) {
+{{ indent }}    /** @var mixed $item */
 {% if itemNullable %}
 {{ indent }}    if ($item === null) {
 {{ indent }}        continue;

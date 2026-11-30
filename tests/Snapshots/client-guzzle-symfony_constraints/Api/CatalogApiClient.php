@@ -181,13 +181,15 @@ final class CatalogApiClient implements CatalogApiClientInterface
             $statusCode === 200 => 'json',
             default => null,
         };
-        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), (string) $response->getBody(), 'listCatalogItems', $defaultEncoding, ['application/json']);
-        if (!is_array($data) || !array_is_list($data)) {
+        $responseBody = (string) $response->getBody();
+        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'listCatalogItems', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !array_is_list($data) || !is_array($jsonShape)) {
             throw new \UnexpectedValueException('Expected a JSON array response for listCatalogItems.');
         }
         $result = [];
-        foreach ($data as $item) {
-            if (!is_array($item)) {
+        foreach ($data as $index => $item) {
+            if (!is_array($item) || !$jsonShape[$index] instanceof \stdClass) {
                 throw new \UnexpectedValueException('Expected each listCatalogItems response item to be a JSON object.');
             }
             $result[] = CatalogItem::fromResponseArray($item);

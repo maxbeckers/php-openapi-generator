@@ -2,7 +2,9 @@
 {% set documentedParams = op.allParams()|filter(p => p.docType is not null or p.deprecated) %}
 {% set bodyDocType = includeBody ? op.requestBodyDocType() : null %}
 {% set requestMediaType = includeRequestMediaType and op.requestBodyContentTypes|length > 1 %}
-{% if typedResponses or op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null or requestMediaType %}
+{% set multipartFiles = includeRequestMediaType and op.hasMultipartFiles() %}
+{% set multipartFilesDocType = 'array<string, array{filename?: string, contentType?: string}>' %}
+{% if typedResponses or op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null or requestMediaType or multipartFiles %}
 {{ indent }}/**
 {% if op.deprecated %}
 {{ indent }} * @deprecated
@@ -19,14 +21,44 @@
 {% if op.returnType == 'void' %}
 {% set responseBodyDocType = 'null' %}
 {% elseif op.returnsArray %}
-{% set responseBodyDocType = 'list<\\' ~ op.shortReturnItemType() ~ '>' ~ (op.returnsNullable ? '|null' : '') %}
+{% set responseBodyDocType = op.responseArrayDocType() ~ (op.returnsNullable or op.hasEmptyNotModifiedResponse() ? '|null' : '') %}
 {% else %}
-{% set responseBodyDocType = op.returnType %}
+{% set signatureType = op.signatureReturnType() %}
+{% set responseBodyDocType = signatureType|trim('?') ~ ((signatureType starts with '?' or (op.hasEmptyNotModifiedResponse() and not op.returnsNullable and op.returnType != 'mixed')) ? '|null' : '') %}
+{% endif %}
+{% if typedResponses and not includeRequestMediaType and (op.serverRawErrorContentTypes() is not empty or op.serverErrorMediaAlternatives() is not empty) and responseBodyDocType != 'mixed' and 'string' not in responseBodyDocType|split('|') %}
+{% set responseBodyDocType = responseBodyDocType ~ '|string' %}
+{% endif %}
+{% if not includeRequestMediaType and responseBodyDocType != 'mixed' %}
+{% for alternative in op.serverErrorMediaAlternatives() %}
+{% set errorType = '\\' ~ alternative.model|trim('\\') %}
+{% if errorType not in responseBodyDocType|split('|') %}
+{% set responseBodyDocType = responseBodyDocType ~ '|' ~ errorType %}
+{% endif %}
+{% endfor %}
+{% for alternatives in op.serverMediaAlternatives() %}
+{% for type in alternatives %}
+{% if type == 'string' %}
+{% set alternativeType = 'string' %}
+{% elseif type == 'object' %}
+{% set alternativeType = '\\stdClass' %}
+{% elseif type ends with '[]' %}
+{% set alternativeType = 'list<\\' ~ type|slice(0, -2)|trim('\\') ~ '>' %}
+{% else %}
+{% set alternativeType = '\\' ~ type|trim('\\') %}
+{% endif %}
+{% if alternativeType not in responseBodyDocType|split('|') %}
+{% set responseBodyDocType = responseBodyDocType ~ '|' ~ alternativeType %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% if op.serverBodylessErrorCodes() is not empty and 'null' not in responseBodyDocType|split('|') %}
+{% set responseBodyDocType = responseBodyDocType ~ '|null' %}
+{% endif %}
 {% endif %}
 {% set returnDocType = 'ApiResponse<' ~ responseBodyDocType ~ '>' %}
 {% elseif op.returnsArray %}
-{% set itemType = op.returnType|slice(0, op.returnType|length - 2) %}
-{% set returnDocType = 'list<' ~ ('\\' in itemType ? '\\' : '') ~ itemType ~ '>' ~ (op.returnsNullable ? '|null' : '') %}
+{% set returnDocType = op.responseArrayDocType() ~ (op.returnsNullable ? '|null' : '') %}
 {% endif %}
 {% set maxDocTypeLength = returnDocType is not null ? returnDocType|length : 0 %}
 {% if bodyDocType is not null and bodyDocType|length > maxDocTypeLength %}
@@ -34,6 +66,9 @@
 {% endif %}
 {% if requestMediaType and 'string'|length > maxDocTypeLength %}
 {% set maxDocTypeLength = 'string'|length %}
+{% endif %}
+{% if multipartFiles and multipartFilesDocType|length > maxDocTypeLength %}
+{% set maxDocTypeLength = multipartFilesDocType|length %}
 {% endif %}
 {% for p in documentedParams %}
 {% set paramDocType = p.docType ?? p.signatureType() %}
@@ -50,6 +85,9 @@
 {% if bodyDocType is not null %}
 {{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(bodyDocType)|raw }} $body
 {% endif %}
+{% if multipartFiles %}
+{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(multipartFilesDocType)|raw }} ${{ op.multipartFilesParameterName }} Metadata keyed by multipart file field name
+{% endif %}
 {% if returnDocType is not null %}
 {{ indent }} * @return {{ returnDocType|raw }}
 {% endif %}
@@ -58,5 +96,5 @@
 {% endmacro %}
 
 {% macro renderSignature(op, typedResponses = false, includeRequestMediaType = false) %}
-public function {{ op.operationId }}({% if includeRequestMediaType and op.requestBodyContentTypes|length > 1 %}string ${{ op.requestMediaTypeParameterName }}{% endif %}{% for p in op.allParams() %}{% if not loop.first or (includeRequestMediaType and op.requestBodyContentTypes|length > 1) %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty or (includeRequestMediaType and op.requestBodyContentTypes|length > 1) %}, {% endif %}{{ op.requestBodySignatureType() }} $body{% endif %}): {{ typedResponses ? 'ApiResponse' : op.signatureReturnType() }}
+public function {{ op.operationId }}({% if includeRequestMediaType and op.requestBodyContentTypes|length > 1 %}string ${{ op.requestMediaTypeParameterName }}{% endif %}{% for p in op.allParams() %}{% if not loop.first or (includeRequestMediaType and op.requestBodyContentTypes|length > 1) %}, {% endif %}{{ p.signatureType() }} ${{ p.name }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty or (includeRequestMediaType and op.requestBodyContentTypes|length > 1) %}, {% endif %}{{ op.requestBodySignatureType() }} $body{% endif %}{% if includeRequestMediaType and op.hasMultipartFiles() %}, array ${{ op.multipartFilesParameterName }} = []{% endif %}): {{ typedResponses ? 'ApiResponse' : op.signatureReturnType() }}
 {% endmacro %}

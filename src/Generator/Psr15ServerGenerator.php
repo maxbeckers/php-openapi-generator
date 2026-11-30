@@ -25,9 +25,12 @@ readonly class Psr15ServerGenerator
                 $offset = 0;
                 $pattern = '';
                 $names = [];
+                $multiSegment = $operation->multiSegmentRequirements();
                 foreach ($matches[0] as $index => [$placeholder, $position]) {
-                    $pattern .= preg_quote(substr($operation->path, $offset, $position - $offset), '~') . '([^/]+)';
-                    $names[] = $matches[1][$index][0];
+                    $name = $matches[1][$index][0];
+                    $pattern .= preg_quote(substr($operation->path, $offset, $position - $offset), '~')
+                        . (isset($multiSegment[$name]) ? '(' . $multiSegment[$name] . ')' : '([^/]+)');
+                    $names[] = $name;
                     $offset = $position + strlen($placeholder);
                 }
                 $pattern .= preg_quote(substr($operation->path, $offset), '~');

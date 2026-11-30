@@ -1,0 +1,17 @@
+openapi: 3.1.0
+info:
+  title: Nullable model identifier
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    ModelRequest:
+      type: object
+      required: [model]
+      properties:
+        model:
+          anyOf:
+            - type: string
+            - type: string
+              const: dall-e-2
+            - type: 'null'

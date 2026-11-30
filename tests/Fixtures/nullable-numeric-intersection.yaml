@@ -1,0 +1,14 @@
+openapi: 3.1.0
+info:
+  title: Nullable Numeric Intersection
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    NumericPayload:
+      type: object
+      properties:
+        value:
+          allOf:
+            - type: [integer, 'null']
+            - type: [number, 'null']

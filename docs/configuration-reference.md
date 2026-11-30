@@ -51,6 +51,16 @@ the generator and the shipped templates require PHP 8.2 or newer.
 - `$config->omitNullsInToArray` (default: `true`)
 - `$config->propertyPresenceMode = PropertyPresenceMode::Null|Sentinel` (default: `Null`)
 - `$config->splitReadWriteDtos` (default: `false`)
+- `$config->allowNullableObjectIntersection` (default: `false`)
+
+Enable `allowNullableObjectIntersection` for specifications that mistakenly
+intersect `type: [null]` with a single referenced object on a component
+property. The generator treats that specific contradictory shape as the
+referenced object **or** null and emits a warning for each affected property.
+This intentionally changes schema semantics, including runtime validation;
+it does not alter the source document. Other constraints and intersections
+are not relaxed. With the option disabled, the original contradiction
+remains an error, including in strict preflight.
 
 `PropertyPresenceMode::Null` preserves the existing behavior: an omitted
 optional property hydrates as `null` (or its schema default). With
@@ -236,7 +246,7 @@ It is not emitted for model-only generation or when no operations remain.
 - `$config->autoGenerate` (run on Composer hook)
 - `$config->addPlugin` (enable plugin hook integration)
 - `$config->typedErrorResponses` (client: throw `Exception\ApiException` subclasses per error status, see [Client Generation](./client-generation.md#typed-error-responses))
-- `$config->typedResponses` (client and server: use `ApiResponse` wrappers to preserve successful status, headers, and typed body; see [Typed Success Responses](./client-generation.md#typed-success-responses))
+- `$config->typedResponses` (client and server: use `ApiResponse` wrappers to preserve successful status, headers, and typed body; servers also support [specific raw error responses](./quickstart-server.md#3-use-generated-code); see [Typed Success Responses](./client-generation.md#typed-success-responses))
 - `$config->generateSecuritySchemes` (client: generate `ApiCredentials` and apply security schemes, see [Client Generation](./client-generation.md#authentication))
 - `$config->generateContractTests` (generate offline PHPUnit contract-test scaffolds; see [Contract-test Scaffolds](./contract-testing.md))
 - `$config->contractTestOutputDir` (default: `ContractTests`)

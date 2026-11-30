@@ -64,6 +64,12 @@ class ApiError
     public function toRequestArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalArrayValue($this->code, $data['code'], true);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalArrayValue($this->message, $data['message'], true);
+        }
 
         return $data;
     }
@@ -74,7 +80,80 @@ class ApiError
     public function toResponseArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalArrayValue($this->code, $data['code'], false);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalArrayValue($this->message, $data['message'], false);
+        }
 
         return $data;
+    }
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+    public function toRequestJsonValue(): mixed
+    {
+        $data = $this->toRequestArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalJsonValue($this->code, $data['code'], true);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalJsonValue($this->message, $data['message'], true);
+        }
+
+        return (object) $data;
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+        $data = $this->toResponseArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalJsonValue($this->code, $data['code'], false);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalJsonValue($this->message, $data['message'], false);
+        }
+
+        return (object) $data;
+    }
+
+    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestJsonValue')) {
+                return $value->toRequestJsonValue();
+            }
+            if (!$request && method_exists($value, 'toResponseJsonValue')) {
+                return $value->toResponseJsonValue();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
     }
 }

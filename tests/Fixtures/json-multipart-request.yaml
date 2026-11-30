@@ -1,0 +1,74 @@
+openapi: 3.1.0
+info:
+  title: JSON and multipart requests
+  version: 1.0.0
+paths:
+  /containers/{container_id}/files:
+    post:
+      operationId: createContainerFile
+      tags: [Containers]
+      parameters:
+        - name: container_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateContainerFileBody'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateContainerFileBody'
+      responses:
+        '204':
+          description: Uploaded
+  /optional:
+    post:
+      operationId: optionalUpload
+      tags: [Containers]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateContainerFileBody'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateContainerFileBody'
+      responses:
+        '204':
+          description: Uploaded
+  /required:
+    post:
+      operationId: requiredUpload
+      tags: [Containers]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RequiredBody'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequiredBody'
+      responses:
+        '204':
+          description: Uploaded
+components:
+  schemas:
+    CreateContainerFileBody:
+      type: object
+      properties:
+        file_id:
+          type: string
+        file:
+          type: string
+          format: binary
+    RequiredBody:
+      type: object
+      required: [file_id]
+      properties:
+        file_id:
+          type: string

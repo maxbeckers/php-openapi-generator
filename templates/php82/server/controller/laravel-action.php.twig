@@ -1,4 +1,4 @@
-    public function {{ op.operationId }}Action(\Illuminate\Http\Request $request): {{ config.typedResponses ? '\\Symfony\\Component\\HttpFoundation\\Response' : '\\Illuminate\\Http\\JsonResponse' }}
+    public function {{ op.operationId }}Action(\Illuminate\Http\Request $request): {{ config.typedResponses or op.serverRawSuccessContentType(config.typedResponses) is not null ? '\\Symfony\\Component\\HttpFoundation\\Response' : '\\Illuminate\\Http\\JsonResponse' }}
     {
 {% include 'server/controller/request-body.php.twig' with {framework: 'laravel'} %}
 {% if op.returnType == 'void' and not config.typedResponses %}

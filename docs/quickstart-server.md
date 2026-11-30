@@ -45,6 +45,11 @@ vendor/bin/openapi-gen
 - Keep generated controllers/routes as transport glue.
 - Regenerate whenever `openapi.yaml` changes.
 
+For string path parameters marked `x-multi-segment: true`, generated Symfony,
+Laravel and PSR-15 routes match slash-separated segments. Place such parameters
+last or before a literal suffix, and order overlapping framework routes so
+that more specific routes take precedence.
+
 For operations with multiple successful status variants, set
 `$config->typedResponses = true`. Handler methods then return the generated
 `ApiResponse` wrapper, allowing the implementation to choose a documented
@@ -61,6 +66,36 @@ public function createPet(NewPet $body): ApiResponse
     return new ApiResponse(201, $pet, ['Location' => '/pets/' . $pet->id]);
 }
 ```
+
+An explicitly documented bodyless `304 Not Modified` may also be returned as
+`new ApiResponse(304, null, $headers)`. For an exact 4xx or 5xx response with
+one unconstrained text or binary string representation, return its bytes as
+`new ApiResponse(500, 'Service unavailable', $headers)`. The adapter supplies the
+declared content type if absent and rejects conflicting content types and
+non-string bodies. An exact 4xx or 5xx response may instead declare both a
+referenced JSON object model and an unconstrained text or binary string.
+Return the matching model or string and supply an explicit `Content-Type`
+header selecting the representation; missing, ambiguous or mismatched types
+are rejected. JSON error models undergo response validation when enabled.
+Two distinct referenced JSON error models, or a single referenced JSON error
+model, are also supported for exact 4xx/5xx statuses. Supply the declared
+`Content-Type` and the corresponding model; response validation applies.
+Exact bodyless 4xx/5xx responses accept a null body and preserve headers.
+Other error response shapes are not accepted as typed response variants.
+
+Typed success responses may select a declared media type with `Content-Type`
+when the representations are supported referenced JSON models (including
+arrays), an open JSON object, unconstrained JSON strings, or raw strings.
+The adapter verifies the body against the selected representation and preserves
+raw bytes. Open JSON objects use `stdClass`, including for empty objects.
+Multiple body-bearing success statuses, streaming responses and unsupported
+schema constraints remain outside this contract.
+
+For a single wildcard success representation with an unconstrained
+`string`/`binary` schema, typed responses must supply a concrete `Content-Type`
+matching the declared media range. The body is returned as unchanged bytes,
+even for a JSON content type. Wildcard responses remain unavailable without
+typed responses because the media type cannot be selected.
 
 This setting changes generated method signatures only when enabled. The server
 adapter rejects undocumented success statuses and bodies on responses declared

@@ -70,6 +70,200 @@ final class PreflightValidationTest extends TestCase
         self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
     }
 
+    public function testOpenApi31IgnoresNullableOnRefSiblings(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas'] = [
+            'Text' => ['type' => 'string'],
+            'Pet' => ['type' => 'object'],
+            'Direct' => ['$ref' => '#/components/schemas/Text', 'nullable' => true],
+            'Intersected' => ['allOf' => [['$ref' => '#/components/schemas/Text'], ['nullable' => true]]],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertSame([], array_values(array_filter(
+            $diagnostics->all(),
+            static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'feature.ref-sibling',
+        )));
+        self::assertFalse($diagnostics->hasErrors());
+    }
+
+    public function testOpenApi31ObjectTypeRefSiblingDoesNotRelaxNonObjectReference(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas'] = [
+            'Text' => ['type' => 'string'],
+            'Pet' => ['type' => 'object'],
+            'InvalidObject' => ['$ref' => '#/components/schemas/Text', 'type' => 'object'],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testNullableScalarAnyOfIntersectionsAreSupported(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Pet']['properties']['value'] = [
+            'allOf' => [
+                ['anyOf' => [['type' => 'integer', 'minimum' => 0], ['type' => 'null']]],
+                ['type' => 'integer'],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testInheritedNullableReferenceIntersectionsRequireCompatibilityForContradictions(): void
+    {
+        $this->config->specFile = 'nullable-reference-union.yaml';
+        copy(dirname(__DIR__) . '/Fixtures/nullable-reference-union.yaml', $this->directory . DIRECTORY_SEPARATOR . $this->config->specFile);
+        $strict = $this->service->validate($this->config, $this->directory);
+        self::assertContains('schema.intersection-unsatisfiable', array_column($strict->all(), 'code'));
+
+        $this->config->allowNullableObjectIntersection = true;
+        $compatible = $this->service->validate($this->config, $this->directory);
+        self::assertFalse($compatible->hasErrors(), implode("\n", array_map('strval', $compatible->all())));
+        self::assertCount(3, array_filter($compatible->all(), static fn (Diagnostic $d): bool => $d->code === 'schema.nullable-object-compatibility'));
+    }
+
+    public function testArrayItemUnionIsPreservedInsideObjectPropertyIntersection(): void
+    {
+        $this->config->specFile = 'array-item-union-intersection.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        copy(
+            dirname(__DIR__) . '/Fixtures/array-item-union-intersection.yaml',
+            $this->directory . DIRECTORY_SEPARATOR . $this->config->specFile,
+        );
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testRepeatedEquivalentObjectArrayItemsAreSupportedInIntersections(): void
+    {
+        $this->config->specFile = 'identical-object-array-items-intersection.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        copy(
+            dirname(__DIR__) . '/Fixtures/identical-object-array-items-intersection.yaml',
+            $this->directory . DIRECTORY_SEPARATOR . $this->config->specFile,
+        );
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testScalarUnionsAndEmptyItemIntersectionsAreSupportedInObjectIntersections(): void
+    {
+        $this->config->specFile = 'fork-repository-intersection.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        copy(
+            dirname(__DIR__) . '/Fixtures/fork-repository-intersection.yaml',
+            $this->directory . DIRECTORY_SEPARATOR . $this->config->specFile,
+        );
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+        self::assertNotContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testEmptyItemIntersectionWithPositiveMinimumArraySizeIsRejected(): void
+    {
+        $fixture = dirname(__DIR__) . '/Fixtures/fork-repository-intersection.yaml';
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray((string) file_get_contents($fixture));
+        $spec['components']['schemas']['Forkee']['allOf'][1]['properties']['topics']['minItems'] = 1;
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testOverlappingOneOfBranchesRemainUnsupportedAfterIntersection(): void
+    {
+        $fixture = dirname(__DIR__) . '/Fixtures/fork-repository-intersection.yaml';
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray((string) file_get_contents($fixture));
+        $spec['components']['schemas']['Forkee']['allOf'][0]['properties']['created_at']['oneOf'] = [
+            ['type' => 'integer'],
+            ['type' => 'number'],
+        ];
+        $spec['components']['schemas']['Forkee']['allOf'][1]['properties']['created_at'] = ['type' => 'number'];
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testUnsatisfiableArrayItemEnumsAreNotReducedToEmptyArrays(): void
+    {
+        $fixture = dirname(__DIR__) . '/Fixtures/fork-repository-intersection.yaml';
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray((string) file_get_contents($fixture));
+        $spec['components']['schemas']['Forkee']['allOf'][0]['properties']['topics']['items'] = [
+            'type' => 'string',
+            'enum' => ['base'],
+        ];
+        $spec['components']['schemas']['Forkee']['allOf'][1]['properties']['topics']['items'] = [
+            'type' => 'string',
+            'enum' => ['child'],
+        ];
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+        self::assertNotContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testClosedBaseAndNotConstraintsAreSupportedForAlignedObjectIntersection(): void
+    {
+        $this->config->specFile = 'closed-object-allof-intersection.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        copy(
+            dirname(__DIR__) . '/Fixtures/closed-object-allof-intersection.yaml',
+            $this->directory . DIRECTORY_SEPARATOR . $this->config->specFile,
+        );
+
+        $diagnostics = $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures');
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testClosedBaseRejectsAllOfBranchesThatAddProperties(): void
+    {
+        $fixture = dirname(__DIR__) . '/Fixtures/closed-object-allof-intersection.yaml';
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray((string) file_get_contents($fixture));
+        $spec['components']['schemas']['AssistantMessage']['allOf'][1]['properties']['extra'] = ['type' => 'string'];
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
     public function testUnsupportedParameterSerializationIsReportedBeforeGeneration(): void
     {
         $spec = $this->spec();
@@ -99,11 +293,171 @@ final class PreflightValidationTest extends TestCase
             static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'parameter.serialization',
         ));
 
-        self::assertCount(2, $serializationDiagnostics);
+        self::assertCount(1, $serializationDiagnostics);
         self::assertTrue($diagnostics->hasErrors());
-        self::assertStringContainsString('style=form', $serializationDiagnostics[0]->message);
-        self::assertStringContainsString('style=spaceDelimited', $serializationDiagnostics[1]->message);
+        self::assertStringContainsString('style=spaceDelimited', $serializationDiagnostics[0]->message);
         self::assertDirectoryDoesNotExist($this->directory . DIRECTORY_SEPARATOR . 'output');
+    }
+
+    public function testExplodedObjectQueryFieldsCannotCollideWithOtherParameters(): void
+    {
+        $spec = $this->spec();
+        $spec['components']['schemas']['Filter'] = [
+            'type' => 'object',
+            'properties' => ['term' => ['type' => 'string']],
+        ];
+        $spec['paths']['/pets']['get']['parameters'] = [
+            [
+                'name' => 'filter',
+                'in' => 'query',
+                'style' => 'form',
+                'explode' => true,
+                'schema' => ['$ref' => '#/components/schemas/Filter'],
+            ],
+            [
+                'name' => 'term',
+                'in' => 'query',
+                'schema' => ['type' => 'string'],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertContains('parameter.query-field-collision', array_column($diagnostics->all(), 'code'));
+        self::assertTrue($diagnostics->hasErrors());
+    }
+
+    public function testQueryStringMapSupportRejectsUnrepresentableShapes(): void
+    {
+        $base = [
+            'type' => 'object',
+            'additionalProperties' => ['type' => 'string', 'minLength' => 0, 'maxLength' => 512],
+            'propertyNames' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 64],
+            'minProperties' => 0,
+            'maxProperties' => 16,
+        ];
+        $parameter = ['name' => 'metadata', 'in' => 'query', 'style' => 'deepObject', 'explode' => true, 'schema' => $base];
+        $invalid = [];
+        $invalid[] = array_replace($parameter, ['required' => true]);
+        $invalid[] = array_replace($parameter, ['allowReserved' => true]);
+        $invalid[] = array_replace($parameter, ['style' => 'form']);
+        foreach ([
+            ['nullable' => true],
+            ['propertyNames' => ['type' => 'string', 'pattern' => '^x']],
+            ['additionalProperties' => ['type' => 'object']],
+            ['additionalProperties' => ['type' => 'string', 'pattern' => '^x']],
+            ['maxProperties' => -1],
+            ['maxProperties' => 1, 'minProperties' => 2],
+            ['minProperties' => 1],
+        ] as $changes) {
+            $invalid[] = array_replace($parameter, ['schema' => array_replace($base, $changes)]);
+        }
+
+        foreach ([$parameter, ...$invalid] as $index => $candidate) {
+            $spec = $this->spec();
+            $spec['paths']['/pets']['get']['parameters'] = [$candidate];
+            $this->writeSpec($spec);
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+            $codes = array_column($diagnostics->all(), 'code');
+            if ($index === 0) {
+                self::assertNotContains('parameter.serialization', $codes);
+            } else {
+                self::assertTrue($diagnostics->hasErrors(), 'Case ' . $index);
+                if ($index !== 8) {
+                    self::assertContains('parameter.serialization', $codes, 'Case ' . $index);
+                }
+            }
+        }
+    }
+
+    public function testNullableDeepObjectStringMapSupportsExplicitNullConvention(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['parameters'] = [[
+            'name' => 'metadata',
+            'in' => 'query',
+            'style' => 'deepObject',
+            'explode' => true,
+            'schema' => [
+                'type' => ['object', 'null'],
+                'additionalProperties' => ['type' => 'string'],
+                'minProperties' => 0,
+            ],
+        ]];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertNotContains('parameter.serialization', array_column($diagnostics->all(), 'code'));
+        self::assertFalse($diagnostics->hasErrors());
+    }
+
+    public function testQueryMapHelperNameIsReservedForClientsAndControllers(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['operationId'] = 'validateQueryMap';
+        $this->writeSpec($spec);
+        foreach ([
+            [GenerationTarget::Client, FrameworkTarget::Symfony],
+            [GenerationTarget::Server, FrameworkTarget::Symfony],
+            [GenerationTarget::Server, FrameworkTarget::Laravel],
+        ] as [$target, $framework]) {
+            $this->config->generationTarget = $target;
+            $this->config->frameworkTarget = $framework;
+            self::assertContains('name.reserved-method', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+    }
+
+    public function testMultiSegmentExtensionRejectsUnsupportedParameterShapes(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets/{id}'] = $spec['paths']['/pets'];
+        unset($spec['paths']['/pets']);
+        $parameter = ['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string'], 'x-multi-segment' => true];
+        foreach ([
+            $parameter,
+            array_replace($parameter, ['x-multi-segment' => 'true']),
+            array_replace($parameter, ['in' => 'query']),
+            array_replace($parameter, ['schema' => ['type' => 'integer']]),
+            array_replace($parameter, ['schema' => ['type' => 'string', 'format' => 'date']]),
+        ] as $index => $candidate) {
+            $spec['paths']['/pets/{id}']['get']['parameters'] = [$candidate];
+            $this->writeSpec($spec);
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+            $pointers = array_column($diagnostics->all(), 'pointer');
+            $pointer = '/paths/~1pets~1{id}/get/parameters/0/x-multi-segment';
+            if ($index === 0 || $index === 2) {
+                self::assertNotContains($pointer, $pointers);
+            } else {
+                self::assertContains($pointer, $pointers);
+            }
+        }
+        $spec['paths']['/pets/{id}/{other}'] = $spec['paths']['/pets/{id}'];
+        unset($spec['paths']['/pets/{id}']);
+        $spec['paths']['/pets/{id}/{other}']['get']['parameters'] = [$parameter];
+        $this->writeSpec($spec);
+        self::assertContains('/paths/~1pets~1{id}~1{other}/get/parameters/0/x-multi-segment', array_column($this->service->validate($this->config, $this->directory)->all(), 'pointer'));
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['operationId'] = 'encodeMultiSegmentPath';
+        $this->writeSpec($spec);
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertContains('name.reserved-method', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testTypedResponseHelperNamesAreReservedForControllers(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->typedResponses = true;
+        foreach (['responseAlternativeMediaType', 'encodeResponseAlternative'] as $name) {
+            $spec = $this->spec();
+            $spec['paths']['/pets']['get']['operationId'] = $name;
+            $this->writeSpec($spec);
+            foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel] as $framework) {
+                $this->config->frameworkTarget = $framework;
+                self::assertContains('name.reserved-method', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            }
+        }
     }
 
     public function testPsr15RejectsAmbiguousPathsAndIncompatibleConfiguration(): void
@@ -127,6 +481,102 @@ final class PreflightValidationTest extends TestCase
         $this->config->validateServerRequest = false;
         $diagnostics = $this->service->validate($this->config, $this->directory);
         self::assertContains('route.ambiguous', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testMultipartJsonObjectRequiresSupportedSchemaAndPresencePreservingValidation(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['requestBody'] = [
+            'required' => true,
+            'content' => [
+                'multipart/form-data' => [
+                    'schema' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'policy' => [
+                                'type' => 'object',
+                                'additionalProperties' => false,
+                                'properties' => ['seconds' => ['type' => 'integer']],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $schema = &$spec['paths']['/pets']['get']['requestBody']['content']['multipart/form-data']['schema']['properties']['policy'];
+        unset($schema['additionalProperties']);
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $schema['required'] = ['seconds'];
+        $this->writeSpec($spec);
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($schema['required']);
+        $schema['additionalProperties'] = false;
+        $schema['properties']['seconds']['type'] = 'array';
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $schema['properties']['seconds']['type'] = 'integer';
+        $spec['paths']['/pets']['get']['requestBody']['content']['multipart/form-data']['encoding'] = ['policy' => ['contentType' => 'text/plain']];
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec['paths']['/pets']['get']['requestBody']['content']['multipart/form-data']['encoding'] = ['policy' => ['contentType' => 'application/json']];
+        $this->writeSpec($spec);
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec['paths']['/pets']['get']['requestBody']['content']['multipart/form-data']['encoding']['policy']['style'] = 'form';
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testMultipartOpenObjectWithSubclassRemainsUnsupported(): void
+    {
+        $spec = $this->spec();
+        $spec['components']['schemas']['Policy'] = [
+            'type' => 'object',
+            'required' => ['seconds'],
+            'properties' => ['seconds' => ['type' => 'integer']],
+        ];
+        $spec['components']['schemas']['SpecialPolicy'] = [
+            'allOf' => [['$ref' => '#/components/schemas/Policy'], ['type' => 'object', 'properties' => ['extra' => ['type' => 'string']]]],
+        ];
+        $spec['paths']['/pets']['get']['requestBody'] = [
+            'content' => ['multipart/form-data' => [
+                'schema' => ['type' => 'object', 'properties' => ['policy' => ['$ref' => '#/components/schemas/Policy']]],
+            ]],
+        ];
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['components']['schemas']['SpecialPolicy']);
+        $this->writeSpec($spec);
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->generateConstructor = false;
+        self::assertTrue($this->service->validate($this->config, $this->directory)->hasErrors());
+    }
+
+    public function testOpenAiFilesMultipartSupportsNativeValidationWithDefaultPresence(): void
+    {
+        $this->config->specFile = 'openai-files-multipart.yaml';
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->validationStrategy = ValidationStrategy::None;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+            foreach (['generateFromArray', 'generateToArray', 'generateConstructor'] as $setting) {
+                $this->config->$setting = false;
+                self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+                $this->config->$setting = true;
+            }
+        }
     }
 
     public function testRequestMediaAlternativesAndUnsupportedMultipartEncodingAreBlocking(): void
@@ -169,7 +619,7 @@ final class PreflightValidationTest extends TestCase
         self::assertTrue($diagnostics->hasErrors());
     }
 
-    public function testStreamingAndNonJsonServerResponsesRemainExplicitlyUnsupported(): void
+    public function testStreamingAndAmbiguousServerResponsesRemainExplicitlyUnsupported(): void
     {
         $this->config->generationTarget = GenerationTarget::Server;
         $spec = $this->spec();
@@ -193,6 +643,19 @@ final class PreflightValidationTest extends TestCase
                 ],
             ],
         ];
+        $spec['paths']['/alternatives'] = [
+            'get' => [
+                'responses' => [
+                    '200' => [
+                        'description' => 'Multiple representations',
+                        'content' => [
+                            'text/plain' => ['schema' => ['type' => 'string']],
+                            'text/html' => ['schema' => ['type' => 'string']],
+                        ],
+                    ],
+                ],
+            ],
+        ];
         $this->writeSpec($spec);
 
         $diagnostics = $this->service->validate($this->config, $this->directory);
@@ -201,13 +664,14 @@ final class PreflightValidationTest extends TestCase
             static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.response',
         ));
 
-        self::assertCount(2, $responseDiagnostics);
+        self::assertCount(3, $responseDiagnostics);
         $messages = implode(' ', array_column($responseDiagnostics, 'message'));
         self::assertStringContainsString('streaming response API', $messages);
         self::assertStringContainsString('serialize response bodies as JSON', $messages);
+        self::assertNotContains('/paths/~1raw/get/responses/200/content/text~1plain', array_column($responseDiagnostics, 'pointer'));
     }
 
-    public function testResponseAlternativesWithDifferentSchemasBlockGeneration(): void
+    public function testClientModelAndRawSuccessAlternativesAreSupportedButServerAlternativesRemainUnsupported(): void
     {
         $this->config->generationTarget = GenerationTarget::Client;
         $spec = $this->spec();
@@ -218,14 +682,438 @@ final class PreflightValidationTest extends TestCase
         $this->writeSpec($spec);
 
         $diagnostics = $this->service->validate($this->config, $this->directory);
-        $responseDiagnostics = array_values(array_filter(
+        self::assertNotContains('representation.response', array_column($diagnostics->all(), 'code'));
+
+        $this->config->generateFromArray = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->generateFromArray = true;
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+
+        $this->config->generationTarget = GenerationTarget::Client;
+        $spec['paths']['/pets']['get']['responses']['201'] = [
+            'description' => 'Another success body',
+            'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Pet']]],
+        ];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['paths']['/pets']['get']['responses']['201']);
+        $spec['paths']['/pets']['get']['responses']['200']['content']['text/plain']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testClientModelArraySuccessAlternativesAreSupported(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->specFile = 'client-success-array-media-alternatives.yaml';
+        $diagnostics = $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures');
+
+        self::assertNotContains('representation.response', array_column($diagnostics->all(), 'code'));
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+
+        $this->config->generateFromArray = false;
+        self::assertContains(
+            'representation.response',
+            array_column($this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(), 'code'),
+        );
+        $this->config->generateFromArray = true;
+
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents(dirname(__DIR__) . '/Fixtures/client-success-array-media-alternatives.yaml'),
+        );
+        $spec['paths']['/user/starred']['get']['responses']['200']['content']['application/vnd.github.v3.star+json']['schema']['minItems'] = 1;
+        $this->config->specFile = 'spec.json';
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testClientModelAndOpenJsonObjectSuccessAlternativesAreSupported(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->specFile = 'client-success-open-json-alternatives.yaml';
+        $diagnostics = $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures');
+
+        self::assertNotContains('representation.response', array_column($diagnostics->all(), 'code'));
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+    }
+
+    public function testClientStringSuccessAlternativesRequireUnconstrainedSchemas(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->generateFromArray = false;
+        $this->config->specFile = 'client-string-success-alternatives.yaml';
+        $diagnostics = $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures');
+        self::assertNotContains('representation.response', array_column($diagnostics->all(), 'code'));
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents(dirname(__DIR__) . '/Fixtures/client-string-success-alternatives.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $spec['paths']['/skills/{id}/content']['get']['responses']['200']['content']['application/json']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['paths']['/skills/{id}/content']['get']['responses']['200']['content']['application/json']['schema']['minLength']);
+        $spec['paths']['/skills/{id}/content']['get']['responses']['201'] = [
+            'description' => 'Another success body',
+            'content' => ['application/json' => ['schema' => ['type' => 'string']]],
+        ];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testMatchingJsonAndMultipartObjectRequestsAreSupported(): void
+    {
+        $this->config->specFile = 'json-multipart-request.yaml';
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $diagnostics = $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures');
+            self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        }
+        $this->config->generateFromArray = false;
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(), 'code'));
+        $this->config->generateFromArray = true;
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents(dirname(__DIR__) . '/Fixtures/json-multipart-request.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $spec['components']['schemas']['CreateContainerFileBody']['nullable'] = true;
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['components']['schemas']['CreateContainerFileBody']['nullable']);
+        $spec['paths']['/containers/{container_id}/files']['post']['requestBody']['content']['application/json']['encoding'] = ['file_id' => ['contentType' => 'text/plain']];
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['paths']['/containers/{container_id}/files']['post']['requestBody']['content']['application/json']['encoding']);
+        $spec['components']['schemas']['OtherBody'] = ['type' => 'object', 'properties' => ['file_id' => ['type' => 'string']]];
+        $spec['paths']['/containers/{container_id}/files']['post']['requestBody']['content']['multipart/form-data']['schema']['$ref'] = '#/components/schemas/OtherBody';
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testServerErrorAlternativesRequireTypedResponsesAndPlainSchemas(): void
+    {
+        $this->config->specFile = 'server-error-media-alternatives.yaml';
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->typedResponses = true;
+        $diagnostics = $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures');
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->typedResponses = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(), 'code'));
+        $this->config->typedResponses = true;
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents(dirname(__DIR__) . '/Fixtures/server-error-media-alternatives.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $spec['components']['schemas']['Problem']['type'] = ['object', 'null'];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec['components']['schemas']['Problem']['type'] = 'object';
+        $spec['paths']['/translate']['post']['responses']['401']['content']['text/plain']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testServerSuccessAlternativesRequireTypedResponsesAndSupportedSchemas(): void
+    {
+        $this->config->specFile = 'server-success-media-alternatives.yaml';
+        $this->config->generationTarget = GenerationTarget::Server;
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->typedResponses = true;
+        $diagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->generateToArray = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->generateToArray = true;
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/server-success-media-alternatives.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        foreach ([
+            ['type' => 'string', 'minLength' => 1],
+            ['type' => ['string', 'null']],
+            ['type' => 'string', 'pattern' => '^x'],
+            ['type' => 'array', 'items' => ['type' => 'string']],
+        ] as $schema) {
+            $spec['paths']['/commit']['get']['responses']['200']['content']['application/vnd.github.diff']['schema'] = $schema;
+            $this->writeSpec($spec);
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/server-success-media-alternatives.yaml'),
+        );
+        $spec['components']['schemas']['Commit']['type'] = ['object', 'null'];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/server-success-media-alternatives.yaml'),
+        );
+        $spec['paths']['/commit']['get']['responses']['201'] = $spec['paths']['/commit']['get']['responses']['200'];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['paths']['/commit']['get']['responses']['201']);
+        $spec['paths']['/commit']['head'] = $spec['paths']['/commit']['get'];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['paths']['/commit']['head']);
+        $spec['paths']['/commit']['get']['responses']['200']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testMixedErrorRepresentationsAreSupportedForClients(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['responses']['400'] = [
+            'description' => 'Error',
+            'content' => [
+                'application/json' => ['schema' => ['$ref' => '#/components/schemas/Pet']],
+                'text/plain' => ['schema' => ['type' => 'string']],
+            ],
+        ];
+        $this->writeSpec($spec);
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->typedErrorResponses = true;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec['paths']['/pets']['get']['responses']['400']['content'] = array_reverse(
+            $spec['paths']['/pets']['get']['responses']['400']['content'],
+            true,
+        );
+        $this->writeSpec($spec);
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+
+        $this->config->generationTarget = GenerationTarget::Client;
+        $spec['paths']['/pets']['get']['responses']['400']['content']['text/plain']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->typedErrorResponses = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['paths']['/pets']['get']['responses']['400']['content']['text/plain']['schema']['minLength']);
+        $spec['paths']['/pets']['get']['responses']['400']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testRawServerErrorsRequireTypedResponsesAndUnconstrainedExactStatuses(): void
+    {
+        $spec = $this->spec();
+        $raw = ['description' => 'Error', 'content' => ['text/plain' => ['schema' => ['type' => 'string']]]];
+        $spec['paths']['/pets']['get']['responses']['500'] = $raw;
+        $this->writeSpec($spec);
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->typedResponses = true;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        foreach ([
+            ['500', ['schema' => ['type' => 'string', 'minLength' => 1]], 'text/plain'],
+            ['500', ['schema' => ['type' => 'string', 'enum' => ['failure']]], 'text/plain'],
+            ['500', ['schema' => ['type' => ['string', 'null']]], 'text/plain'],
+            ['500', ['schema' => ['type' => 'string']], 'text/event-stream'],
+            ['500', ['schema' => ['type' => 'string']], 'text/*'],
+            ['5XX', ['schema' => ['type' => 'string']], 'text/plain'],
+            ['default', ['schema' => ['type' => 'string']], 'text/plain'],
+        ] as [$status, $media, $contentType]) {
+            $spec['paths']['/pets']['get']['responses'] = [
+                '200' => ['description' => 'OK'],
+                $status => ['description' => 'Error', 'content' => [$contentType => $media]],
+            ];
+            $this->writeSpec($spec);
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'), $status . ' ' . $contentType);
+        }
+        $spec = $this->spec();
+        $spec['paths']['/pets']['head'] = ['responses' => ['500' => $raw]];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testTypedErrorAlternativesDoNotPermitOtherResponseShapes(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->typedErrorResponses = true;
+        $json = ['schema' => ['$ref' => '#/components/schemas/Pet']];
+        $text = ['schema' => ['type' => 'string']];
+
+        foreach ([
+            ['302', ['application/json' => $json, 'text/plain' => $text]],
+            ['4XX', ['application/json' => $json, 'text/plain' => $text]],
+            ['default', ['application/json' => $json, 'text/plain' => $text]],
+            ['400', ['application/json' => $json, 'text/*' => $text]],
+            ['400', ['application/json' => $json, 'text/event-stream' => $text]],
+            ['400', ['application/json' => $json, 'application/problem+json' => $text]],
+            ['400', ['application/json' => $json, 'text/plain' => ['schema' => ['type' => 'string', 'nullable' => true]]]],
+        ] as [$status, $content]) {
+            $spec = $this->spec();
+            $spec['paths']['/pets']['get']['responses'] = [
+                $status => ['description' => 'Response', 'content' => $content],
+            ];
+            $this->writeSpec($spec);
+            self::assertContains(
+                'representation.response',
+                array_column($this->service->validate($this->config, $this->directory)->all(), 'code'),
+                'Unsupported response alternatives must not be accepted for status ' . $status,
+            );
+        }
+    }
+
+    public function testDistinctJsonErrorAlternativesSupportTypedAndUntypedClientErrors(): void
+    {
+        $this->config->specFile = 'github-json-error-alternatives.yaml';
+        $fixtures = __DIR__ . '/../Fixtures';
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->typedErrorResponses = true;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->generateFromArray = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->generateFromArray = true;
+        $this->config->typedErrorResponses = false;
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+    }
+
+    public function testDistinctJsonAlternativesRejectAmbiguousAndUnsupportedShapes(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $first = ['schema' => ['$ref' => '#/components/schemas/Pet']];
+        $second = ['schema' => ['type' => 'string']];
+        foreach ([
+            ['200', ['application/json' => $first, 'application/problem+json' => $second]],
+            ['4XX', ['application/json' => $first, 'application/problem+json' => $second]],
+            ['default', ['application/json' => $first, 'application/problem+json' => $second]],
+            ['400', ['application/json' => $first, 'application/problem+json' => $second, 'application/scim+json' => $second]],
+            ['400', ['application/json' => $first, 'APPLICATION/JSON' => $second]],
+            ['400', ['application/json' => $first, 'application/*+json' => $second]],
+        ] as [$status, $content]) {
+            $spec = $this->spec();
+            $spec['paths']['/pets']['get']['responses'] = [
+                $status => ['description' => 'Response', 'content' => $content],
+            ];
+            $this->writeSpec($spec);
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+    }
+
+    public function testTypedDistinctJsonAlternativesRejectNonObjectModels(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->typedErrorResponses = true;
+        foreach ([
+            ['type' => 'string'],
+            ['$ref' => '#/components/schemas/State'],
+            ['type' => 'object', 'properties' => ['detail' => ['type' => 'string']]],
+        ] as $second) {
+            $spec = $this->spec();
+            $spec['components']['schemas']['State'] = ['type' => 'string', 'enum' => ['bad']];
+            $spec['paths']['/pets']['get']['responses']['400'] = [
+                'description' => 'Error',
+                'content' => [
+                    'application/json' => ['schema' => ['$ref' => '#/components/schemas/Pet']],
+                    'application/problem+json' => ['schema' => $second],
+                ],
+            ];
+            $this->writeSpec($spec);
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+    }
+
+    public function testRequiredPropertyUnionUsesValidatedWrapperAcrossConfigurations(): void
+    {
+        $this->config->specFile = 'required-property-union.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $fixtures = __DIR__ . '/../Fixtures';
+        self::assertNotContains('feature.composition-branch', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        self::assertNotContains('feature.composition-branch', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->validationStrategy = ValidationStrategy::None;
+        self::assertNotContains('feature.composition-branch', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+    }
+
+    public function testRawResponseWithDeclaredHeadersRequiresTypedResponses(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Server;
+        $spec = $this->spec();
+        $spec['paths']['/raw']['get']['responses']['201'] = [
+            'description' => 'Created',
+            'headers' => ['Location' => ['schema' => ['type' => 'string']]],
+            'content' => ['application/sdp' => ['schema' => ['type' => 'string']]],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains('representation.response', array_column($diagnostics->all(), 'code'));
+        $this->config->typedResponses = true;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertNotContains('representation.response', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testWildcardBinaryServerResponsesRequireTypedResponsesAndUnconstrainedSchema(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->specFile = 'wildcard-binary-response.yaml';
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->typedResponses = true;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/wildcard-binary-response.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        foreach ([
+            ['type' => 'string'],
+            ['type' => 'string', 'format' => 'binary', 'minLength' => 1],
+            ['type' => 'string', 'format' => 'binary', 'pattern' => '^x'],
+            ['type' => ['string', 'null'], 'format' => 'binary'],
+            ['type' => 'array', 'items' => ['type' => 'string']],
+        ] as $schema) {
+            $spec['paths']['/file']['get']['responses']['200']['content']['*/*']['schema'] = $schema;
+            $this->writeSpec($spec);
+            $pointers = array_column(array_filter(
+                $this->service->validate($this->config, $this->directory)->all(),
+                static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.response',
+            ), 'pointer');
+            self::assertContains('/paths/~1file/get/responses/200/content/*~1*', $pointers);
+        }
+    }
+
+    public function testRawResponseSelectionRejectsUnrepresentableCases(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Server;
+        $spec = $this->spec();
+        $spec['paths']['/wildcard']['get']['responses']['200'] = [
+            'description' => 'Wildcard',
+            'content' => ['*/*' => ['schema' => ['type' => 'string']]],
+        ];
+        $spec['paths']['/constrained']['get']['responses']['200'] = [
+            'description' => 'Constrained text',
+            'content' => ['text/plain' => ['schema' => ['type' => 'string', 'minLength' => 1]]],
+        ];
+        $spec['paths']['/variants']['get']['responses'] = [
+            '200' => ['description' => 'Text', 'content' => ['text/plain' => ['schema' => ['type' => 'string']]]],
+            '201' => ['description' => 'JSON', 'content' => ['application/json' => ['schema' => ['type' => 'string']]]],
+        ];
+        $spec['paths']['/head']['head']['responses']['200'] = [
+            'description' => 'HEAD response',
+            'content' => ['text/plain' => ['schema' => ['type' => 'string']]],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $pointers = array_column(array_filter(
             $diagnostics->all(),
             static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.response',
-        ));
-
-        self::assertCount(1, $responseDiagnostics);
-        self::assertStringContainsString('must declare the same schema', $responseDiagnostics[0]->message);
-        self::assertTrue($diagnostics->hasErrors());
+        ), 'pointer');
+        self::assertContains('/paths/~1wildcard/get/responses/200/content/*~1*', $pointers);
+        self::assertContains('/paths/~1constrained/get/responses/200/content/text~1plain', $pointers);
+        self::assertContains('/paths/~1variants/get/responses/200/content/text~1plain', $pointers);
+        self::assertContains('/paths/~1head/head/responses/200/content/text~1plain', $pointers);
     }
 
     public function testGenerationDoesNotChangeExistingFilesOnInvalidInput(): void
@@ -327,6 +1215,46 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('/components/schemas/Pet/properties/child/properties', array_column($diagnostics->all(), 'pointer'));
     }
 
+    public function testExternalUnionBranchStructureIsValidatedBeforeSimplification(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Pet']['properties']['name'] = ['$ref' => './model.json'];
+        file_put_contents($this->directory . '/model.json', json_encode([
+            'anyOf' => [
+                ['type' => 'string'],
+                ['type' => 'string', 'enum' => ['model'], 'description' => []],
+            ],
+        ], JSON_THROW_ON_ERROR));
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertContains('structure.type', array_column($diagnostics->all(), 'code'));
+        self::assertContains('/anyOf/1/description', array_column($diagnostics->all(), 'pointer'));
+    }
+
+    public function testInlineUnionStructureAndNonEquivalentBranchesRemainVisible(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Pet']['properties']['name'] = [
+            'anyOf' => [
+                ['type' => 'string'],
+                ['type' => 'string', 'enum' => ['model'], 'readOnly' => 'invalid'],
+            ],
+        ];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains('/components/schemas/Pet/properties/name/anyOf/1/readOnly', array_column($diagnostics->all(), 'pointer'));
+
+        $spec['components']['schemas']['Pet']['properties']['name']['anyOf'][1] = ['type' => 'string', 'enum' => ['model'], 'pattern' => '^model$'];
+        $this->writeSpec($spec);
+        $loader = new OpenApiLoader();
+        $loaded = $loader->loadFile($this->directory . '/spec.json');
+        self::assertCount(2, $loaded->components->schemas['Pet']->properties['name']->anyOf);
+    }
+
     public function testExternalReferenceScalarIntersectionsAreSupported(): void
     {
         $spec = $this->spec();
@@ -388,6 +1316,147 @@ final class PreflightValidationTest extends TestCase
 
         self::assertTrue($diagnostics->hasErrors());
         self::assertContains('feature.ref-sibling', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testObjectAndNullOnlyIntersectionIsReportedAsUnsatisfiable(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['SimpleUser'] = [
+            'type' => 'object',
+            'properties' => ['login' => ['type' => 'string']],
+        ];
+        $spec['components']['schemas']['Pet']['properties']['archived_by'] = [
+            'type' => ['null'],
+            'allOf' => [['$ref' => '#/components/schemas/SimpleUser']],
+        ];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $matching = array_values(array_filter(
+            $diagnostics->all(),
+            static fn (Diagnostic $diagnostic): bool => $diagnostic->pointer === '/components/schemas/Pet/properties/archived_by',
+        ));
+        self::assertContains('schema.intersection-unsatisfiable', array_column($matching, 'code'));
+        self::assertNotContains('feature.intersection', array_column($matching, 'code'));
+
+        $this->config->allowNullableObjectIntersection = true;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $matching = array_values(array_filter(
+            $diagnostics->all(),
+            static fn (Diagnostic $diagnostic): bool => $diagnostic->pointer === '/components/schemas/Pet/properties/archived_by',
+        ));
+        self::assertNotContains('schema.intersection-unsatisfiable', array_column($matching, 'code'));
+        self::assertContains('schema.nullable-object-compatibility', array_column($matching, 'code'));
+        self::assertSame('warning', $matching[0]->severity);
+
+        $spec['components']['schemas']['Pet']['properties']['archived_by']['not'] = ['type' => 'null'];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+        self::assertNotContains('schema.nullable-object-compatibility', array_column($diagnostics->all(), 'code'));
+        unset($spec['components']['schemas']['Pet']['properties']['archived_by']['not']);
+        $this->config->allowNullableObjectIntersection = false;
+        $spec['components']['schemas']['Pet']['properties']['archived_by']['type'] = ['object', 'null'];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertNotContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testIntersectionTypeContradictionsAccountForNumericSubtypesAndNullable30(): void
+    {
+        $spec = $this->spec();
+        $spec['components']['schemas']['Numeric'] = [
+            'allOf' => [['type' => 'number'], ['type' => 'integer']],
+        ];
+        $spec['components']['schemas']['NullableObject'] = [
+            'allOf' => [['type' => 'object', 'nullable' => true], ['type' => 'string', 'nullable' => true]],
+        ];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertNotContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testNullableIntegerAndNumberIntersectionRemainsSatisfiable(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['NullableNumeric'] = [
+            'allOf' => [
+                ['type' => ['integer', 'null'], 'enum' => [1]],
+                ['type' => ['number', 'null'], 'enum' => [1]],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertNotContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testNullOnlyScalarIntersectionIsSatisfiable(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['NullOnly'] = [
+            'allOf' => [
+                ['type' => ['string', 'null']],
+                ['type' => 'null'],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertNotContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testNullableObjectIntersectionIsSupported(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['Card'] = [
+            'type' => 'object',
+            'properties' => [
+                'creator' => [
+                    'allOf' => [
+                        [
+                            'type' => ['object', 'null'],
+                            'properties' => ['login' => ['type' => 'string']],
+                            'required' => ['login'],
+                        ],
+                        [
+                            'type' => ['object', 'null'],
+                            'properties' => ['id' => ['type' => 'integer']],
+                            'required' => ['id'],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testNullableNumericIntersectionDoesNotAllowNullWhenOnlyOneBranchIsNullable(): void
+    {
+        $spec = $this->spec();
+        $spec['openapi'] = '3.1.0';
+        $spec['components']['schemas']['NullableNumeric'] = [
+            'allOf' => [
+                ['type' => ['integer', 'null'], 'enum' => [null]],
+                ['type' => 'number', 'enum' => [null]],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertTrue($diagnostics->hasErrors());
+        self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
     }
 
     public function testUnsatisfiableEnumAndStringBoundsAreRejected(): void
@@ -940,7 +2009,7 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('representation.enum', $codes);
     }
 
-    public function testNullableObjectAllOfIsSupportedOnlyWhenIntersectionIsNonNullable(): void
+    public function testNullableObjectAllOfPreservesIntersectionNullability(): void
     {
         $spec = [
             'openapi' => '3.0.3',
@@ -971,8 +2040,8 @@ final class PreflightValidationTest extends TestCase
         $this->writeSpec($spec);
         $diagnostics = $this->service->validate($this->config, $this->directory);
 
-        self::assertTrue($diagnostics->hasErrors());
-        self::assertContains('feature.intersection', array_column($diagnostics->all(), 'code'));
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
 
         $spec['components']['schemas']['NullableOnly'] = ['allOf' => [
             ['$ref' => '#/components/schemas/NullableBase'],

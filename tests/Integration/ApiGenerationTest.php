@@ -434,7 +434,7 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('AccountsApiController.php');
 
         self::assertStringContainsString('Account::fromRequestArray($data)', $content);
-        self::assertStringContainsString('return new JsonResponse($result->toResponseArray(), 201);', $content);
+        self::assertStringContainsString('return new JsonResponse($result->toResponseJsonValue(), 201);', $content);
     }
 
     public function testLaravelControllerUsesDirectionalDtoMethodsForReadWriteFlags(): void
@@ -446,7 +446,7 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('AccountsApiController.php');
 
         self::assertStringContainsString('Account::fromRequestArray($data)', $content);
-        self::assertStringContainsString('return new \\Illuminate\\Http\\JsonResponse($result->toResponseArray(), 201);', $content);
+        self::assertStringContainsString('return new \\Illuminate\\Http\\JsonResponse($result->toResponseJsonValue(), 201);', $content);
     }
 
     // =========================================================================
@@ -558,7 +558,7 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('OrdersApiClient.php');
 
-        self::assertStringContainsString("'json' => \$body->toRequestArray()", $content);
+        self::assertStringContainsString("'json' => \$body->toRequestJsonValue()", $content);
     }
 
     public function testSymfonyClientDeserializesResponse(): void
@@ -578,7 +578,8 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('CatalogApiClient.php');
 
-        self::assertStringContainsString('foreach ($data as $item)', $content);
+        self::assertStringContainsString('foreach ($data as $index => $item)', $content);
+        self::assertStringContainsString('$jsonShape[$index] instanceof \stdClass', $content);
         self::assertStringContainsString('CatalogItem::fromResponseArray(', $content);
     }
 
@@ -673,7 +674,7 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('AccountsApiClient.php');
 
-        self::assertStringContainsString("'json' => \$body->toRequestArray()", $content);
+        self::assertStringContainsString("'json' => \$body->toRequestJsonValue()", $content);
         self::assertStringContainsString('Account::fromResponseArray($data)', $content);
     }
 
@@ -700,7 +701,7 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('OrdersApiClient.php');
 
         self::assertStringContainsString('RequestOptions::JSON', $content);
-        self::assertStringContainsString('$body->toRequestArray()', $content);
+        self::assertStringContainsString('$body->toRequestJsonValue()', $content);
     }
 
     public function testGuzzleClientDecodesJsonResponse(): void
@@ -794,7 +795,7 @@ class ApiGenerationTest extends TestCase
 
         self::assertStringContainsString("'Content-Type', 'application/json'", $content);
         self::assertStringContainsString('$this->streamFactory->createStream(', $content);
-        self::assertStringContainsString('json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR)', $content);
+        self::assertStringContainsString('json_encode($body->toRequestJsonValue(), JSON_THROW_ON_ERROR)', $content);
     }
 
     public function testPsr18ClientFilesAreValidPhp(): void

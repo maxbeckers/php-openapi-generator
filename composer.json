@@ -55,7 +55,7 @@
     "illuminate/http": "Required by generated Laravel server controllers",
     "illuminate/routing": "Required by generated Laravel route helpers",
     "illuminate/validation": "Required when generated LaravelValidation runtime hooks are used",
-    "ext-mbstring": "Required by NativeMethod validation for schemas with string length constraints"
+    "ext-mbstring": "Required by generated string length validation, including bounded deepObject query maps"
   },
   "autoload": {
     "psr-4": {

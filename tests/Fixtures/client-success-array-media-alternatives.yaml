@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Client success array media alternatives
+  version: 1.0.0
+components:
+  schemas:
+    Repository:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+    StarredRepository:
+      type: object
+      required: [starred_at, repo]
+      properties:
+        starred_at:
+          type: string
+          format: date-time
+        repo:
+          $ref: '#/components/schemas/Repository'
+paths:
+  /user/starred:
+    get:
+      operationId: listStarredRepositories
+      tags: [Activity]
+      responses:
+        '200':
+          description: Starred repositories, optionally with star creation timestamps
+          headers:
+            X-Page:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Repository'
+            application/vnd.github.v3.star+json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StarredRepository'

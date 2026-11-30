@@ -98,8 +98,10 @@ readonly class OperationContextBuilder
                         $groupSchemes[$schemeName] = $securitySchemes[$schemeName];
                     }
                 }
-                if ($isClient && $this->config->typedErrorResponses) {
+                if ($isClient && ($this->config->typedErrorResponses || $op->hasErrorAlternatives())) {
                     $imports->add($apiNamespace . '\\Exception\\ApiException');
+                }
+                if ($isClient && $this->config->typedErrorResponses) {
                     foreach ($op->errorExceptionClasses() as $exceptionClass) {
                         $imports->add($apiNamespace . '\\Exception\\' . $exceptionClass);
                     }
@@ -116,6 +118,9 @@ readonly class OperationContextBuilder
                             && str_ends_with($type, '[]')
                         ) {
                             continue;
+                        }
+                        if (str_ends_with($type, '[]')) {
+                            $type = substr($type, 0, -2);
                         }
                         if (str_contains($type, '\\')) {
                             $imports->add($type);
@@ -284,7 +289,8 @@ readonly class OperationContextBuilder
             } elseif ($pathParam !== null && $pathParam->format !== null) {
                 $needsCast = false;
             }
-            $phpPath .= ' . rawurlencode(' . ($needsCast ? '(string) ' : '') . $valueExpression . ')';
+            $encoder = $pathParam !== null && $pathParam->multiSegment ? '$this->encodeMultiSegmentPath' : 'rawurlencode';
+            $phpPath .= ' . ' . $encoder . '(' . ($needsCast ? '(string) ' : '') . $valueExpression . ')';
             if ($literal !== '') {
                 $phpPath .= ' . ' . var_export($literal, true);
             }
@@ -303,11 +309,46 @@ readonly class OperationContextBuilder
         while (in_array($requestMediaTypeParameterName, $parameterNames, true)) {
             $requestMediaTypeParameterName = 'requestMediaType' . $suffix++;
         }
+        $multipartFilesParameterName = 'multipartFiles';
+        $suffix = 2;
+        while (in_array($multipartFilesParameterName, [...$parameterNames, 'body', $requestMediaTypeParameterName], true)) {
+            $multipartFilesParameterName = 'multipartFiles' . $suffix++;
+        }
 
-        [$returnType, $returnsArray, $successCodes, $errorCodes, $successResponses, $returnTypes, $returnsNullable, $errorResponses] = $this->resolveReturnType(
+        [$returnType, $returnsArray, $successCodes, $errorCodes, $successResponses, $successMediaResponses, $returnTypes, $returnsNullable, $errorResponses] = $this->resolveReturnType(
             $operation,
             $components,
         );
+        $errorMediaModels = [];
+        foreach ($operation->responses as $status => $response) {
+            if (preg_match('/^[45][0-9]{2}$/', (string) $status) !== 1
+                || !ResponseRepresentation::supportsTypedJsonErrorAlternatives($response, $components)
+            ) {
+                continue;
+            }
+            foreach ($response->content as $mediaType => $media) {
+                if ($media->schema !== null) {
+                    $errorMediaModels[(string) $status][ResponseRepresentation::normalize($mediaType)] =
+                        $this->schemaToPhpType($media->schema, $components);
+                }
+            }
+        }
+        $serverMediaAlternatives = [];
+        if ($httpMethod !== 'head' && $this->config->generateToArray) {
+            foreach ($successMediaResponses as $status => $representations) {
+                if (ResponseRepresentation::supportsServerSuccessAlternatives($operation, (string) $status, $components)) {
+                    $serverMediaAlternatives[(int) $status] = $representations;
+                }
+            }
+            foreach ($operation->responses as $status => $response) {
+                if (preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
+                    && (ResponseRepresentation::supportsServerJsonErrorAlternatives($response, $components)
+                        || ResponseRepresentation::supportsSingleServerJsonError($response, $components))
+                ) {
+                    $serverMediaAlternatives[(int) $status] = $this->resolveResponseMediaTypes($response, $components);
+                }
+            }
+        }
 
         return new OperationContext(
             operationId: $operationId,
@@ -333,8 +374,9 @@ readonly class OperationContextBuilder
             returnTypes: $returnTypes,
             returnsNullable: $returnsNullable,
             errorResponses: $errorResponses,
+            errorMediaModels: $errorMediaModels,
             security: $security,
-            returnsEnum: $this->isEnumType($returnType, $components),
+            returnsEnum: $this->isEnumType(str_ends_with($returnType, '[]') ? substr($returnType, 0, -2) : $returnType, $components),
             requestBodyContentType: $requestBodyContentType,
             requestBodyContentTypes: $requestBodyContentTypes,
             requestMediaTypeParameterName: $requestMediaTypeParameterName,
@@ -342,6 +384,9 @@ readonly class OperationContextBuilder
             requestBodyMultipartFields: $requestBodyMultipartFields,
             requestBodyIsEnum: $requestBodyType !== null && $this->isEnumType(str_ends_with($requestBodyType, '[]') ? substr($requestBodyType, 0, -2) : $requestBodyType, $components),
             requestBodyFormFields: $requestBodyFormFields,
+            multipartFilesParameterName: $multipartFilesParameterName,
+            successMediaResponses: $successMediaResponses,
+            serverMediaAlternatives: $serverMediaAlternatives,
         );
     }
 
@@ -460,7 +505,15 @@ readonly class OperationContextBuilder
                 $phpType = str_ends_with($phpType, '[]') ? '\DateTimeInterface[]' : '\DateTimeInterface';
             }
 
-            $docType = null;
+            $defaultStyle = in_array($param->in, ['query', 'cookie'], true) ? 'form' : 'simple';
+            $style = $param->style ?? $defaultStyle;
+            $queryMapBounds = $isObject && $param->in === 'query' && $style === 'deepObject'
+                && !$param->required && $param->schema->ref === null
+                ? $this->queryMapBounds($param->schema, $components)
+                : null;
+            $nullableDeepObject = $queryMapBounds !== null
+                && $this->isNullableSchema($param->schema, $components);
+            $docType = $queryMapBounds !== null ? 'array<array-key, string>' : null;
             if (str_ends_with($phpType, '[]')) {
                 $itemType = substr($phpType, 0, -2);
                 $docType = 'list<' . (str_contains($itemType, '\\') ? '\\' . ltrim($itemType, '\\') : $itemType) . '>';
@@ -477,9 +530,6 @@ readonly class OperationContextBuilder
                     $docType .= '|null';
                 }
             }
-
-            $defaultStyle = in_array($param->in, ['query', 'cookie'], true) ? 'form' : 'simple';
-            $style = $param->style ?? $defaultStyle;
 
             $ctx = new ParameterContext(
                 name: $parameterNames[$index],
@@ -498,6 +548,10 @@ readonly class OperationContextBuilder
                 allowReserved: $param->allowReserved,
                 objectFieldTypes: $isObject ? $this->parameterObjectFieldTypes($param->schema, $components) : [],
                 isBooleanEnum: $this->isBooleanEnumSchema($param->schema, $components),
+                queryMapBounds: $queryMapBounds,
+                nullableDeepObject: $nullableDeepObject,
+                unsetValueType: $nullableDeepObject ? $this->naming->modelNamespace() . '\\UnsetValue' : null,
+                multiSegment: $param->in === 'path' && ($param->extensions['x-multi-segment'] ?? false) === true,
             );
 
             match ($param->in) {
@@ -520,6 +574,7 @@ readonly class OperationContextBuilder
             if (isset($seen[$refName])) {
                 return false;
             }
+
             $seen[$refName] = true;
             $schema = $components->schemas[$refName] ?? null;
         }
@@ -534,6 +589,36 @@ readonly class OperationContextBuilder
         }
 
         return true;
+    }
+
+    /**
+     * @return array{minProperties: int|null, maxProperties: int|null, minKeyLength: int|null, maxKeyLength: int|null, minValueLength: int|null, maxValueLength: int|null}|null
+     */
+    private function queryMapBounds(Schema $schema, Components $components): ?array
+    {
+        $seen = [];
+        while ($schema->ref !== null) {
+            $name = $this->extractRefName($schema->ref);
+            if (isset($seen[$name]) || !isset($components->schemas[$name])) {
+                return null;
+            }
+            $seen[$name] = true;
+            $schema = $components->schemas[$name];
+        }
+        if ($schema->properties !== [] || !$schema->additionalProperties instanceof Schema
+            || $schema->additionalProperties->type !== 'string'
+        ) {
+            return null;
+        }
+
+        return [
+            'minProperties' => $schema->minProperties,
+            'maxProperties' => $schema->maxProperties,
+            'minKeyLength' => $schema->propertyNames?->minLength,
+            'maxKeyLength' => $schema->propertyNames?->maxLength,
+            'minValueLength' => $schema->additionalProperties->minLength,
+            'maxValueLength' => $schema->additionalProperties->maxLength,
+        ];
     }
 
     private function isObjectParameterSchema(Schema $schema, Components $components, int $depth = 0): bool
@@ -582,7 +667,7 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null}>, array<string, array{type: string, array: bool}>}
+     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null}>, array<string, array{type: string, array: bool, required?: bool}>}
      */
     private function resolveRequestBody(Operation $operation, Components $components): array
     {
@@ -609,10 +694,22 @@ readonly class OperationContextBuilder
             return [$encoding === 'raw' ? 'string' : 'array', $operation->requestBody->required, $contentType, $contentTypes, $encoding, [], []];
         }
 
+        if (count($contentTypes) === 2) {
+            $normalized = array_map(static fn (string $value): string => ResponseRepresentation::normalize($value), $contentTypes);
+            $jsonIndex = array_search('application/json', $normalized, true);
+            $multipartIndex = array_search('multipart/form-data', $normalized, true);
+            if ($jsonIndex !== false && $multipartIndex !== false
+                && $operation->requestBody->content[$contentTypes[$multipartIndex]]->schema !== null
+            ) {
+                $encoding = 'json-multipart';
+                $mediaType = $operation->requestBody->content[$contentTypes[$multipartIndex]];
+            }
+        }
+
         $type = $this->schemaToPhpType($mediaType->schema, $components);
         $multipartFields = [];
         $formFields = [];
-        if ($encoding === 'multipart') {
+        if (in_array($encoding, ['multipart', 'json-multipart'], true)) {
             $schema = $mediaType->schema;
             while ($schema->ref !== null) {
                 $refName = $this->extractRefName($schema->ref);
@@ -629,11 +726,17 @@ readonly class OperationContextBuilder
                     'binary' => $isBinary,
                     'contentType' => is_string($fieldContentType)
                         ? $fieldContentType
-                        : ($isBinary ? 'application/octet-stream' : null),
+                        : null,
                 ];
+                $resolvedProperty = $property->ref !== null
+                    ? ($components->schemas[$this->extractRefName($property->ref)] ?? $property)
+                    : $property;
+                if ($resolvedProperty->type === 'object') {
+                    $multipartFields[$name]['json'] = true;
+                }
             }
         }
-        if ($encoding === 'form') {
+        if (in_array($encoding, ['form', 'multipart', 'json-multipart'], true)) {
             $schema = $mediaType->schema;
             while ($schema->ref !== null) {
                 $refName = $this->extractRefName($schema->ref);
@@ -669,6 +772,16 @@ readonly class OperationContextBuilder
                     },
                     'array' => $isArray,
                 ];
+                if (in_array($encoding, ['multipart', 'json-multipart'], true)) {
+                    $referencedProperty = $property->ref !== null
+                        ? ($components->schemas[$this->extractRefName($property->ref)] ?? null)
+                        : null;
+                    $formFields[$name]['required'] = in_array($name, $schema->required, true)
+                        && !$property->readOnly && ($referencedProperty === null || !$referencedProperty->readOnly);
+                    if ($valueType === 'object') {
+                        $formFields[$name]['type'] = 'json-object';
+                    }
+                }
             }
         }
 
@@ -695,14 +808,15 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return array{string, bool, string[], string[], array<string, string|null>, string[], bool, array<string, string|null>}
-     *     [returnType, returnsArray, successCodes, errorCodes, successResponses, returnTypes, returnsNullable, errorResponses]
+     * @return array{string, bool, string[], string[], array<string, string|null>, array<string, array<string, string>>, string[], bool, array<string, string|null>}
+     *     [returnType, returnsArray, successCodes, errorCodes, successResponses, successMediaResponses, returnTypes, returnsNullable, errorResponses]
      */
     private function resolveReturnType(Operation $operation, Components $components): array
     {
         $successCodes = [];
         $errorCodes = [];
         $successResponses = [];
+        $successMediaResponses = [];
         $errorResponses = [];
         $nullableSuccessPayload = false;
 
@@ -714,6 +828,7 @@ readonly class OperationContextBuilder
             if ($isSuccess) {
                 $successCodes[] = $code;
                 $successResponses[$code] = $this->resolveResponseType($response, $components);
+                $successMediaResponses[$code] = $this->resolveResponseMediaTypes($response, $components);
                 foreach ($response->content as $mediaType) {
                     $nullableSuccessPayload = $nullableSuccessPayload
                         || ($mediaType->schema !== null && $this->isNullableSchema($mediaType->schema, $components));
@@ -732,32 +847,43 @@ readonly class OperationContextBuilder
             unset($errorResponses['default']);
             $response = $operation->responses['default'];
             $successResponses['default'] = $this->resolveResponseType($response, $components);
+            $successMediaResponses['default'] = $this->resolveResponseMediaTypes($response, $components);
             foreach ($response->content as $mediaType) {
                 $nullableSuccessPayload = $nullableSuccessPayload
                     || ($mediaType->schema !== null && $this->isNullableSchema($mediaType->schema, $components));
             }
         }
 
+        $mediaTypes = [];
+        foreach ($successMediaResponses as $representations) {
+            array_push($mediaTypes, ...array_values($representations));
+        }
         $uniqueTypes = array_values(array_unique(array_filter(
-            $successResponses,
+            [...array_values($successResponses), ...$mediaTypes],
             static fn (?string $type): bool => $type !== null,
         )));
         $returnsNullable = $uniqueTypes !== []
             && (in_array(null, $successResponses, true) || $nullableSuccessPayload);
         $returnsArray = false;
+        $discriminatedModelArray = $this->supportsDiscriminatedModelArraySuccess($operation, $successResponses, $successMediaResponses, $components);
 
         if (empty($uniqueTypes)) {
             $returnType = 'void';
         } elseif (count($uniqueTypes) === 1) {
             $returnType = $uniqueTypes[0];
             $returnsArray = str_ends_with($returnType, '[]');
+        } elseif ($discriminatedModelArray) {
+            $returnType = 'array';
+            $returnsArray = true;
         } else {
             $allModels = array_filter(
                 $uniqueTypes,
                 static fn (string $type): bool => str_contains($type, '\\') && !str_ends_with($type, '[]'),
             );
             // Distinct model types become a union hydrated by status code; anything else stays mixed.
-            if (count($allModels) === count($uniqueTypes) && count($uniqueTypes) <= 4) {
+            if ((count($allModels) === count($uniqueTypes) && count($uniqueTypes) <= 4)
+                || (count($allModels) === 1 && count($uniqueTypes) === 2 && in_array('string', $uniqueTypes, true))
+            ) {
                 $returnType = implode('|', $uniqueTypes);
             } else {
                 $returnType = 'mixed';
@@ -766,7 +892,70 @@ readonly class OperationContextBuilder
             }
         }
 
-        return [$returnType, $returnsArray, $successCodes, $errorCodes, $successResponses, $uniqueTypes, $returnsNullable, $errorResponses];
+        return [
+            $returnType,
+            $returnsArray,
+            $successCodes,
+            $errorCodes,
+            $successResponses,
+            $successMediaResponses,
+            $uniqueTypes,
+            $returnsNullable,
+            $errorResponses,
+        ];
+    }
+
+    /**
+     * @param array<string, string|null> $successResponses
+     * @param array<string, array<string, string>> $successMediaResponses
+     */
+    private function supportsDiscriminatedModelArraySuccess(
+        Operation $operation,
+        array $successResponses,
+        array $successMediaResponses,
+        Components $components,
+    ): bool {
+        if ($this->config->generationTarget !== GenerationTarget::Client || !$this->config->generateFromArray
+            || count($successResponses) !== 1
+        ) {
+            return false;
+        }
+
+        $status = (string) array_key_first($successResponses);
+        $response = $operation->responses[$status] ?? null;
+        $representations = $successMediaResponses[$status] ?? [];
+        if ($response === null || count($representations) < 2
+            || count(array_unique(array_values($representations))) < 2
+            || array_filter($representations, static fn (string $type): bool => !str_ends_with($type, '[]')) !== []
+        ) {
+            return false;
+        }
+
+        return ResponseRepresentation::supportsClientSuccessModelAlternatives($response, $components);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function resolveResponseMediaTypes(Response $response, Components $components): array
+    {
+        $representations = [];
+        foreach ($response->content as $contentType => $mediaType) {
+            if ($mediaType->schema !== null) {
+                $type = ResponseRepresentation::isOpenJsonObject($mediaType->schema)
+                    ? 'object'
+                    : $this->schemaToPhpType($mediaType->schema, $components);
+            } elseif (ResponseRepresentation::kind((string) $contentType) !== 'json') {
+                $type = 'string';
+            } else {
+                continue;
+            }
+            if ($type !== 'mixed') {
+                $representations[ResponseRepresentation::normalize((string) $contentType)] = $type;
+            }
+        }
+
+        return $representations;
     }
 
     private function resolveResponseType(Response $response, Components $components): ?string

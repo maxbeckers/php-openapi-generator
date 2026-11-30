@@ -1,0 +1,26 @@
+        $responseAlternatives = {{ op.serverMediaAlternatives()|php_export_inline|raw }};
+        if (isset($responseAlternatives[$result->statusCode])) {
+            $mediaType = $this->responseAlternativeMediaType($result->headers);
+            if ($mediaType === null || !isset($responseAlternatives[$result->statusCode][$mediaType])) {
+                throw new \UnexpectedValueException('Operation {{ op.operationId }} requires a declared response Content-Type.');
+            }
+            $body = $this->encodeResponseAlternative($result->body, $responseAlternatives[$result->statusCode][$mediaType], $mediaType);
+{% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
+            $this->validateNativeResponsePayload($result->body);
+{% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerResponse %}
+            $this->validateSymfonyResponsePayload($result->body);
+{% elseif config.validationStrategy.name == 'LaravelValidation' and config.validateServerResponse and not psr15 and config.frameworkTarget.value == 'laravel' %}
+            $this->validateLaravelResponsePayload($result->body);
+{% endif %}
+{% if psr15 %}
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            foreach ($result->headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+            $response->getBody()->write($body);
+
+            return $response;
+{% else %}
+            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($body, $result->statusCode, $result->headers);
+{% endif %}
+        }

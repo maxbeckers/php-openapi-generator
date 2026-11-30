@@ -33,6 +33,8 @@ class Schema
     /** @var string[] */
     public array $required = [];
     public Schema|bool|null $additionalProperties = null;
+    public ?Schema $propertyNames = null;
+    public bool $openScalarObject = false;
     public ?int $minProperties = null;
     public ?int $maxProperties = null;
 
@@ -67,6 +69,7 @@ class Schema
     public array $oneOf = [];
     /** @var Schema[] */
     public array $anyOf = [];
+    public bool $requiredPropertyUnion = false;
     public ?Schema $not = null;
     public ?Schema $if = null;
     public ?Schema $then = null;

@@ -149,6 +149,9 @@ class GeneratorConfig
     /** Promote newly introduced preflight compatibility warnings to errors. */
     public bool $strictSpecValidation = false;
 
+    /** Reinterpret null-only intersections with one object reference as nullable objects. */
+    public bool $allowNullableObjectIntersection = false;
+
     /** Strategy for generating validation code. */
     public ValidationStrategy $validationStrategy = ValidationStrategy::None;
 

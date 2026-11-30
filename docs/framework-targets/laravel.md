@@ -49,7 +49,7 @@ abstract class PetsApiController implements PetsApiInterface
         $result = $this->createPet(
             body: $body,
         );
-        return response()->json($result->toResponseArray(), 201);
+        return response()->json($result->toResponseJsonValue(), 201);
     }
 
     public function showPetByIdAction(\Illuminate\Http\Request $request): \Illuminate\Http\JsonResponse
@@ -100,12 +100,21 @@ PHP types (`int`, `float`, `bool`, enums, `DateTimeImmutable` for `date` /
 `date-time`, and arrays following the OpenAPI `style`/`explode` rules) through
 the protected `parseParameter()` / `queryParameterValues()` helpers. Missing
 required or invalid values throw a `BadRequestHttpException` (HTTP 400).
+Supported optional `deepObject` string maps enforce their declared key, value
+and entry-count bounds using `ext-mbstring`; malformed or duplicate entries are
+rejected. When the raw query string is unavailable, the query bag must contain
+string values, and duplicates cannot be detected after parsing.
 JSON request bodies are read by the protected `parseJsonRequestBody()` helper.
 Raw text and binary bodies are passed to domain methods as byte-preserving
 strings after checking the declared `Content-Type`. Multipart object bodies
 hydrate the same DTO contract from form fields and uploaded file contents; file
-values are strings and multipart filenames are not passed separately. Missing
-required bodies, invalid payloads or mismatched content types throw a
+values are strings and multipart filenames are not passed separately. Numeric
+and boolean multipart fields (including array elements) are converted to their
+declared types; invalid values are rejected. With native validation, supported
+open scalar object fields are parsed as JSON with either presence mode; closed
+scalar object fields require sentinel presence. PHP
+form parsing does not expose their individual content-type headers. Missing
+required bodies or multipart fields, failed uploads, invalid payloads or mismatched content types throw a
 `BadRequestHttpException` (HTTP 400); optional bodies are passed as `null` when
 the request has no content. With
 `validateServerRequest` enabled, failed request validation throws an
@@ -115,8 +124,15 @@ usual `errors` structure) for `LaravelValidation`. Response validation failures
 stay an `InvalidArgumentException` (HTTP 500) because they indicate a server
 bug. Operations whose domain method is not overridden throw a
 `BadMethodCallException`.
-Union return types respond with the status code of the returned model, and
-scalar results are returned as JSON unchanged.
+Union return types respond with the status code of the returned model. For a
+single unambiguous string-valued text or binary success representation,
+actions return the raw bytes with its declared content type. Declared response
+headers and wildcard binary media ranges require typed responses. A wildcard
+binary response must supply a concrete matching `Content-Type`. Typed responses
+also support selected JSON model, JSON string, open-object, model-array and raw
+alternatives, and exact JSON or bodyless errors, as described in the
+[server quickstart](../quickstart-server.md#3-use-generated-code).
+Event streams remain unsupported. Other scalar results are returned as JSON.
 
 ## Implementation Pattern
 

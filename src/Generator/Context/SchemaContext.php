@@ -16,6 +16,17 @@ class SchemaContext
     /** @var array<bool> */
     public array $unionAssignable = [];
 
+    public function additionalPropertiesName(): string
+    {
+        $names = array_map(static fn (PropertyContext $property): string => $property->phpName, $this->constructorProperties);
+        $name = 'additionalProperties';
+        for ($suffix = 2; in_array($name, $names, true); ++$suffix) {
+            $name = 'additionalProperties' . $suffix;
+        }
+
+        return $name;
+    }
+
     /**
      * @param string $schemaName Original OAS component name (e.g. "Pet")
      * @param string $className Generated PHP class/enum/interface name (with prefix/suffix)
@@ -29,11 +40,13 @@ class SchemaContext
      * @param PropertyContext[] $constructorProperties Full constructor params for this class (inherited + own)
      * @param array<string, string> $discriminatorCases map of discriminator value => generated class short name
      * @param string[] $implementsInterfaces FQCNs of interfaces this class implements
-     * @param string[] $unionTypes FQCNs for oneOf/anyOf without discriminator
+     * @param list<string|null> $unionTypes FQCNs for generated branches, null for raw-value branches
      * @param array<string, mixed> $validationSchema Serialized schema rules for runtime validation
      * @param array<string, array<string, mixed>> $validationSchemas Referenced schemas for runtime validation
      * @param bool $hasAdvancedValidationRules Whether runtime JSON Schema evaluation is needed
      * @param ImportManager $imports Manages use-statement deduplication
+     * @param bool $hasScalarUnionBranch Whether a wrapper accepts a scalar alternative
+     * @param list<string>|null $closedObjectProperties Properties allowed by inherited closed-object schemas
      */
     public function __construct(
         public readonly string $schemaName,
@@ -53,6 +66,9 @@ class SchemaContext
         public array $validationSchemas,
         public bool $hasAdvancedValidationRules,
         public readonly ImportManager $imports,
+        public bool $isUnionWrapper = false,
+        public bool $hasScalarUnionBranch = false,
+        public ?array $closedObjectProperties = null,
     ) {
     }
 }

@@ -79,6 +79,18 @@ readonly class Address
     public function toRequestArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalArrayValue($this->street, $data['street'], true);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalArrayValue($this->city, $data['city'], true);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalArrayValue($this->oldZip, $data['oldZip'], true);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalArrayValue($this->postalCode, $data['postalCode'], true);
+        }
 
         return $data;
     }
@@ -89,8 +101,99 @@ readonly class Address
     public function toResponseArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalArrayValue($this->street, $data['street'], false);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalArrayValue($this->city, $data['city'], false);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalArrayValue($this->oldZip, $data['oldZip'], false);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalArrayValue($this->postalCode, $data['postalCode'], false);
+        }
 
         return $data;
+    }
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+    public function toRequestJsonValue(): mixed
+    {
+        $data = $this->toRequestArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalJsonValue($this->street, $data['street'], true);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalJsonValue($this->city, $data['city'], true);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalJsonValue($this->oldZip, $data['oldZip'], true);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalJsonValue($this->postalCode, $data['postalCode'], true);
+        }
+
+        return (object) $data;
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+        $data = $this->toResponseArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalJsonValue($this->street, $data['street'], false);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalJsonValue($this->city, $data['city'], false);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalJsonValue($this->oldZip, $data['oldZip'], false);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalJsonValue($this->postalCode, $data['postalCode'], false);
+        }
+
+        return (object) $data;
+    }
+
+    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestJsonValue')) {
+                return $value->toRequestJsonValue();
+            }
+            if (!$request && method_exists($value, 'toResponseJsonValue')) {
+                return $value->toResponseJsonValue();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
     }
 
     /**

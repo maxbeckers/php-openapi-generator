@@ -67,13 +67,21 @@ readonly class ClientGenerator
             ]);
         }
 
-        if ($this->config->typedErrorResponses) {
+        $hasErrorAlternatives = false;
+        foreach ($groups as $group) {
+            foreach ($group->operations as $operation) {
+                $hasErrorAlternatives = $hasErrorAlternatives || $operation->hasErrorAlternatives();
+            }
+        }
+        if ($this->config->typedErrorResponses || $hasErrorAlternatives) {
             $exceptionNamespace = $firstGroup->namespace . '\\Exception';
             $files[$this->outputPath('Exception' . DIRECTORY_SEPARATOR . 'ApiException.php')] = $this->templateEngine->render(
                 'client/exception/api-exception.php.twig',
                 ['config' => $this->config, 'namespace' => $exceptionNamespace],
             );
+        }
 
+        if ($this->config->typedErrorResponses) {
             $exceptionClasses = [];
             foreach ($groups as $group) {
                 foreach ($group->operations as $operation) {

@@ -33,7 +33,7 @@ For JSON operations, the generator sends:
 
 ```php
 [
-    'json' => $body->toRequestArray(),
+    'json' => $body->toRequestJsonValue(),
 ]
 ```
 

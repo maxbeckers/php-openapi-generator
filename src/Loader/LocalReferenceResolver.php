@@ -325,6 +325,12 @@ class LocalReferenceResolver
                         array_keys($siblings),
                         static fn (string $key): bool => !in_array($key, Schema::REFERENCE_ANNOTATIONS, true) && !str_starts_with($key, 'x-'),
                     );
+                    if ($assertions === ['type'] && ($siblings['type'] ?? null) === 'object'
+                        && $this->referenceHasExplicitObjectType($node['$ref'], $documentPath, $location)
+                    ) {
+                        unset($siblings['type']);
+                        $assertions = [];
+                    }
                     if ($assertions !== []) {
                         $pointer = $this->locationPointer($location);
                         [$targetDocument, $targetPointer] = $this->sourceLocation($pointer);
@@ -398,6 +404,10 @@ class LocalReferenceResolver
                 [...$location, (string) $key],
                 $activeReferences,
             );
+        }
+
+        if ($context === 'schema') {
+            return RedundantStringUnion::simplify($resolved);
         }
 
         return $resolved;
@@ -477,6 +487,25 @@ class LocalReferenceResolver
         }
 
         return $kind;
+    }
+
+    /**
+     * @param list<string> $location
+     */
+    private function referenceHasExplicitObjectType(string $reference, string $documentPath, array $location): bool
+    {
+        [$filePart, $fragment] = $this->splitReference($reference, $documentPath, $location);
+        $targetPath = $filePart === ''
+            ? $documentPath
+            : $this->canonicalPath(rawurldecode($filePart), dirname($documentPath));
+        $target = $this->evaluatePointer(
+            $this->loadDocument($targetPath),
+            $fragment,
+            $targetPath,
+            $reference,
+        );
+
+        return is_array($target) && ($target['type'] ?? null) === 'object';
     }
 
     /**

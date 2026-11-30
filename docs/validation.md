@@ -87,6 +87,29 @@ meta-schema validation. Schema validation keywords may need runtime enforcement
 outside generated DTOs. Transport-level strict response matching is a separate,
 future feature.
 
+For component and inline schemas, an `anyOf` consisting of one unrestricted string (or
+one with `minLength: 1`) and string-enum branches wholly contained by it is
+reduced to the equivalent string schema. This permits supported reference
+intersections such as OpenAI's live model identifier. Other unions, including
+`oneOf`, are not simplified by this rule.
+Branches with `readOnly`, `writeOnly`, or `deprecated` set to true are also
+left intact rather than discarding those annotations.
+
+With native validation and sentinel property presence, object components with
+`additionalProperties: false` can also use `anyOf` branches containing only
+`required` lists for declared, non-nullable scalar or array properties without
+defaults or directional annotations. These are validated as constraints on the
+object, not as subtype alternatives. Multiple branches may match. Closed
+non-inherited objects in this configuration reject unknown properties during
+hydration rather than silently discarding them. Other top-level union shapes
+remain subject to the normal polymorphic hydration restrictions.
+
+Preflight reports `schema.intersection-unsatisfiable` when explicit type
+constraints in an `allOf` or referenced schema cannot overlap. For example,
+intersecting a null-only schema with a non-nullable object schema does not
+create a nullable object; no value satisfies that intersection. An optional
+property with such a schema can still be omitted.
+
 ### Programmatic Use
 
 ```php

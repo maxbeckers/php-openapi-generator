@@ -119,7 +119,7 @@ abstract class OrdersApiController implements OrdersApiInterface
         );
         $this->validateNativeResponsePayload($result);
 
-        return new \Illuminate\Http\JsonResponse($result->toResponseArray(), 201);
+        return new \Illuminate\Http\JsonResponse($result->toResponseJsonValue(), 201);
     }
 
     /**

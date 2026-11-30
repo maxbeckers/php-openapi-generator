@@ -1,0 +1,34 @@
+openapi: 3.1.0
+info:
+  title: Composed object union
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    ComposedChoice:
+      type: object
+      oneOf:
+        - allOf:
+            - $ref: '#/components/schemas/KindBase'
+            - type: object
+              properties:
+                message:
+                  type: string
+              required: [message]
+        - $ref: '#/components/schemas/DirectChoice'
+    KindBase:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [composed]
+      required: [kind]
+    DirectChoice:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [direct]
+        value:
+          type: string
+      required: [kind, value]

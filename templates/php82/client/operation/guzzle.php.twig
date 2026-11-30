@@ -1,8 +1,30 @@
 {% set requestBodyContentTypeValue = op.requestBodyContentTypes|length > 1 ? '$' ~ op.requestMediaTypeParameterName : ((op.requestBodyContentType ?? 'application/json')|php_export|raw) %}
         $options = [];
+{% if op.requestBodyType is not null and op.requestBodyEncoding == 'json-multipart' %}
+{% if not hasHeaders %}        $headers = [];
+{% endif %}
+{% if op.hasMultipartFiles() %}
+        if (strtolower(trim(explode(';', ${{ op.requestMediaTypeParameterName }}, 2)[0])) !== 'multipart/form-data' && ${{ op.multipartFilesParameterName }} !== []) {
+            throw new \InvalidArgumentException('Multipart file metadata requires a multipart request.');
+        }
+{% endif %}
+{% if not op.requestBodyRequired %}        if ($body !== null) {
+{% endif %}
+        if (strtolower(trim(explode(';', ${{ op.requestMediaTypeParameterName }}, 2)[0])) === 'multipart/form-data') {
+            $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export_inline|raw }}{% if op.hasMultipartFiles() %}, ${{ op.multipartFilesParameterName }}{% endif %});
+            $headers['Content-Type'] = $encodedBody['contentType'];
+            $options[RequestOptions::BODY] = $encodedBody['body'];
+        } else {
+            $headers['Content-Type'] = ${{ op.requestMediaTypeParameterName }};
+            $options[RequestOptions::BODY] = json_encode((object) {{ op.requestBodyWireExpression(false, true) }}, JSON_THROW_ON_ERROR);
+        }
+        $options[RequestOptions::HEADERS] = $headers;
+{% if not op.requestBodyRequired %}        }
+{% endif %}
+{% else %}
 {% if op.requestBodyType is not null and op.requestBodyRequired %}
 {% if op.requestBodyEncoding == 'json' %}
-        $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression() }};
+        $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression(false, true) }};
 {% if op.requestBodyContentTypes|length > 1 or op.requestBodyContentType != 'application/json' %}
 {% if not hasHeaders %}        $headers = [];
 {% endif %}
@@ -16,7 +38,7 @@
         $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
         $options[RequestOptions::HEADERS] = $headers;
 {% elseif op.requestBodyEncoding == 'multipart' %}
-        $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export|raw }});
+        $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export_inline|raw }}{% if op.hasMultipartFiles() %}, ${{ op.multipartFilesParameterName }}{% endif %});
         $options[RequestOptions::BODY] = $encodedBody['body'];
 {% if not hasHeaders %}        $headers = [];
 {% endif %}
@@ -32,7 +54,7 @@
 {% elseif op.requestBodyType is not null %}
         if ($body !== null) {
 {% if op.requestBodyEncoding == 'json' %}
-            $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression() }};
+            $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression(false, true) }};
 {% if op.requestBodyContentTypes|length > 1 or op.requestBodyContentType != 'application/json' %}
 {% if not hasHeaders %}            $headers = [];
 {% endif %}
@@ -46,7 +68,7 @@
             $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
             $options[RequestOptions::HEADERS] = $headers;
 {% elseif op.requestBodyEncoding == 'multipart' %}
-            $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export|raw }});
+            $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export_inline|raw }}{% if op.hasMultipartFiles() %}, ${{ op.multipartFilesParameterName }}{% endif %});
             $options[RequestOptions::BODY] = $encodedBody['body'];
 {% if not hasHeaders %}            $headers = [];
 {% endif %}
@@ -61,6 +83,7 @@
 {% endif %}
         }
 {% endif %}
+{% endif %}
 {% if hasHeaders %}
         $options[RequestOptions::HEADERS] = $headers;
 {% endif %}
@@ -68,5 +91,5 @@
         $response = $this->httpClient->request('{{ op.httpMethod|upper }}', $url, $options);
 {% set responseContentType = "$response->getHeaderLine('Content-Type')" %}
 {% set responseBody = '(string) $response->getBody()' %}
-{% set responseHeaders = '$response->getHeaders()' %}
+{% set responseHeaders = "array_map('array_values', $response->getHeaders())" %}
 {% include 'client/operation/response.php.twig' %}

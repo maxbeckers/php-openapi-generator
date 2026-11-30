@@ -27,6 +27,10 @@ readonly class ParameterContext
      * @param bool $allowReserved
      * @param array<string, string> $objectFieldTypes
      * @param bool $isBooleanEnum
+     * @param array{minProperties: int|null, maxProperties: int|null, minKeyLength: int|null, maxKeyLength: int|null, minValueLength: int|null, maxValueLength: int|null}|null $queryMapBounds
+     * @param bool $nullableDeepObject
+     * @param string|null $unsetValueType
+     * @param bool $multiSegment Whether the path value consists of slash-separated segments
      */
     public function __construct(
         public string  $name,
@@ -45,6 +49,10 @@ readonly class ParameterContext
         public bool    $allowReserved = false,
         public array   $objectFieldTypes = [],
         public bool    $isBooleanEnum = false,
+        public ?array  $queryMapBounds = null,
+        public bool    $nullableDeepObject = false,
+        public ?string $unsetValueType = null,
+        public bool    $multiSegment = false,
     )
     {
     }
@@ -71,7 +79,11 @@ readonly class ParameterContext
         $signature = implode('|', array_values(array_unique($types)));
 
         if (!$nullable) {
-            return $signature;
+            return $this->nullableDeepObject ? $signature . '|UnsetValue' : $signature;
+        }
+
+        if ($this->nullableDeepObject) {
+            return $signature . '|null|UnsetValue';
         }
 
         return str_contains($signature, '|') ? $signature . '|null' : '?' . $signature;
@@ -114,6 +126,9 @@ readonly class ParameterContext
         }
         if ($imports === [] && str_contains($this->valueType, '\\')) {
             $imports[] = $this->valueType;
+        }
+        if ($this->nullableDeepObject && $this->unsetValueType !== null) {
+            $imports[] = $this->unsetValueType;
         }
 
         return array_values(array_unique($imports));

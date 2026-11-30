@@ -1,5 +1,5 @@
-    #[Route('{{ op.path }}', methods: ['{{ op.httpMethod|upper }}'])]
-    public function {{ op.operationId }}Action(Request $request): {{ config.typedResponses ? 'Response' : 'JsonResponse' }}
+    #[Route('{{ op.path }}', {% if op.multiSegmentRequirements() is not empty %}requirements: {{ op.multiSegmentRequirements()|php_export_inline|raw }}, {% endif %}methods: ['{{ op.httpMethod|upper }}'])]
+    public function {{ op.operationId }}Action(Request $request): {{ config.typedResponses or op.serverRawSuccessContentType(config.typedResponses) is not null ? 'Response' : 'JsonResponse' }}
     {
 {% include 'server/controller/request-body.php.twig' with {framework: 'symfony'} %}
 {% if op.returnType == 'void' and not config.typedResponses %}

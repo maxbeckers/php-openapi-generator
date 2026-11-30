@@ -1,0 +1,57 @@
+openapi: 3.1.0
+info:
+  title: Array item union intersection
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    InputText:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [input_text]
+        text:
+          type: string
+      required: [type, text]
+      additionalProperties: false
+    InputAudio:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [input_audio]
+        audio:
+          type: string
+      required: [type, audio]
+      additionalProperties: false
+    UserMessageFields:
+      type: object
+      properties:
+        role:
+          type: string
+        content:
+          type: array
+          minItems: 1
+      required: [role, content]
+      additionalProperties: false
+    UserMessage:
+      allOf:
+        - $ref: '#/components/schemas/UserMessageFields'
+        - type: object
+          properties:
+            role:
+              type: string
+              enum: [user]
+            content:
+              type: array
+              minItems: 1
+              items:
+                discriminator:
+                  propertyName: type
+                  mapping:
+                    input_text: '#/components/schemas/InputText'
+                    input_audio: '#/components/schemas/InputAudio'
+                anyOf:
+                  - $ref: '#/components/schemas/InputText'
+                  - $ref: '#/components/schemas/InputAudio'

@@ -34,3 +34,19 @@ paths:
       responses:
         '204':
           description: No content
+  /search-flat:
+    get:
+      operationId: searchFlatWidgets
+      tags:
+        - Widgets
+      parameters:
+        - name: filter
+          in: query
+          required: false
+          style: form
+          explode: true
+          schema:
+            $ref: '#/components/schemas/Filter'
+      responses:
+        '204':
+          description: No content

@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: Client success open JSON alternatives
+  version: 1.0.0
+components:
+  schemas:
+    AnalysisSummary:
+      type: object
+      required: [id, tool]
+      properties:
+        id:
+          type: integer
+        tool:
+          type: string
+paths:
+  /analyses/{id}:
+    get:
+      operationId: getAnalysis
+      tags: [CodeScanning]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Analysis summary or SARIF document
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisSummary'
+            application/sarif+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '204':
+          description: No analysis

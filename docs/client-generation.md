@@ -61,42 +61,89 @@ Generated client methods usually follow this flow:
 
 Shared behavior:
 
+- GitHub-style `x-multi-segment: true` string path parameters preserve `/`
+  separators while encoding each segment. Empty and `.` or `..` segments are
+  rejected to avoid ambiguous or normalized paths. The parameter must be
+  followed only by literal path segments. The extension does not alter query
+  parameter encoding.
 - nullable query parameters are omitted; booleans are sent as `true`/`false`,
   enums by their backing value
 - array query parameters follow OpenAPI `style`/`explode`: `form` + explode
   (default, `tag=a&tag=b`), `form` without explode (`ids=1,2`),
   `spaceDelimited` (`a%20b`) and `pipeDelimited` (`a%7Cb`)
-- the client query serializer also has a `deepObject` array branch; object
-  parameter mapping and server-side deep-object parsing have not been verified
-  as complete OpenAPI `deepObject` support
+- `deepObject` supports flat scalar objects and optional inline string-to-string
+  maps with constrained nonempty keys. Map key/value lengths and entry counts
+  are checked even when payload validation is disabled; string lengths require
+  `ext-mbstring`. An empty map emits no query pairs and is indistinguishable
+  from omission. Nullable maps, required maps, and `allowReserved` maps are not
+  supported by this map contract
 - header parameters are sent as request headers and cookie parameters are
   URL-encoded into the `Cookie` header
-- JSON request DTOs are serialized with `toRequestArray()` and sent using the
-  declared JSON media type (`application/json` or a `+json` media type)
+- JSON request DTOs are serialized with `toRequestJsonValue()` and sent using the
+  declared JSON media type (`application/json` or a `+json` media type).
+  Read-only fields are omitted from nested generated DTOs and inherited
+  properties as well as from the top-level DTO
+- JSON serialization preserves empty generated DTOs as objects, including DTOs
+  inside arrays. Untyped inline object values represented as PHP arrays may
+  still lack enough information to distinguish an empty object from an array.
+- JSON request bodies and response arrays support generated enum values,
+  including boolean enums.
 - `text/*` and `application/octet-stream` request bodies use PHP strings
   directly; binary payloads are byte strings, not paths or open resources
 - `multipart/form-data` accepts an object DTO: scalar fields are emitted as
   form fields, scalar arrays as repeated fields, and `format: binary` strings
-  as file parts. File names default to the property name; per-part `contentType`
-  metadata is honored. Null/omitted properties are skipped.
+  as file parts. With native validation and sentinel presence, a non-nullable
+  closed object part with scalar properties is sent as `application/json`.
+  With native validation, open objects whose declared properties are all
+  required non-nullable scalars are supported with either presence mode when
+  they have no composition, subclasses or additional-property schema, and
+  constructor generation and array hydration/serialization are enabled.
+  Their generated DTO exposes undeclared fields in `additionalProperties`
+  (or a numbered suffix if that PHP name is already in use); constructor
+  arguments for extra fields must not repeat declared wire names. When supplying
+  extra JSON objects as PHP values, use `stdClass` to preserve object shape,
+  especially for empty objects. Object fields use JSON parts, not bracketed
+  field names such as `expires_after[anchor]`.
+  File names default to the property name; per-part `contentType`
+  metadata is honored. Null/omitted properties are skipped. Methods with file
+  parts accept an optional final `$multipartFiles` argument keyed by wire field
+  name, for example `['file' => ['filename' => 'audio.wav', 'contentType' => 'audio/wav']]`.
+  An explicitly declared multipart encoding content type cannot be overridden.
+  Existing calls remain valid; custom implementations of generated client
+  interfaces must add the new optional argument.
 - multipart encoding uses in-memory byte strings and a generated boundary, so
   the generated client does not take ownership of caller streams or resources
 - `application/json` and `application/*+json` responses are decoded as JSON;
   media type parameters and casing do not affect selection
 - `text/*` responses and non-JSON binary media types are returned as
   byte-preserving PHP strings without transcoding; they are not streams or files
+- A single wildcard response with a `string`/`binary` schema returns the
+  original bytes even when its actual `Content-Type` is JSON. A concrete
+  content type, when supplied, must match the declared media range.
 - multiple response media types are advertised together and the response
-  `Content-Type` selects JSON versus raw-body decoding. Alternatives must
-  declare the same schema.
+  `Content-Type` selects decoding from the representations declared for that
+  status, not from those declared only for another status. Clients support distinct referenced JSON
+  object models (including arrays of model references), a referenced JSON
+  model paired with an unconstrained text/binary string, and a referenced
+  model paired with an open JSON object (`additionalProperties: true` and no
+  declared properties), and an unconstrained JSON string paired with raw
+  string representations such as ZIP, video or image bytes. Open JSON objects are returned as `stdClass` to
+  preserve the distinction between `{}` and `[]`. Model responses and
+  model-array items must be JSON objects; arrays must be JSON arrays, including
+  when empty. These heterogeneous success
+  alternatives require one body-bearing success status and the response
+  `Content-Type`; typed server responses support the documented subset in the
+  [server quickstart](./quickstart-server.md#3-use-generated-code).
 - if a response omits `Content-Type`, decoding uses that status's declared
   representation when unambiguous; alternatives within the selected response
   require the header
-- a request body declaring multiple media types is rejected with a blocking
-  preflight diagnostic because the generated method has no content-type
-  selector; unsupported representations and multipart encoding options are
-  likewise rejected rather than sent with a misleading header
-- `application/x-www-form-urlencoded`, nested multipart objects, custom file
-  names, and non-`form` multipart styles are not currently generated
+- multiple request media types use an explicit content-type argument when
+  their schemas and encodings are compatible. In particular, matching
+  `application/json` and `multipart/form-data` representations of the same
+  referenced object select the JSON or multipart encoder respectively.
+  Multipart file metadata is invalid for JSON requests. Unsupported
+  combinations and encoding options are rejected by preflight.
+- other nested multipart objects and non-`form` multipart styles are not currently generated
 - array responses are mapped item by item
 - `204`/no-content operations return `void`; if an operation mixes no-content
   and JSON success responses, the method returns `null` for the no-content status
@@ -110,7 +157,7 @@ Shared behavior:
   shapes throw an `UnexpectedValueException` identifying the operation
 - server-sent events remain unsupported until a dedicated incremental API
   defines cancellation, failure and resource-lifetime behavior. Server targets
-  continue to emit JSON and reject non-JSON response contracts during preflight.
+  support the response cases described in the server quickstart.
 - `format: date` / `format: date-time` parameters are typed
   `\DateTimeInterface` and sent as `Y-m-d` / RFC 3339
 
@@ -146,10 +193,23 @@ With `$config->typedErrorResponses = true`, non-2xx responses throw
 per documented status code, such as `NotFoundException` or
 `UnprocessableEntityException` (`Http{code}Exception` for codes without a
 standard reason phrase). The exception exposes `statusCode`, `operationId`,
-`responseBody` and `payload`. When the error response documents a JSON model
+`responseBody`, `headers` and `payload`. When the error response documents a JSON model
 (by exact code, `4XX`/`5XX` range or `default`), `payload` is the hydrated
 model; otherwise it is the decoded JSON value, raw text/binary body, or `null`
-for an empty body.
+for an empty body or invalid JSON. When Content-Type is absent, the client
+attempts JSON decoding; `responseBody` always preserves the original bytes.
+
+For exact 4xx and 5xx statuses, clients also support one JSON and one
+unconstrained text or binary representation with different schemas. Two
+different JSON schemas under distinct JSON media types are supported as well.
+With typed errors, each must reference a generated object model, selected by
+the response Content-Type; an absent or unrecognized media type leaves the
+decoded payload unhydrated. With typed errors disabled, operations declaring
+either kind of alternative throw
+`Exception\ApiException` for non-2xx responses; it retains `responseBody` and
+`headers`, while `payload` is null. Other operations retain their ordinary
+`RuntimeException` behavior. This does not enable alternative success
+representations or streaming responses.
 
 ```php
 try {
@@ -174,8 +234,9 @@ $response->headers;    // header name => string or list<string>
 $response->body;       // the generated Pet model
 ```
 
-Successful no-content variants return an `ApiResponse<...>` with a `null`
-body. Non-2xx responses continue to follow the normal error behavior, including
+Successful no-content variants and explicitly documented bodyless `304 Not
+Modified` responses return an `ApiResponse<...>` with a `null` body. Other
+non-2xx responses continue to follow the normal error behavior, including
 `typedErrorResponses` when enabled.
 
 ## Choosing an HTTP Adapter

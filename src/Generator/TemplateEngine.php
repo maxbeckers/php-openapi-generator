@@ -100,9 +100,31 @@ class TemplateEngine
             return is_array($value) ? $this->exportPhpArray($value) : var_export($value, true);
         }));
 
+        $this->twig->addFilter(new TwigFilter('php_export_inline', fn (mixed $value): string => $this->exportPhpInline($value)));
+
         $this->twig->addFilter(new TwigFilter('php_fqcn', static function (string $className): string {
             return '\\' . ltrim($className, '\\');
         }));
+    }
+
+    private function exportPhpInline(mixed $value): string
+    {
+        if (!is_array($value)) {
+            return match ($value) {
+                null => 'null',
+                true => 'true',
+                false => 'false',
+                default => var_export($value, true),
+            };
+        }
+
+        $list = array_is_list($value);
+        $items = [];
+        foreach ($value as $key => $item) {
+            $items[] = ($list ? '' : $this->exportPhpInline($key) . ' => ') . $this->exportPhpInline($item);
+        }
+
+        return '[' . implode(', ', $items) . ']';
     }
 
     /**

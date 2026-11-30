@@ -69,7 +69,7 @@ abstract class OrdersApiController implements OrdersApiInterface
             body: $body,
         );
 
-        return new JsonResponse($result->toResponseArray(), 201);
+        return new JsonResponse($result->toResponseJsonValue(), 201);
     }
 
     /**

@@ -180,7 +180,7 @@ class SchemaResolver
             return SchemaKind::Object;
         }
 
-        // oneOf / anyOf without discriminator where all members are $refs → object (union type)
+        // Undiscriminated oneOf / anyOf components are generated as object models.
         if (!empty($schema->oneOf) || !empty($schema->anyOf)) {
             $all = array_merge($schema->oneOf, $schema->anyOf);
             $this->visitCompositionMembers($name, $all);

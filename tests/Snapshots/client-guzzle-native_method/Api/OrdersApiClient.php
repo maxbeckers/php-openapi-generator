@@ -176,7 +176,7 @@ final class OrdersApiClient implements OrdersApiClientInterface
         $headers = [];
         $headers['Accept'] = 'application/json';
         $options = [];
-        $options[RequestOptions::JSON] = $body->toRequestArray();
+        $options[RequestOptions::JSON] = $body->toRequestJsonValue();
         $options[RequestOptions::HEADERS] = $headers;
         $options[RequestOptions::HTTP_ERRORS] = false;
         $response = $this->httpClient->request('POST', $url, $options);
@@ -186,8 +186,10 @@ final class OrdersApiClient implements OrdersApiClientInterface
             $statusCode === 201 => 'json',
             default => null,
         };
-        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), (string) $response->getBody(), 'createOrder', $defaultEncoding, ['application/json']);
-        if (!is_array($data)) {
+        $responseBody = (string) $response->getBody();
+        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
             throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
         }
         $result = Order::fromResponseArray($data);

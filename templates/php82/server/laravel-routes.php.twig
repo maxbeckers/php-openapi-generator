@@ -16,9 +16,9 @@ final class {{ group.className }}Routes
     {
 {% for op in group.operations %}
 {% if op.httpMethod == 'query' %}
-        Route::match(['QUERY'], {{ op.path|php_export }}, [$controller, {{ (op.operationId ~ 'Action')|php_export }}]);
+        Route::match(['QUERY'], {{ op.path|php_export }}, [$controller, {{ (op.operationId ~ 'Action')|php_export }}]){% for name, pattern in op.multiSegmentRequirements() %}->where({{ name|php_export }}, {{ pattern|php_export }}){% endfor %};
 {% else %}
-        Route::{{ op.httpMethod }}({{ op.path|php_export }}, [$controller, {{ (op.operationId ~ 'Action')|php_export }}]);
+        Route::{{ op.httpMethod }}({{ op.path|php_export }}, [$controller, {{ (op.operationId ~ 'Action')|php_export }}]){% for name, pattern in op.multiSegmentRequirements() %}->where({{ name|php_export }}, {{ pattern|php_export }}){% endfor %};
 {% endif %}
 {% endfor %}
     }

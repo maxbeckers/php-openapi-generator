@@ -10,5 +10,7 @@ class Response
     /** @var array<string, MediaType>  key = content-type */
     public array $content = [];
     /** @var array<string, mixed> */
+    public array $headers = [];
+    /** @var array<string, mixed> */
     public array $extensions = [];
 }

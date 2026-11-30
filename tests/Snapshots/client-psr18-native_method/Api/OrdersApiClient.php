@@ -182,7 +182,7 @@ final class OrdersApiClient implements OrdersApiClientInterface
         foreach ($headers as $name => $value) {
             $request = $request->withHeader($name, $value);
         }
-        $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR));
+        $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestJsonValue(), JSON_THROW_ON_ERROR));
         $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
         $response = $this->httpClient->sendRequest($request);
         $statusCode = $response->getStatusCode();
@@ -191,8 +191,10 @@ final class OrdersApiClient implements OrdersApiClientInterface
             $statusCode === 201 => 'json',
             default => null,
         };
-        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), (string) $response->getBody(), 'createOrder', $defaultEncoding, ['application/json']);
-        if (!is_array($data)) {
+        $responseBody = (string) $response->getBody();
+        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
             throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
         }
         $result = Order::fromResponseArray($data);

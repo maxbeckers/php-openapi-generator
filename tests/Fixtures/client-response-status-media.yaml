@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Status-specific response media
+  version: 1.0.0
+paths:
+  /document:
+    get:
+      operationId: getDocument
+      tags: [Documents]
+      responses:
+        '200':
+          description: HTML document
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          description: JSON error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /json:
+    get:
+      operationId: getJsonDocument
+      tags: [Documents]
+      responses:
+        '200':
+          description: JSON document
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: Problem document
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    Error:
+      type: object
+      properties:
+        message:
+          type: string

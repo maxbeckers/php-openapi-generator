@@ -25,7 +25,7 @@ public function __construct(
 $url = rtrim($this->baseUrl, '/') . '/pets/' . rawurlencode((string) $petId)
     . ($queryString === '' ? '' : '?' . $queryString);
 $options = [];
-$options[RequestOptions::JSON] = $body->toRequestArray();
+$options[RequestOptions::JSON] = $body->toRequestJsonValue();
 $options[RequestOptions::HTTP_ERRORS] = false;
 
 $response = $this->httpClient->request('PUT', $url, $options);

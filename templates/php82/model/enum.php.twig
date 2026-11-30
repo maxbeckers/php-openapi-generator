@@ -44,7 +44,7 @@ enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
 {% else %}
             return null;
 {% endif %}
-        }
+                }
 {% for case in enumCases %}
         if ($value === {{ case.value ? 'true' : 'false' }}) {
             return self::{{ case.caseName }};
@@ -137,4 +137,24 @@ enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
         return $this->value;
     }
 {% endif %}
+
+    public function toRequestArray(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseArray(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }
+
+    public function toRequestJsonValue(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseJsonValue(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }
 }
