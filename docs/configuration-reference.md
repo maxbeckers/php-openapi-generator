@@ -247,10 +247,16 @@ It is not emitted for model-only generation or when no operations remain.
 - `$config->addPlugin` (enable plugin hook integration)
 - `$config->typedErrorResponses` (client: throw `Exception\ApiException` subclasses per error status, see [Client Generation](./client-generation.md#typed-error-responses))
 - `$config->typedResponses` (client and server: use `ApiResponse` wrappers to preserve successful status, headers, and typed body; servers also support [specific raw error responses](./quickstart-server.md#3-use-generated-code); see [Typed Success Responses](./client-generation.md#typed-success-responses))
+- `$config->jsonResponseMediaTypes` (default: `[]`; exact nonstandard response media types known to contain JSON, for example `['application/vnd.example.object']`)
 - `$config->generateSecuritySchemes` (client: generate `ApiCredentials` and apply security schemes, see [Client Generation](./client-generation.md#authentication))
 - `$config->generateContractTests` (generate offline PHPUnit contract-test scaffolds; see [Contract-test Scaffolds](./contract-testing.md))
 - `$config->contractTestOutputDir` (default: `ContractTests`)
 - `$config->contractTestNamespace` (default: `Generated\\ContractTests`)
+
+JSON response media types are matched case-insensitively without parameters.
+Only configure formats whose wire encoding is known to be JSON. Wildcards,
+parameters and `text/event-stream` are not valid entries. The option affects
+responses, not request-body encoding.
 
 For `x-*` extension usage and custom plugin hooks, see [Extension Plugins](./plugins.md).
 

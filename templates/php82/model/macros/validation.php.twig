@@ -94,12 +94,12 @@
 {% set itemConstraints = itemConstraints|merge(['new Assert\\DivisibleBy(value: ' ~ itemSchema.multipleOf ~ ')']) %}
 {% endif %}
 {% if itemSchema.enum is not null and itemSchema.enum is not empty %}
-{% set itemConstraints = itemConstraints|merge(['new Assert\\Choice(choices: ' ~ (itemSchema.enum|php_export) ~ ')']) %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\Choice(choices: ' ~ (itemSchema.enum|php_export_inline) ~ ')']) %}
 {% endif %}
 {{ indent }}#[Assert\All(constraints: [{{ itemConstraints|join(', ') }}], groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
 {% endif %}
 {% if prop.schema.enum is not null and prop.schema.enum is not empty %}
-{{ indent }}#[Assert\Choice(choices: {{ prop.schema.enum|php_export }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{{ indent }}#[Assert\Choice(choices: {{ prop.schema.enum|php_export_inline }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
 {% endif %}
 {% if isStringType and prop.phpType in ['string', '?string'] and prop.schema.format == 'email' %}
 {{ indent }}#[Assert\Email(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
@@ -118,7 +118,7 @@
 {% endif %}
 {%- endmacro -%}
 
-{%- macro renderNativeValidationChecks(config, prop, indent, direction = 'all') -%}
+{%- macro renderNativeValidationChecks(config, prop, indent, direction = 'all', inheritedNullable = false) -%}
 {% if config.validationStrategy.name == 'NativeMethod' and prop.schema is not null %}
 {% if not ((direction == 'request' and prop.readOnly) or (direction == 'response' and prop.writeOnly)) %}
 {% set isStringType = prop.schema.type == 'string' %}
@@ -126,7 +126,7 @@
 {% set isArrayType = prop.schema.type == 'array' %}
 {% set unionTypes = prop.schema.types|filter(type => type != 'null') %}
 {% set isTypeUnion = unionTypes|length > 1 %}
-{% set isNullableType = prop.phpType starts with '?' or prop.phpType ends with '|null' %}
+{% set isNullableType = prop.phpType starts with '?' or prop.phpType ends with '|null' or inheritedNullable %}
 {% if isTypeUnion %}
 {{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}!(
 {% for type in unionTypes %}

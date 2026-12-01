@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: Inline audio response unions
+  version: 1.0.0
+paths:
+  /transcriptions:
+    post:
+      operationId: createTranscription
+      tags: [Audio]
+      responses:
+        '200':
+          description: A transcription or plain text
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/Text'
+                  - $ref: '#/components/schemas/Detailed'
+            text/plain:
+              schema: {type: string}
+  /translations:
+    post:
+      operationId: createTranslation
+      tags: [Audio]
+      responses:
+        '200':
+          description: A translation or plain text
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Text'
+                  - $ref: '#/components/schemas/Detailed'
+            text/plain:
+              schema: {type: string}
+components:
+  schemas:
+    createTranscription_response_200_application_json:
+      type: object
+      properties:
+        original: {type: string}
+    Text:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string}
+        language: {type: string}
+    Detailed:
+      type: object
+      required: [text, duration]
+      properties:
+        text: {type: string}
+        duration: {type: number}

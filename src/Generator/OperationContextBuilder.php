@@ -27,11 +27,14 @@ use MaxBeckers\OpenApiGenerator\Spec\Schema;
  */
 readonly class OperationContextBuilder
 {
+    private ResponseRepresentationRules $responseRepresentation;
+
     public function __construct(
         private GeneratorConfig $config,
         private NamingStrategy $naming,
         private SchemaResolver $resolver,
     ) {
+        $this->responseRepresentation = new ResponseRepresentationRules($config->jsonResponseMediaTypes);
     }
 
     /**
@@ -105,8 +108,8 @@ readonly class OperationContextBuilder
                     foreach ($op->errorExceptionClasses() as $exceptionClass) {
                         $imports->add($apiNamespace . '\\Exception\\' . $exceptionClass);
                     }
-                    foreach ($op->errorResponses as $errorType) {
-                        if ($errorType !== null) {
+                    foreach ($op->errorResponses as $status => $errorType) {
+                        if ($errorType !== null && ($op->errorMediaModels[$status] ?? []) === []) {
                             $imports->add($errorType);
                         }
                     }
@@ -319,31 +322,70 @@ readonly class OperationContextBuilder
             $operation,
             $components,
         );
+        $clientStatusMediaResponses = $this->config->generationTarget === GenerationTarget::Client
+            && $this->config->generateFromArray
+            && $this->responseRepresentation->supportsStatusSpecificModelStringSuccess($operation, $components)
+            ? array_filter($successMediaResponses)
+            : [];
+        $clientArrayObjectUnionMedia = [];
+        if ($this->config->generationTarget === GenerationTarget::Client && $this->config->generateFromArray) {
+            foreach ($operation->responses as $status => $response) {
+                if (preg_match('/^2[0-9]{2}$/', (string) $status) !== 1) {
+                    continue;
+                }
+                foreach ($response->content as $mediaType => $media) {
+                    if ($media->schema !== null
+                        && $this->responseRepresentation->kind((string) $mediaType) === 'json'
+                        && $this->responseRepresentation->isArrayObjectUnion($media->schema, $components)
+                    ) {
+                        $clientArrayObjectUnionMedia[(int) $status][
+                            $this->responseRepresentation->normalize((string) $mediaType)
+                        ] = true;
+                    }
+                }
+            }
+        }
         $errorMediaModels = [];
         foreach ($operation->responses as $status => $response) {
             if (preg_match('/^[45][0-9]{2}$/', (string) $status) !== 1
-                || !ResponseRepresentation::supportsTypedJsonErrorAlternatives($response, $components)
+                || !$this->responseRepresentation->supportsTypedJsonErrorAlternatives($response, $components)
             ) {
                 continue;
             }
             foreach ($response->content as $mediaType => $media) {
                 if ($media->schema !== null) {
-                    $errorMediaModels[(string) $status][ResponseRepresentation::normalize($mediaType)] =
+                    $errorMediaModels[(string) $status][$this->responseRepresentation->normalize($mediaType)] =
                         $this->schemaToPhpType($media->schema, $components);
                 }
             }
         }
         $serverMediaAlternatives = [];
+        $serverSingleJsonSuccessModels = [];
         if ($httpMethod !== 'head' && $this->config->generateToArray) {
+            foreach ($operation->responses as $status => $response) {
+                if (preg_match('/^2[0-9]{2}$/', (string) $status) === 1
+                    && $this->responseRepresentation->supportsSingleServerJsonModel($response, $components)
+                ) {
+                    $representations = $this->resolveResponseMediaTypes($response, $components);
+                    $type = reset($representations);
+                    if ($type !== false && str_contains($type, '\\')) {
+                        $serverSingleJsonSuccessModels[(int) $status] = $type;
+                    }
+                }
+            }
             foreach ($successMediaResponses as $status => $representations) {
-                if (ResponseRepresentation::supportsServerSuccessAlternatives($operation, (string) $status, $components)) {
+                if ($this->config->generationTarget === GenerationTarget::Server && $this->config->typedResponses
+                    && $this->responseRepresentation->supportsServerSuccessAlternatives($operation, (string) $status, $components)
+                ) {
                     $serverMediaAlternatives[(int) $status] = $representations;
+                    unset($serverSingleJsonSuccessModels[(int) $status]);
                 }
             }
             foreach ($operation->responses as $status => $response) {
-                if (preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
-                    && (ResponseRepresentation::supportsServerJsonErrorAlternatives($response, $components)
-                        || ResponseRepresentation::supportsSingleServerJsonError($response, $components))
+                if ($this->config->generationTarget === GenerationTarget::Server && $this->config->typedResponses
+                    && preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
+                    && ($this->responseRepresentation->supportsServerJsonErrorAlternatives($response, $components)
+                        || $this->responseRepresentation->supportsSingleServerJsonError($response, $components))
                 ) {
                     $serverMediaAlternatives[(int) $status] = $this->resolveResponseMediaTypes($response, $components);
                 }
@@ -370,6 +412,7 @@ readonly class OperationContextBuilder
             successCodes: $successCodes,
             errorCodes: $errorCodes,
             operation: $operation,
+            responseRepresentation: $this->responseRepresentation,
             successResponses: $successResponses,
             returnTypes: $returnTypes,
             returnsNullable: $returnsNullable,
@@ -387,6 +430,9 @@ readonly class OperationContextBuilder
             multipartFilesParameterName: $multipartFilesParameterName,
             successMediaResponses: $successMediaResponses,
             serverMediaAlternatives: $serverMediaAlternatives,
+            serverSingleJsonSuccessModels: $serverSingleJsonSuccessModels,
+            clientStatusMediaResponses: $clientStatusMediaResponses,
+            clientArrayObjectUnionMedia: $clientArrayObjectUnionMedia,
         );
     }
 
@@ -667,7 +713,7 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null}>, array<string, array{type: string, array: bool, required?: bool}>}
+     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null, array?: bool, json?: bool}>, array<string, array{type: string, array: bool, required?: bool}>}
      */
     private function resolveRequestBody(Operation $operation, Components $components): array
     {
@@ -695,7 +741,7 @@ readonly class OperationContextBuilder
         }
 
         if (count($contentTypes) === 2) {
-            $normalized = array_map(static fn (string $value): string => ResponseRepresentation::normalize($value), $contentTypes);
+            $normalized = array_map(fn (string $value): string => $this->responseRepresentation->normalize($value), $contentTypes);
             $jsonIndex = array_search('application/json', $normalized, true);
             $multipartIndex = array_search('multipart/form-data', $normalized, true);
             if ($jsonIndex !== false && $multipartIndex !== false
@@ -720,7 +766,10 @@ readonly class OperationContextBuilder
                 $schema = $target;
             }
             foreach ($schema->properties as $name => $property) {
-                $isBinary = $this->isBinaryRequestSchema($property, $components);
+                $isBinaryChoice = $this->isBinaryFileChoice($property);
+                $isBinaryArray = $property->type === 'array' && $property->items !== null
+                    && $this->isBinaryRequestSchema($property->items, $components);
+                $isBinary = $isBinaryChoice || $isBinaryArray || $this->isBinaryRequestSchema($property, $components);
                 $fieldContentType = $mediaType->encoding[$name]['contentType'] ?? null;
                 $multipartFields[$name] = [
                     'binary' => $isBinary,
@@ -728,6 +777,12 @@ readonly class OperationContextBuilder
                         ? $fieldContentType
                         : null,
                 ];
+                if ($isBinaryArray) {
+                    $multipartFields[$name]['array'] = true;
+                }
+                if ($isBinaryChoice) {
+                    $multipartFields[$name]['binaryChoice'] = true;
+                }
                 $resolvedProperty = $property->ref !== null
                     ? ($components->schemas[$this->extractRefName($property->ref)] ?? $property)
                     : $property;
@@ -778,8 +833,12 @@ readonly class OperationContextBuilder
                         : null;
                     $formFields[$name]['required'] = in_array($name, $schema->required, true)
                         && !$property->readOnly && ($referencedProperty === null || !$referencedProperty->readOnly);
-                    if ($valueType === 'object') {
+                    if ($this->isBinaryFileChoice($property)) {
+                        $formFields[$name]['type'] = 'binary-choice';
+                    } elseif ($valueType === 'object') {
                         $formFields[$name]['type'] = 'json-object';
+                    } elseif ($isArray && $valueSchema !== null && $this->isBinaryRequestSchema($valueSchema, $components)) {
+                        $formFields[$name]['type'] = 'binary-array';
                     }
                 }
             }
@@ -805,6 +864,39 @@ readonly class OperationContextBuilder
         $seen[$refName] = true;
 
         return $this->isBinaryRequestSchema($components->schemas[$refName], $components, $seen);
+    }
+
+    private function isBinaryFileChoice(Schema $schema): bool
+    {
+        if ($schema->ref !== null || $schema->oneOf === [] || $schema->anyOf !== []
+            || $schema->type !== null || $schema->types !== [] || $schema->nullable
+            || count($schema->oneOf) !== 2
+        ) {
+            return false;
+        }
+
+        $hasSingleFile = false;
+        $hasFileList = false;
+        foreach ($schema->oneOf as $branch) {
+            if ($branch->ref !== null || $branch->nullable || $branch->oneOf !== [] || $branch->anyOf !== []) {
+                return false;
+            }
+            if ($branch->type === 'string' && $branch->format === 'binary') {
+                $hasSingleFile = true;
+                continue;
+            }
+            if ($branch->type === 'array' && $branch->items !== null
+                && $branch->items->type === 'string' && $branch->items->format === 'binary'
+                && $branch->minItems === null && !$branch->uniqueItems
+            ) {
+                $hasFileList = true;
+                continue;
+            }
+
+            return false;
+        }
+
+        return $hasSingleFile && $hasFileList;
     }
 
     /**
@@ -931,7 +1023,7 @@ readonly class OperationContextBuilder
             return false;
         }
 
-        return ResponseRepresentation::supportsClientSuccessModelAlternatives($response, $components);
+        return $this->responseRepresentation->supportsClientSuccessModelAlternatives($response, $components);
     }
 
     /**
@@ -942,16 +1034,16 @@ readonly class OperationContextBuilder
         $representations = [];
         foreach ($response->content as $contentType => $mediaType) {
             if ($mediaType->schema !== null) {
-                $type = ResponseRepresentation::isOpenJsonObject($mediaType->schema)
+                $type = $this->responseRepresentation->isOpenJsonObject($mediaType->schema)
                     ? 'object'
                     : $this->schemaToPhpType($mediaType->schema, $components);
-            } elseif (ResponseRepresentation::kind((string) $contentType) !== 'json') {
+            } elseif ($this->responseRepresentation->kind((string) $contentType) !== 'json') {
                 $type = 'string';
             } else {
                 continue;
             }
             if ($type !== 'mixed') {
-                $representations[ResponseRepresentation::normalize((string) $contentType)] = $type;
+                $representations[$this->responseRepresentation->normalize((string) $contentType)] = $type;
             }
         }
 
@@ -966,7 +1058,7 @@ readonly class OperationContextBuilder
 
                 return $type === 'mixed' ? null : $type;
             }
-            if (ResponseRepresentation::kind($contentType) !== 'json') {
+            if ($this->responseRepresentation->kind($contentType) !== 'json') {
                 return 'string';
             }
         }
@@ -977,7 +1069,7 @@ readonly class OperationContextBuilder
     private function resolveJsonResponseType(Response $response, Components $components): ?string
     {
         foreach ($response->content as $contentType => $mediaType) {
-            if ($mediaType->schema !== null && ResponseRepresentation::kind($contentType) === 'json') {
+            if ($mediaType->schema !== null && $this->responseRepresentation->kind($contentType) === 'json') {
                 $type = $this->schemaToPhpType($mediaType->schema, $components);
 
                 return $type === 'mixed' ? null : $type;

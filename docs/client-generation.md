@@ -94,8 +94,8 @@ Shared behavior:
   form fields, scalar arrays as repeated fields, and `format: binary` strings
   as file parts. With native validation and sentinel presence, a non-nullable
   closed object part with scalar properties is sent as `application/json`.
-  With native validation, open objects whose declared properties are all
-  required non-nullable scalars are supported with either presence mode when
+  Open objects whose declared properties are all
+  required non-nullable scalars are supported with either compatible presence mode when
   they have no composition, subclasses or additional-property schema, and
   constructor generation and array hydration/serialization are enabled.
   Their generated DTO exposes undeclared fields in `additionalProperties`
@@ -103,7 +103,9 @@ Shared behavior:
   arguments for extra fields must not repeat declared wire names. When supplying
   extra JSON objects as PHP values, use `stdClass` to preserve object shape,
   especially for empty objects. Object fields use JSON parts, not bracketed
-  field names such as `expires_after[anchor]`.
+  field names such as `expires_after[anchor]`. Schema constraints beyond
+  required/non-null properties require a compatible request validation strategy.
+  Symfony constraints cannot be combined with sentinel presence.
   File names default to the property name; per-part `contentType`
   metadata is honored. Null/omitted properties are skipped. Methods with file
   parts accept an optional final `$multipartFiles` argument keyed by wire field
@@ -111,10 +113,20 @@ Shared behavior:
   An explicitly declared multipart encoding content type cannot be overridden.
   Existing calls remain valid; custom implementations of generated client
   interfaces must add the new optional argument.
+- Binary file arrays are available only for inline, non-nullable array fields
+  with `minItems` of at least one and `x-php-multipart-array: bracketed`.
+  This opt-in uses repeated `field[]` part names for PHP upload parsing, rather
+  than the standard repeated `field` names; use it only when the peer expects
+  that convention. Field names must be PHP-safe identifiers. Empty arrays
+  cannot be represented. For per-file metadata, pass a list in the same order,
+  for example `['files' => [['filename' => 'a.bin'], ['filename' => 'b.bin']]]`.
+  Enable request validation to enforce additional schema constraints.
 - multipart encoding uses in-memory byte strings and a generated boundary, so
   the generated client does not take ownership of caller streams or resources
-- `application/json` and `application/*+json` responses are decoded as JSON;
-  media type parameters and casing do not affect selection
+- `application/json` and media types with the `+json` structured suffix are
+  decoded as JSON. For other known JSON formats, list exact media types in
+  `$config->jsonResponseMediaTypes`. Parameters and casing do not affect
+  selection; unconfigured vendor formats are not assumed to be JSON.
 - `text/*` responses and non-JSON binary media types are returned as
   byte-preserving PHP strings without transcoding; they are not streams or files
 - A single wildcard response with a `string`/`binary` schema returns the
@@ -122,20 +134,32 @@ Shared behavior:
   content type, when supplied, must match the declared media range.
 - multiple response media types are advertised together and the response
   `Content-Type` selects decoding from the representations declared for that
-  status, not from those declared only for another status. Clients support distinct referenced JSON
-  object models (including arrays of model references), a referenced JSON
-  model paired with an unconstrained text/binary string, and a referenced
+  status, not from those declared only for another status. Supported client
+  alternatives include distinct referenced JSON object models (including
+  arrays of model references), a referenced JSON model paired with an
+  unconstrained text/binary string, a referenced component or inline
+  `oneOf`/`anyOf` of object model references paired with an unconstrained
+  text/binary string, a referenced
   model paired with an open JSON object (`additionalProperties: true` and no
   declared properties), and an unconstrained JSON string paired with raw
   string representations such as ZIP, video or image bytes. Open JSON objects are returned as `stdClass` to
   preserve the distinction between `{}` and `[]`. Model responses and
   model-array items must be JSON objects; arrays must be JSON arrays, including
-  when empty. These heterogeneous success
-  alternatives require one body-bearing success status and the response
-  `Content-Type`; typed server responses support the documented subset in the
+  when empty. Model-based heterogeneous success alternatives require one
+  body-bearing success status. Multiple body-bearing success statuses can each
+  offer one or more unconstrained string representations, with any combination
+  of JSON, text and binary media types. Different encodings require the response
+  `Content-Type`. Multiple success statuses may also combine a single
+  non-nullable referenced JSON object model on each model status with
+  unconstrained string representations on other statuses. Model hydration
+  must be enabled; representation selection requires a content type when a
+  status offers more than one type. Typed server responses support the documented subset in the
   [server quickstart](./quickstart-server.md#3-use-generated-code).
+- multiple concrete raw text and binary representations with unconstrained
+  string schemas return unchanged bytes, even when their schemas differ.
+  Mixed text and binary representations require a response `Content-Type`.
 - if a response omits `Content-Type`, decoding uses that status's declared
-  representation when unambiguous; alternatives within the selected response
+  encoding when unambiguous; alternatives requiring representation selection
   require the header
 - multiple request media types use an explicit content-type argument when
   their schemas and encodings are compatible. In particular, matching

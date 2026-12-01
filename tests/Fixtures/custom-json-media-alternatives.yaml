@@ -1,0 +1,31 @@
+openapi: 3.1.0
+info:
+  title: GitHub object media alternatives
+  version: 1.0.0
+paths:
+  /content:
+    get:
+      operationId: getContent
+      tags: [Content]
+      responses:
+        '200':
+          description: Content in either representation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentFile'
+            application/vnd.example.object:
+              schema:
+                $ref: '#/components/schemas/ContentTree'
+components:
+  schemas:
+    ContentFile:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+    ContentTree:
+      type: object
+      required: [sha]
+      properties:
+        sha: {type: string}

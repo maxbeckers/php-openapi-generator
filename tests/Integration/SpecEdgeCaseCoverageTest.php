@@ -405,6 +405,9 @@ final class SpecEdgeCaseCoverageTest extends TestCase
             $instance = $class::fromArray($payload);
             self::assertSame($payload, $instance->toArray());
             self::assertNotSame($instance->items[0]::class, $instance->items[1]::class);
+            $sparse = $class::fromArray(['items' => [4 => $payload['items'][0], 9 => $payload['items'][1]]]);
+            self::assertSame($payload, $sparse->toArray());
+            self::assertTrue(array_is_list($sparse->items));
         }
     }
 

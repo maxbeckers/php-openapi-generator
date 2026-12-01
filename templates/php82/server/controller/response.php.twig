@@ -1,7 +1,7 @@
 {% if config.typedResponses %}
 {% if op.serverBodylessErrorCodes() is not empty %}
         if (in_array($result->statusCode, [{{ op.serverBodylessErrorCodes()|join(', ') }}], true)) {
-            if ($result->body !== null) {
+            if (self::hasResponseBody($result->body)) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
 
@@ -13,7 +13,8 @@
 {% endif %}
 {% if op.serverErrorMediaAlternatives() is not empty %}
         $errorMediaAlternatives = {{ op.serverErrorMediaAlternatives()|php_export_inline|raw }};
-        if (isset($errorMediaAlternatives[$result->statusCode])) {
+        $errorAlternative = $this->responseAlternativesForStatus($errorMediaAlternatives, $result->statusCode);
+        if ($errorAlternative !== null) {
             $mediaType = null;
             foreach ($result->headers as $name => $value) {
                 if (!is_string($name)) {
@@ -21,13 +22,13 @@
                 }
                 if (strtolower($name) === 'content-type') {
                     $values = is_array($value) ? $value : [$value];
-                    if ($mediaType !== null || !array_is_list($values) || count($values) !== 1 || !is_string($values[0])) {
+                    if ($mediaType !== null || !array_is_list($values) || count($values) !== 1) {
                         throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid Content-Type.');
                     }
                     $mediaType = strtolower(trim(explode(';', $values[0], 2)[0]));
                 }
             }
-            $alternative = $errorMediaAlternatives[$result->statusCode];
+            $alternative = $errorAlternative;
             if ($mediaType === $alternative['raw']) {
                 if (!is_string($result->body)) {
                     throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a non-string raw error body.');
@@ -67,14 +68,15 @@
 {% endif %}
 {% if op.serverRawErrorContentTypes() is not empty %}
         $rawErrorTypes = {{ op.serverRawErrorContentTypes()|php_export_inline|raw }};
-        if (isset($rawErrorTypes[$result->statusCode])) {
+        $rawErrorType = self::contentTypeForStatus($rawErrorTypes, $result->statusCode);
+        if ($rawErrorType !== null) {
             $rawBody = $this->rawResponseBody($result->body);
             $headers = $result->headers;
             $hasContentType = false;
             foreach ($headers as $name => $value) {
                 if (strtolower($name) === 'content-type') {
                     $values = is_array($value) ? $value : [$value];
-                    if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== strtolower(trim(explode(';', $rawErrorTypes[$result->statusCode], 2)[0]))) {
+                    if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== strtolower(trim(explode(';', $rawErrorType, 2)[0]))) {
                         throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
                     }
                     $hasContentType = true;
@@ -82,14 +84,14 @@
                     $headers['Content-Type'] = $value;
                 }
             }
-            $headers['Content-Type'] ??= $rawErrorTypes[$result->statusCode];
+            $headers['Content-Type'] ??= $rawErrorType;
 
             return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($rawBody, $result->statusCode, $headers);
         }
 {% endif %}
 {% if op.hasEmptyNotModifiedResponse() %}
         if ($result->statusCode === 304) {
-            if ($result->body !== null) {
+            if (self::hasResponseBody($result->body)) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
 
@@ -110,12 +112,15 @@
         }
 {% if op.emptySuccessCodes() is not empty %}
         if (in_array($result->statusCode, [{{ op.emptySuccessCodes()|join(', ') }}], true)) {
-            if ($result->body !== null) {
+            if (self::hasResponseBody($result->body)) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
 
             return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}('', $result->statusCode, $result->headers);
         }
+{% endif %}
+{% if op.serverSingleJsonSuccessModels is not empty %}
+{% include 'server/single-json-success-models.php.twig' %}
 {% endif %}
 {% if op.returnType != 'void' and not op.returnsNullable %}
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
@@ -167,6 +172,9 @@
 
         return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($rawBody, $result->statusCode, $headers);
 {% else %}
+{% if op.serverJsonSuccessContentTypes() is not empty %}
+{% include 'server/json-response-headers.php.twig' %}
+{% endif %}
         $normalize = static function (mixed $item) use (&$normalize): mixed {
             if ($item instanceof \BackedEnum) {
                 return $item->value;
@@ -187,7 +195,7 @@
             return $item;
         };
 
-        return new {{ jsonResponse }}($normalize($result->body), $result->statusCode, $result->headers);
+        return new {{ jsonResponse }}($normalize($result->body), $result->statusCode, {% if op.serverJsonSuccessContentTypes() is not empty %}$headers{% else %}$result->headers{% endif %});
 {% endif %}
 {% else %}
 {% if op.returnType == 'void' %}
@@ -210,24 +218,27 @@
 {% elseif config.validationStrategy.name == 'LaravelValidation' and config.validateServerResponse and config.frameworkTarget.value == 'laravel' %}
         $this->validateLaravelResponsePayload($result);
 {% endif %}
+{% if op.serverJsonSuccessContentTypes() is not empty %}
+        $jsonContentTypes = {{ op.serverJsonSuccessContentTypes()|php_export_inline|raw }};
+{% endif %}
 {% if op.serverRawSuccessContentType(config.typedResponses) is not null %}
 
         return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($result, {{ op.primarySuccessCode() }}, ['Content-Type' => {{ op.serverRawSuccessContentType(config.typedResponses)|php_export|raw }}]);
 {% elseif op.returnsArray and '\\' not in op.returnType %}
 
-        return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }});
+        return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% elseif op.returnsArray %}
 
-        return new {{ jsonResponse }}(array_map(self::serializeResponseItem(...), $result), {{ op.primarySuccessCode() }});
+        return new {{ jsonResponse }}(array_map(self::serializeResponseItem(...), $result), {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% elseif op.returnType == 'mixed' %}
 
-        return new {{ jsonResponse }}(is_object($result) && method_exists($result, 'toResponseJsonValue') ? $result->toResponseJsonValue() : (is_object($result) && method_exists($result, 'toResponseArray') ? $result->toResponseArray() : $result), {{ op.primarySuccessCode() }});
+        return new {{ jsonResponse }}(is_object($result) && method_exists($result, 'toResponseJsonValue') ? $result->toResponseJsonValue() : (is_object($result) && method_exists($result, 'toResponseArray') ? $result->toResponseArray() : $result), {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% elseif op.returnsEnum %}
 
-        return new {{ jsonResponse }}($result->toArray(), {{ op.primarySuccessCode() }});
+        return new {{ jsonResponse }}($result->toArray(), {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% elseif not op.returnsModel() %}
 
-        return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }});
+        return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% elseif op.returnTypes|length > 1 %}
         $statusCode = match (true) {
 {% for type, code in op.successCodesByType() %}
@@ -235,10 +246,10 @@
 {% endfor %}
         };
 
-        return new {{ jsonResponse }}($result->toResponseJsonValue(), $statusCode);
+        return new {{ jsonResponse }}($result->toResponseJsonValue(), $statusCode{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, $statusCode){% endif %});
 {% else %}
 
-        return new {{ jsonResponse }}($result->toResponseJsonValue(), {{ op.primarySuccessCode() }});
+        return new {{ jsonResponse }}($result->toResponseJsonValue(), {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% endif %}
 {% endif %}
 {% endif %}

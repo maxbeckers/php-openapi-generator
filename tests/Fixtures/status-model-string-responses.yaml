@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Status-specific model and string responses
+  version: 1.0.0
+paths:
+  /records:
+    get:
+      operationId: getRecord
+      tags: [Records]
+      responses:
+        '200':
+          description: A record
+          content:
+            application/vnd.example+json:
+              schema: {$ref: '#/components/schemas/Record'}
+        '201':
+          description: Text or JSON string
+          content:
+            application/json:
+              schema: {type: string}
+            text/plain:
+              schema: {type: string}
+        '202':
+          description: Raw bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '203':
+          description: Another model
+          content:
+            application/vnd.example+json:
+              schema: {$ref: '#/components/schemas/Snapshot'}
+        '204':
+          description: No content
+components:
+  schemas:
+    Record:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string, pattern: '^[a-z]{2,}$'}
+    Snapshot:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}

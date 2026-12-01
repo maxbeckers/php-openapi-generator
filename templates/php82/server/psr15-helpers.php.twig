@@ -39,6 +39,8 @@
 {% endif %}
 {% if hasObjectQueryParams %}
     /**
+     * @param list<string> $fieldNames
+     *
      * @return array<array-key, string>|null
      */
     private function queryObjectValues(ServerRequestInterface $request, string $name, bool $strictMap = false, string $style = 'deepObject', array $fieldNames = [], bool $nullableLiteral = false): array|null
@@ -308,6 +310,31 @@
         }
         $this->assertContentType($request, 'multipart/form-data');
 
+        foreach ($metadata as $name => $field) {
+            if ($field['type'] === 'binary-choice' && array_key_exists($name, $data)) {
+                $files = is_array($data[$name]) ? $data[$name] : [$data[$name]];
+                if (is_array($data[$name]) && !array_is_list($data[$name])) {
+                    throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a list.', $name));
+                }
+                foreach ($files as $file) {
+                    if (!$file instanceof UploadedFileInterface) {
+                        throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                    }
+                }
+                continue;
+            }
+            if ($field['type'] !== 'binary-array' || !array_key_exists($name, $data)) {
+                continue;
+            }
+            if (!is_array($data[$name]) || !array_is_list($data[$name]) || $data[$name] === []) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $name));
+            }
+            foreach ($data[$name] as $file) {
+                if (!$file instanceof UploadedFileInterface) {
+                    throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                }
+            }
+        }
         $data = $this->normalizeUploads($data);
         foreach ($metadata as $name => $field) {
             if ($field['type'] === 'json-object' && array_key_exists($name, $data)) {
@@ -325,7 +352,7 @@
                 $data[$name] = get_object_vars($value);
                 continue;
             }
-            if ($field['type'] === 'string' || !array_key_exists($name, $data)) {
+            if (in_array($field['type'], ['string', 'binary-array', 'binary-choice'], true) || !array_key_exists($name, $data)) {
                 continue;
             }
             if ($field['array'] && is_array($data[$name])) {
@@ -465,7 +492,7 @@
 {% endif %}
 {% if hasEnumBodies %}
     /**
-     * @template T of \BackedEnum
+     * @template T of \UnitEnum
      * @param  T|null $value
      * @return T
      */
@@ -480,10 +507,10 @@
 
 {% endif %}
 {% if hasParams or hasRequestBodies or hasJsonResponsePayloads or hasErrorMediaAlternatives %}
-{% if config.typedResponses %}
+{% if config.typedResponses or hasJsonSuccessContentTypes %}
     /** @param array<string, string|list<string>> $headers */
 {% endif %}
-    private function jsonResponse(mixed $value, int $status{% if config.typedResponses %}, array $headers = []{% if hasErrorMediaAlternatives %}, bool $objectRoot = false{% endif %}{% endif %}): ResponseInterface
+    private function jsonResponse(mixed $value, int $status{% if config.typedResponses or hasJsonSuccessContentTypes %}, array $headers = []{% if hasErrorMediaAlternatives %}, bool $objectRoot = false{% endif %}{% endif %}): ResponseInterface
     {
         $normalize = static function (mixed $item) use (&$normalize): mixed {
             if ($item instanceof \BackedEnum) {
@@ -502,7 +529,7 @@
             return $item;
         };
         $response = $this->responseFactory->createResponse($status)->withHeader('Content-Type', 'application/json');
-{% if config.typedResponses %}
+{% if config.typedResponses or hasJsonSuccessContentTypes %}
         foreach ($headers as $name => $headerValue) {
             $response = $response->withHeader($name, $headerValue);
         }

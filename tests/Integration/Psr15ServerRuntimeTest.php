@@ -13,6 +13,7 @@ use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class Psr15ServerRuntimeTest extends TestCase
@@ -21,6 +22,12 @@ final class Psr15ServerRuntimeTest extends TestCase
 
     private ?\Closure $autoloader = null;
     private string $namespace;
+
+    public static function multipartObjectValidationStrategies(): iterable
+    {
+        yield 'none' => [ValidationStrategy::None];
+        yield 'symfony' => [ValidationStrategy::SymfonyConstraints];
+    }
 
     protected function setUp(): void
     {
@@ -170,7 +177,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             ->willReturn(
                 new $apiResponse(201, $widget::fromArray(['id' => 'w1', 'name' => 'Widget']), [
                     'X-Variant' => 'created',
-                    'Content-Type' => 'application/vnd.widget+json',
+                    'Content-Type' => 'application/json; charset=utf-8',
                 ]),
                 new $apiResponse(204, null, ['X-Empty' => 'yes']),
             );
@@ -178,7 +185,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         $created = $router->handle(new ServerRequest('GET', '/widgets/w1'));
         self::assertSame(201, $created->getStatusCode());
         self::assertSame('created', $created->getHeaderLine('X-Variant'));
-        self::assertSame('application/vnd.widget+json', $created->getHeaderLine('Content-Type'));
+        self::assertSame('application/json; charset=utf-8', $created->getHeaderLine('Content-Type'));
         self::assertSame(['id' => 'w1', 'name' => 'Widget'], json_decode((string) $created->getBody(), true));
 
         $empty = $router->handle(new ServerRequest('GET', '/widgets/w1'));
@@ -265,7 +272,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         [$router, $markdown] = $this->router(fixture: 'github-markdown-typed.yaml', group: 'Markdown', typedResponses: true);
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $markdown->expects(self::exactly(3))->method('renderRaw')->willReturnOnConsecutiveCalls(
-            new $responseClass(200, '<p>Hello</p>', ['X-CommonMarker-Version' => '1']),
+            new $responseClass(200, '<p>Hello</p>', ['Content-Length' => '12', 'X-CommonMarker-Version' => '1']),
             new $responseClass(304, null, ['ETag' => '"abc"']),
             new $responseClass(304, 'invalid'),
         );
@@ -273,6 +280,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         $response = $router->handle($request);
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('<p>Hello</p>', (string) $response->getBody());
+        self::assertSame('12', $response->getHeaderLine('Content-Length'));
         self::assertSame('1', $response->getHeaderLine('X-CommonMarker-Version'));
         $response = $router->handle($request);
         self::assertSame(304, $response->getStatusCode());
@@ -280,6 +288,18 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame('"abc"', $response->getHeaderLine('ETag'));
         $this->expectException(\UnexpectedValueException::class);
         $router->handle($request);
+    }
+
+    public function testGitHubMarkdownTypedResponseRejectsWrongMediaType(): void
+    {
+        [$router, $markdown] = $this->router(fixture: 'github-markdown-typed.yaml', group: 'Markdown', typedResponses: true);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $markdown->expects(self::once())->method('renderRaw')->willReturn(
+            new $responseClass(200, '<p>Hello</p>', ['Content-Type' => 'application/json']),
+        );
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('incompatible Content-Type');
+        $router->handle(new ServerRequest('POST', '/markdown/raw', ['Content-Type' => 'text/plain'], 'Hello'));
     }
 
     public function testRawServerResponsesPreserveTextAndBinaryBytes(): void
@@ -394,8 +414,20 @@ final class Psr15ServerRuntimeTest extends TestCase
         $api->method('getCommit')->willReturnOnConsecutiveCalls(
             new $responseClass(200, $commit::fromArray(['id' => 'ab']), ['Content-Type' => 'application/json']),
             new $responseClass(200, "diff\x00\xFF", ['Content-Type' => 'application/vnd.github.diff']),
+            new $responseClass(200, 'patch', ['Content-Type' => 'application/vnd.github.patch']),
+            new $responseClass(200, 'abc123', ['Content-Type' => 'application/vnd.github.sha']),
             new $responseClass(200, 'bytes'),
             new $responseClass(200, $commit::fromArray(['id' => 'x']), ['Content-Type' => 'application/json']),
+        );
+        $comparison = $this->namespace . '\\Model\\Comparison';
+        $api->method('getCompare')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, $comparison::fromArray(['total_commits' => 3]), ['Content-Type' => 'application/json']),
+            new $responseClass(200, "diff\x00\xFF", ['Content-Type' => 'application/vnd.github.diff']),
+            new $responseClass(200, 'patch', ['Content-Type' => 'application/vnd.github.patch']),
+            new $responseClass(200, 42, ['Content-Type' => 'application/vnd.github.diff']),
+            new $responseClass(200, $comparison::fromArray(['total_commits' => 3]), ['Content-Type' => 'application/vnd.github.patch']),
+            new $responseClass(200, 42, ['Content-Type' => 'application/vnd.github.diff']),
+            new $responseClass(200, $comparison::fromArray(['total_commits' => 3]), ['Content-Type' => 'application/vnd.github.patch']),
         );
         $api->method('download')->willReturnOnConsecutiveCalls(
             new $responseClass(200, 'quoted "value"', ['Content-Type' => 'application/json']),
@@ -403,10 +435,19 @@ final class Psr15ServerRuntimeTest extends TestCase
             new $responseClass(204, null),
         );
         $api->method('getStars')->willReturnOnConsecutiveCalls(
-            new $responseClass(200, [$star::fromArray([])], ['Content-Type' => 'application/vnd.github.v3.star+json']),
+            new $responseClass(200, [$star::fromArray([])], ['Content-Type' => 'application/vnd.github.v3.star+json', 'Link' => '<https://api.example.test/stars?page=2>; rel="next"']),
+            new $responseClass(200, [$commit::fromArray(['id' => 'ab'])], ['Content-Type' => 'application/json', 'Link' => '<https://api.example.test/stars?page=2>; rel="next"']),
             new $responseClass(200, [$commit::fromArray(['id' => 'ab'])], ['Content-Type' => 'application/vnd.github.v3.star+json']),
+            new $responseClass(304, null, ['Link' => '<https://api.example.test/stars?page=1>; rel="last"']),
+            new $responseClass(401, ($this->namespace . '\\Model\\BasicError')::fromArray(['message' => 'denied']), ['Content-Type' => 'application/json']),
+            new $responseClass(403, ($this->namespace . '\\Model\\BasicError')::fromArray(['message' => 'denied']), ['Content-Type' => 'application/json']),
         );
-        $api->method('getAnalysis')->willReturn(new $responseClass(200, (object) [], ['Content-Type' => 'application/sarif+json']));
+        $api->method('getAnalysis')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, (object) [], ['Content-Type' => 'application/sarif+json']),
+            new $responseClass(200, $commit::fromArray(['id' => 'ab']), ['Content-Type' => 'application/json']),
+            new $responseClass(200, [], ['Content-Type' => 'application/sarif+json']),
+            new $responseClass(200, [], ['Content-Type' => 'application/json']),
+        );
         $api->method('getError')->willReturnOnConsecutiveCalls(
             new $responseClass(400, $commit::fromArray(['id' => 'ab']), ['Content-Type' => 'application/json']),
             new $responseClass(400, $star::fromArray([]), ['Content-Type' => 'application/problem+json']),
@@ -418,10 +459,17 @@ final class Psr15ServerRuntimeTest extends TestCase
         foreach ([
             ['/commit', '{"id":"ab"}', 'application/json'],
             ['/commit', "diff\x00\xFF", 'application/vnd.github.diff'],
+            ['/commit', 'patch', 'application/vnd.github.patch'],
+            ['/commit', 'abc123', 'application/vnd.github.sha'],
+            ['/compare', '{"total_commits":3}', 'application/json'],
+            ['/compare', "diff\x00\xFF", 'application/vnd.github.diff'],
+            ['/compare', 'patch', 'application/vnd.github.patch'],
             ['/download', '"quoted \\"value\\""', 'application/json'],
             ['/download', "PK\x00\xFF", 'application/zip'],
             ['/stars', '[{}]', 'application/vnd.github.v3.star+json'],
+            ['/stars', '[{"id":"ab"}]', 'application/json'],
             ['/analysis', '{}', 'application/sarif+json'],
+            ['/analysis', '{"id":"ab"}', 'application/json'],
             ['/error', '{"id":"ab"}', 'application/json'],
             ['/error', '{}', 'application/problem+json'],
             ['/error', '{"name":"missing"}', 'application/problem+json'],
@@ -429,6 +477,9 @@ final class Psr15ServerRuntimeTest extends TestCase
             $response = $router->handle(new ServerRequest('GET', $path));
             self::assertSame($body, (string) $response->getBody());
             self::assertSame($type, $response->getHeaderLine('Content-Type'));
+            if ($path === '/stars') {
+                self::assertSame('<https://api.example.test/stars?page=2>; rel="next"', $response->getHeaderLine('Link'));
+            }
         }
         $response = $router->handle(new ServerRequest('GET', '/error'));
         self::assertSame(429, $response->getStatusCode());
@@ -441,16 +492,529 @@ final class Psr15ServerRuntimeTest extends TestCase
             self::assertStringContainsString('without content', $exception->getMessage());
         }
         self::assertSame(204, $router->handle(new ServerRequest('GET', '/download'))->getStatusCode());
-        foreach (['/commit', '/stars', '/error'] as $path) {
+        foreach (['/commit', '/compare', '/compare', '/stars', '/analysis', '/analysis', '/error'] as $path) {
             try {
                 $router->handle(new ServerRequest('GET', $path));
-                self::fail('Incompatible response alternative was accepted.');
+                self::fail(sprintf('Incompatible response alternative was accepted for %s.', $path));
+            } catch (\UnexpectedValueException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        $response = $router->handle(new ServerRequest('GET', '/stars'));
+        self::assertSame(304, $response->getStatusCode());
+        self::assertSame('<https://api.example.test/stars?page=1>; rel="last"', $response->getHeaderLine('Link'));
+        foreach ([401, 403] as $status) {
+            $response = $router->handle(new ServerRequest('GET', '/stars'));
+            self::assertSame($status, $response->getStatusCode());
+            self::assertSame('{"message":"denied"}', (string) $response->getBody());
+        }
+        $this->expectException(\InvalidArgumentException::class);
+        $router->handle(new ServerRequest('GET', '/commit'));
+    }
+
+    public function testTypedScimErrorAlternativesSelectModelsAndPreserveHeaders(): void
+    {
+        [$router, $api] = $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'github-json-error-alternatives.yaml',
+            group: 'Resources',
+            typedResponses: true,
+        );
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $basicError = $this->namespace . '\\Model\\BasicError';
+        $scimError = $this->namespace . '\\Model\\ScimError';
+        $api->method('getReversed')->willReturnOnConsecutiveCalls(
+            new $responseClass(400, $basicError::fromArray(['message' => 'bad']), [
+                'Content-Type' => 'application/json',
+                'X-Trace' => 'scim-error',
+            ]),
+            new $responseClass(400, $scimError::fromArray(['detail' => 'invalid']), [
+                'Content-Type' => 'application/scim+json',
+                'X-Trace' => 'scim-error',
+            ]),
+            new $responseClass(400, $basicError::fromArray(['message' => 'bad']), ['Content-Type' => 'application/scim+json']),
+            new $responseClass(400, $scimError::fromArray(['detail' => 'invalid']), ['Content-Type' => 'application/json']),
+            new $responseClass(400, $basicError::fromArray(['message' => 'bad']), ['Content-Type' => 'text/plain']),
+            new $responseClass(400, $basicError::fromArray(['message' => 'bad'])),
+        );
+
+        foreach ([
+            ['{"message":"bad"}', 'application/json'],
+            ['{"detail":"invalid"}', 'application/scim+json'],
+        ] as [$expected, $contentType]) {
+            $response = $router->handle(new ServerRequest('GET', '/reversed'));
+            self::assertSame(400, $response->getStatusCode());
+            self::assertSame($expected, (string) $response->getBody());
+            self::assertSame($contentType, $response->getHeaderLine('Content-Type'));
+            self::assertSame('scim-error', $response->getHeaderLine('X-Trace'));
+        }
+
+        foreach (['SCIM model under JSON media', 'JSON model under SCIM media', 'wrong media', 'missing media'] as $case) {
+            try {
+                $router->handle(new ServerRequest('GET', '/reversed'));
+                self::fail('Accepted ' . $case . '.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testTypedServerSerializesHeterogeneousArrayObjectResponseUnion(): void
+    {
+        [$router, $api] = $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'heterogeneous-array-object-response.yaml',
+            group: 'Content',
+            typedResponses: true,
+            jsonResponseMediaTypes: ['application/vnd.example.object'],
+        );
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $unionClass = $this->namespace . '\\Model\\GetContentResponse200ApplicationJson';
+        $treeClass = $this->namespace . '\\Model\\ContentTree';
+        $api->method('getContent')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, $unionClass::fromResponseArray([]), ['Content-Type' => 'application/json', 'X-Trace' => 'contents']),
+            new $responseClass(200, $unionClass::fromResponseArray([['name' => 'README.md']]), ['Content-Type' => 'application/json', 'X-Trace' => 'contents']),
+            new $responseClass(200, $unionClass::fromResponseArray([['name' => 'README.md', 'metadata' => ['empty' => (object) [], 'list' => []], 'tags' => []]]), ['Content-Type' => 'application/json', 'X-Trace' => 'contents']),
+            new $responseClass(200, $unionClass::fromResponseArray(['type' => 'file', 'name' => 'README.md']), ['Content-Type' => 'application/json', 'X-Trace' => 'contents']),
+            new $responseClass(200, $unionClass::fromResponseArray(['type' => 'symlink', 'target' => 'README.md']), ['Content-Type' => 'application/json', 'X-Trace' => 'contents']),
+            new $responseClass(200, $unionClass::fromResponseArray(['type' => 'submodule', 'name' => 'repo', 'sha' => 'abc']), ['Content-Type' => 'application/json', 'X-Trace' => 'contents']),
+            new $responseClass(200, $treeClass::fromArray(['sha' => 'tree']), ['Content-Type' => 'application/vnd.example.object', 'X-Trace' => 'contents']),
+            new $responseClass(200, $unionClass::fromResponseArray([]), ['Content-Type' => 'application/xml']),
+            new $responseClass(200, $unionClass::fromResponseArray([]), []),
+            new $responseClass(200, new $unionClass([['name' => 'README.md', 'unexpected' => true]], []), ['Content-Type' => 'application/json']),
+        );
+
+        foreach ([
+            ['[]', 'application/json'],
+            ['[{"name":"README.md"}]', 'application/json'],
+            ['[{"name":"README.md","metadata":{"empty":{},"list":[]},"tags":[]}]', 'application/json'],
+            ['{"type":"file","name":"README.md"}', 'application/json'],
+            ['{"type":"symlink","target":"README.md"}', 'application/json'],
+            ['{"type":"submodule","name":"repo","sha":"abc"}', 'application/json'],
+            ['{"sha":"tree"}', 'application/vnd.example.object'],
+        ] as [$body, $contentType]) {
+            $response = $router->handle(new ServerRequest('GET', '/content'));
+            self::assertSame($body, (string) $response->getBody());
+            self::assertSame($contentType, $response->getHeaderLine('Content-Type'));
+            self::assertSame('contents', $response->getHeaderLine('X-Trace'));
+        }
+
+        foreach (['incorrect', 'missing'] as $mediaTypeFailure) {
+            try {
+                $router->handle(new ServerRequest('GET', '/content'));
+                self::fail('The ' . $mediaTypeFailure . ' response media type was accepted.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+
+        try {
+            $router->handle(new ServerRequest('GET', '/content'));
+            self::fail('The typed server accepted a response union with an invalid branch.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertNotSame('', $exception->getMessage());
+        }
+    }
+
+    public function testPsr15ServerRejectsAmbiguousOneOfResponse(): void
+    {
+        $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'ambiguous-oneof-response.yaml',
+            group: 'Ambiguous',
+            typedResponses: true,
+        );
+        $unionClass = $this->namespace . '\\Model\\AmbiguousResponse';
+
+        foreach ([['unknown' => 'value'], ['first' => 'one', 'second' => 'two']] as $body) {
+            try {
+                $unionClass::fromResponseArray($body);
+                self::fail('A response matching zero or multiple oneOf branches was accepted.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('oneOf', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testCustomJsonVendorMediaTypeIsPreservedByTypedPsr15Server(): void
+    {
+        [$router, $api] = $this->router(fixture: 'custom-json-response.yaml', group: 'Tree', typedResponses: true, jsonResponseMediaTypes: ['application/vnd.example.object']);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $treeClass = $this->namespace . '\\Model\\ContentTree';
+        $problemClass = $this->namespace . '\\Model\\Problem';
+        $api->method('getTree')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, $treeClass::fromArray(['sha' => 'tree-sha', 'tree' => [['path' => 'README.md']]]), ['X-Test' => 'yes']),
+            new $responseClass(200, $treeClass::fromArray(['sha' => 'tree-sha', 'tree' => []]), ['Content-Type' => 'Application/Vnd.Example.Object; charset=utf-8']),
+            new $responseClass(400, $problemClass::fromArray(['message' => 'bad']), ['Content-Type' => 'application/vnd.example.object']),
+            new $responseClass(200, $treeClass::fromArray(['sha' => 'tree-sha', 'tree' => []]), ['Content-Type' => 'application/json']),
+        );
+
+        $response = $router->handle(new ServerRequest('GET', '/tree'));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('application/vnd.example.object', $response->getHeaderLine('Content-Type'));
+        self::assertSame('yes', $response->getHeaderLine('X-Test'));
+        self::assertSame('{"sha":"tree-sha","tree":[{"path":"README.md"}]}', (string) $response->getBody());
+        $response = $router->handle(new ServerRequest('GET', '/tree'));
+        self::assertSame('Application/Vnd.Example.Object; charset=utf-8', $response->getHeaderLine('Content-Type'));
+        $response = $router->handle(new ServerRequest('GET', '/tree'));
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame('application/vnd.example.object', $response->getHeaderLine('Content-Type'));
+        self::assertSame('{"message":"bad"}', (string) $response->getBody());
+        $this->expectException(\UnexpectedValueException::class);
+        $router->handle(new ServerRequest('GET', '/tree'));
+    }
+
+    public function testCustomJsonVendorMediaTypeIsUsedByUntypedPsr15Server(): void
+    {
+        [$router, $api] = $this->router(fixture: 'custom-json-response.yaml', group: 'Tree', jsonResponseMediaTypes: ['application/vnd.example.object']);
+        $treeClass = $this->namespace . '\\Model\\ContentTree';
+        $api->method('getTree')->willReturn($treeClass::fromArray(['sha' => 'tree-sha', 'tree' => []]));
+        $response = $router->handle(new ServerRequest('GET', '/tree'));
+
+        self::assertSame('application/vnd.example.object', $response->getHeaderLine('Content-Type'));
+        self::assertSame('{"sha":"tree-sha","tree":[]}', (string) $response->getBody());
+    }
+
+    public function testTypedPsr15ServerSelectsCustomJsonMediaAlternative(): void
+    {
+        [$router, $api] = $this->router(fixture: 'custom-json-media-alternatives.yaml', group: 'Content', typedResponses: true, jsonResponseMediaTypes: ['application/vnd.example.object']);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $treeClass = $this->namespace . '\\Model\\ContentTree';
+        $tree = $treeClass::fromArray(['sha' => 'tree']);
+        $api->method('getContent')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, $tree, ['Content-Type' => 'application/vnd.example.object']),
+            new $responseClass(200, $tree, ['Content-Type' => 'application/json']),
+        );
+        $response = $router->handle(new ServerRequest('GET', '/content'));
+
+        self::assertSame('application/vnd.example.object', $response->getHeaderLine('Content-Type'));
+        self::assertSame('{"sha":"tree"}', (string) $response->getBody());
+        $this->expectException(\UnexpectedValueException::class);
+        $router->handle(new ServerRequest('GET', '/content'));
+    }
+
+    public function testStructuredJsonSuffixPreservesDeclaredContentType(): void
+    {
+        [$router, $api] = $this->router(fixture: 'structured-json-response.yaml', group: 'Items', typedResponses: true);
+        $item = $this->namespace . '\\Model\\Item';
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $api->method('getItem')->willReturn(new $responseClass(200, $item::fromArray(['name' => 'example'])));
+        $response = $router->handle(new ServerRequest('GET', '/item'));
+        self::assertSame('text/vnd.example+json', $response->getHeaderLine('Content-Type'));
+        self::assertSame('{"name":"example"}', (string) $response->getBody());
+    }
+
+    public function testTypedResponsesUseStatusSpecificJsonMediaTypes(): void
+    {
+        [$router, $api] = $this->router(fixture: 'status-json-media-types.yaml', group: 'Records', typedResponses: true, jsonResponseMediaTypes: ['application/vnd.example.queued']);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $existing = $this->namespace . '\\Model\\Existing';
+        $created = $this->namespace . '\\Model\\Created';
+        $pending = $this->namespace . '\\Model\\Pending';
+        $queued = $this->namespace . '\\Model\\Queued';
+        $api->method('getRecord')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, $existing::fromArray(['id' => 'example'])),
+            new $responseClass(201, $created::fromArray(['id' => 'example']), ['X-Test' => 'yes']),
+            new $responseClass(202, $pending::fromArray(['id' => 'example']), ['Content-Type' => 'Text/Vnd.Example.Pending+Json; charset=utf-8']),
+            new $responseClass(203, $queued::fromArray(['id' => 'example'])),
+            new $responseClass(204, null),
+            new $responseClass(201, $existing::fromArray(['id' => 'example'])),
+            new $responseClass(201, null),
+            new $responseClass(200, $existing::fromArray(['id' => 'example']), ['Content-Type' => 'text/plain']),
+            new $responseClass(201, $created::fromArray(['id' => 'example']), ['Content-Type' => 'text/vnd.example.pending+json']),
+        );
+        $response = $router->handle(new ServerRequest('GET', '/records'));
+        self::assertSame('application/json', $response->getHeaderLine('Content-Type'));
+        $response = $router->handle(new ServerRequest('GET', '/records'));
+        self::assertSame(201, $response->getStatusCode());
+        self::assertSame('application/vnd.example.created+json', $response->getHeaderLine('Content-Type'));
+        self::assertSame('yes', $response->getHeaderLine('X-Test'));
+        self::assertSame('{"id":"example"}', (string) $response->getBody());
+        $response = $router->handle(new ServerRequest('GET', '/records'));
+        self::assertSame('Text/Vnd.Example.Pending+Json; charset=utf-8', $response->getHeaderLine('Content-Type'));
+        $response = $router->handle(new ServerRequest('GET', '/records'));
+        self::assertSame(203, $response->getStatusCode());
+        self::assertSame('application/vnd.example.queued', $response->getHeaderLine('Content-Type'));
+        $response = $router->handle(new ServerRequest('GET', '/records'));
+        self::assertSame(204, $response->getStatusCode());
+        self::assertSame('', (string) $response->getBody());
+        foreach ([1, 2] as $_) {
+            try {
+                $router->handle(new ServerRequest('GET', '/records'));
+                self::fail('A response body must match its documented status.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertStringContainsString('response model', $exception->getMessage());
+            }
+        }
+        try {
+            $router->handle(new ServerRequest('GET', '/records'));
+            self::fail('A JSON response must use its declared content type.');
+        } catch (\UnexpectedValueException $exception) {
+            self::assertStringContainsString('Content-Type', $exception->getMessage());
+        }
+        $this->expectException(\UnexpectedValueException::class);
+        $router->handle(new ServerRequest('GET', '/records'));
+    }
+
+    public function testUntypedResponsesUseStatusSpecificJsonMediaTypes(): void
+    {
+        [$router, $api] = $this->router(fixture: 'status-json-media-types.yaml', group: 'Records', jsonResponseMediaTypes: ['application/vnd.example.queued']);
+        $existing = $this->namespace . '\\Model\\Existing';
+        $created = $this->namespace . '\\Model\\Created';
+        $pending = $this->namespace . '\\Model\\Pending';
+        $queued = $this->namespace . '\\Model\\Queued';
+        $api->method('getRecord')->willReturnOnConsecutiveCalls(
+            $existing::fromArray(['id' => 'example']),
+            $created::fromArray(['id' => 'example']),
+            $pending::fromArray(['id' => 'example']),
+            $queued::fromArray(['id' => 'example']),
+        );
+        foreach ([[200, 'application/json'], [201, 'application/vnd.example.created+json'], [202, 'text/vnd.example.pending+json'], [203, 'application/vnd.example.queued']] as [$status, $type]) {
+            $response = $router->handle(new ServerRequest('GET', '/records'));
+            self::assertSame($status, $response->getStatusCode());
+            self::assertSame($type, $response->getHeaderLine('Content-Type'));
+        }
+    }
+
+    public function testTypedStringMediaAlternativesAreSelectedPerStatus(): void
+    {
+        [$router, $api] = $this->router(fixture: 'status-string-media-alternatives.yaml', group: 'Documents', typedResponses: true);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $api->method('getDocument')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, 'text', ['Content-Type' => 'application/json', 'X-Test' => 'yes']),
+            new $responseClass(200, "text\n", ['Content-Type' => 'text/plain; charset=utf-8']),
+            new $responseClass(201, 'created', ['Content-Type' => 'application/json']),
+            new $responseClass(201, "\x00\xFF", ['Content-Type' => 'application/octet-stream']),
+            new $responseClass(202, "accepted\n", ['Content-Type' => 'text/plain']),
+            new $responseClass(202, "\x00\xFF", ['Content-Type' => 'application/octet-stream']),
+            new $responseClass(203, 'ready', ['Content-Type' => 'application/json']),
+            new $responseClass(203, 'ready', ['Content-Type' => 'application/vnd.example+json']),
+            new $responseClass(206, "\x00\xFF", ['Content-Type' => 'application/octet-stream']),
+            new $responseClass(207, 'single', ['Content-Type' => 'application/vnd.example+json']),
+            new $responseClass(206, "\x00\xFF", ['X-Test' => 'yes']),
+            new $responseClass(207, 'single', ['X-Test' => 'yes']),
+            new $responseClass(204, null),
+            new $responseClass(200, 'bytes', []),
+            new $responseClass(202, 'bytes', []),
+            new $responseClass(200, 'bytes', ['Content-Type' => 'application/octet-stream']),
+            new $responseClass(201, 'bytes', ['Content-Type' => 'text/plain']),
+            new $responseClass(202, 'bytes', ['Content-Type' => 'application/json']),
+            new $responseClass(203, 'bytes', ['Content-Type' => 'text/plain']),
+            new $responseClass(206, 'bytes', ['Content-Type' => 'application/vnd.example+json']),
+            new $responseClass(207, 'bytes', ['Content-Type' => 'application/octet-stream']),
+            new $responseClass(201, 42, ['Content-Type' => 'application/json']),
+            new $responseClass(203, 42, ['Content-Type' => 'application/vnd.example+json']),
+            new $responseClass(206, 42, []),
+            new $responseClass(207, 42, []),
+            new $responseClass(200, 'bytes', ['Content-Type' => 'text/plain', 'content-type' => 'text/plain']),
+        );
+        foreach ([
+            [200, 'application/json', '"text"'],
+            [200, 'text/plain; charset=utf-8', "text\n"],
+            [201, 'application/json', '"created"'],
+            [201, 'application/octet-stream', "\x00\xFF"],
+            [202, 'text/plain', "accepted\n"],
+            [202, 'application/octet-stream', "\x00\xFF"],
+            [203, 'application/json', '"ready"'],
+            [203, 'application/vnd.example+json', '"ready"'],
+            [206, 'application/octet-stream', "\x00\xFF"],
+            [207, 'application/vnd.example+json', '"single"'],
+        ] as [$status, $type, $body]) {
+            $response = $router->handle(new ServerRequest('GET', '/document'));
+            self::assertSame($status, $response->getStatusCode());
+            self::assertSame($type, $response->getHeaderLine('Content-Type'));
+            self::assertSame($body, (string) $response->getBody());
+        }
+        foreach ([[206, 'application/octet-stream', "\x00\xFF"], [207, 'application/vnd.example+json', '"single"']] as [$status, $type, $body]) {
+            $response = $router->handle(new ServerRequest('GET', '/document'));
+            self::assertSame($status, $response->getStatusCode());
+            self::assertSame($type, $response->getHeaderLine('Content-Type'));
+            self::assertSame('yes', $response->getHeaderLine('X-Test'));
+            self::assertSame($body, (string) $response->getBody());
+        }
+        $response = $router->handle(new ServerRequest('GET', '/document'));
+        self::assertSame(204, $response->getStatusCode());
+        self::assertSame('', (string) $response->getBody());
+        foreach (range(1, 13) as $_) {
+            try {
+                $router->handle(new ServerRequest('GET', '/document'));
+                self::fail('An invalid response representation was accepted.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        $api->method('getSingle')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, 'single'),
+            new $responseClass(201, "\x00\xFF"),
+            new $responseClass(201, 'wrong', ['Content-Type' => 'application/json']),
+        );
+        foreach ([[200, 'application/json', '"single"'], [201, 'application/octet-stream', "\x00\xFF"]] as [$status, $type, $body]) {
+            $response = $router->handle(new ServerRequest('GET', '/single'));
+            self::assertSame($status, $response->getStatusCode());
+            self::assertSame($type, $response->getHeaderLine('Content-Type'));
+            self::assertSame($body, (string) $response->getBody());
+        }
+        $this->expectException(\UnexpectedValueException::class);
+        $router->handle(new ServerRequest('GET', '/single'));
+    }
+
+    public function testStatusSpecificModelsAndStrings(): void
+    {
+        [$router, $api] = $this->router(ValidationStrategy::NativeMethod, fixture: 'status-model-string-responses.yaml', group: 'Records', typedResponses: true);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $model = $this->namespace . '\\Model\\Record';
+        $snapshot = $this->namespace . '\\Model\\Snapshot';
+        $api->method('getRecord')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, $model::fromArray(['id' => 'first']), ['X-Test' => 'ok']),
+            new $responseClass(203, $snapshot::fromArray(['name' => 'snapshot'])),
+            new $responseClass(201, 'text', ['Content-Type' => 'application/json']),
+            new $responseClass(201, "text\n", ['Content-Type' => 'text/plain']),
+            new $responseClass(202, "\x00\xFF"),
+            new $responseClass(204, null),
+            new $responseClass(200, 'wrong'),
+            new $responseClass(203, $model::fromArray(['id' => 'x'])),
+            new $responseClass(201, 'wrong'),
+            new $responseClass(201, $model::fromArray(['id' => 'x']), ['Content-Type' => 'text/plain']),
+            new $responseClass(202, 'wrong', ['Content-Type' => 'application/json']),
+            new $responseClass(200, $model::fromArray(['id' => 'INVALID'])),
+        );
+        foreach ([
+            [200, 'application/vnd.example+json', '{"id":"first"}'],
+            [203, 'application/vnd.example+json', '{"name":"snapshot"}'],
+            [201, 'application/json', '"text"'],
+            [201, 'text/plain', "text\n"],
+            [202, 'application/octet-stream', "\x00\xFF"],
+        ] as [$status, $type, $body]) {
+            $response = $router->handle(new ServerRequest('GET', '/records'));
+            self::assertSame($status, $response->getStatusCode());
+            self::assertSame($type, $response->getHeaderLine('Content-Type'));
+            self::assertSame($body, (string) $response->getBody());
+        }
+        self::assertSame(204, $router->handle(new ServerRequest('GET', '/records'))->getStatusCode());
+        for ($i = 0; $i < 5; ++$i) {
+            try {
+                $router->handle(new ServerRequest('GET', '/records'));
+                self::fail('An invalid response was accepted.');
             } catch (\UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
         $this->expectException(\InvalidArgumentException::class);
-        $router->handle(new ServerRequest('GET', '/commit'));
+        $router->handle(new ServerRequest('GET', '/records'));
+    }
+
+    public function testStatusSpecificModelsUseSymfonyResponseValidation(): void
+    {
+        [$router, $api] = $this->router(ValidationStrategy::SymfonyConstraints, fixture: 'status-model-string-responses.yaml', group: 'Records', typedResponses: true);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $model = $this->namespace . '\\Model\\Record';
+        $api->method('getRecord')->willReturnOnConsecutiveCalls(
+            new $responseClass(202, 'bytes'),
+            new $responseClass(200, $model::fromArray(['id' => 'INVALID'])),
+        );
+        self::assertSame('bytes', (string) $router->handle(new ServerRequest('GET', '/records'))->getBody());
+        $this->expectException(\InvalidArgumentException::class);
+        $router->handle(new ServerRequest('GET', '/records'));
+    }
+
+    public function testTypedRawAudioAlternativesPreserveBytesAndHeaders(): void
+    {
+        [$router, $api] = $this->router(fixture: 'openai-audio-raw-responses.yaml', group: 'Audio', typedResponses: true);
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $types = ['application/octet-stream', 'audio/mpeg', 'audio/aac', 'audio/opus', 'audio/flac', 'audio/pcm', 'audio/wav'];
+        $responses = [];
+        foreach ($types as $type) {
+            $responses[] = new $responseClass(200, "\x00\xFFaudio", ['Content-Type' => $type, 'X-Test' => 'yes']);
+        }
+        $responses[] = new $responseClass(200, 'bytes');
+        $responses[] = new $responseClass(200, 'bytes', ['Content-Type' => 'application/json']);
+        $responses[] = new $responseClass(200, 'bytes', ['Content-Type' => ['audio/wav', 'audio/mpeg']]);
+        $responses[] = new $responseClass(200, 123, ['Content-Type' => 'audio/wav']);
+        $api->method('createSpeech')->willReturnOnConsecutiveCalls(...$responses);
+        $api->method('getRaw')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, "\x00\xFFdata", ['Content-Type' => 'text/plain']),
+            new $responseClass(200, "\x00\xFFdata", ['Content-Type' => 'application/octet-stream']),
+        );
+        foreach ($types as $type) {
+            $response = $router->handle(new ServerRequest('POST', '/speech'));
+            self::assertSame(200, $response->getStatusCode());
+            self::assertSame("\x00\xFFaudio", (string) $response->getBody());
+            self::assertSame($type, $response->getHeaderLine('Content-Type'));
+            self::assertSame('yes', $response->getHeaderLine('X-Test'));
+        }
+        foreach (['text/plain', 'application/octet-stream'] as $type) {
+            $response = $router->handle(new ServerRequest('GET', '/raw'));
+            self::assertSame("\x00\xFFdata", (string) $response->getBody());
+            self::assertSame($type, $response->getHeaderLine('Content-Type'));
+        }
+        for ($i = 0; $i < 4; ++$i) {
+            try {
+                $router->handle(new ServerRequest('POST', '/speech'));
+                self::fail('Invalid audio response was accepted.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testTypedServerSerializesInlineJsonUnionAndPlainTextAlternatives(): void
+    {
+        [$router, $audio] = $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'openai-inline-audio-text-success.yaml',
+            group: 'Audio',
+            typedResponses: true,
+        );
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $unionClass = $this->namespace . '\\Model\\CreateTranscriptionResponse200ApplicationJson2';
+        $translationClass = $this->namespace . '\\Model\\CreateTranslationResponse200ApplicationJson';
+        $audio->method('createTranscription')->willReturnOnConsecutiveCalls(
+            new $responseClass(200, $unionClass::fromArray(['text' => 'hello', 'duration' => 1.5]), ['Content-Type' => 'application/json', 'X-Test' => 'yes']),
+            new $responseClass(200, 'hello', ['Content-Type' => 'text/plain']),
+        );
+        $audio->method('createTranslation')->willReturn(
+            new $responseClass(200, $translationClass::fromArray(['text' => 'hello']), ['Content-Type' => 'application/json']),
+        );
+        $response = $router->handle(new ServerRequest('POST', '/transcriptions'));
+        self::assertSame('{"text":"hello","duration":1.5}', (string) $response->getBody());
+        self::assertSame('application/json', $response->getHeaderLine('Content-Type'));
+        self::assertSame('yes', $response->getHeaderLine('X-Test'));
+        $response = $router->handle(new ServerRequest('POST', '/transcriptions'));
+        self::assertSame('hello', (string) $response->getBody());
+        self::assertSame('text/plain', $response->getHeaderLine('Content-Type'));
+        $response = $router->handle(new ServerRequest('POST', '/translations'));
+        self::assertSame('{"text":"hello"}', (string) $response->getBody());
+        $this->expectException(\InvalidArgumentException::class);
+        $translationClass::fromArray(['text' => 'hello', 'duration' => 1.5]);
+    }
+
+    public function testTypedServerSerializesJsonUnionAndPlainTextAlternatives(): void
+    {
+        [$router, $audio] = $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'openai-audio-text-success.yaml',
+            group: 'Audio',
+            typedResponses: true,
+        );
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $unionClass = $this->namespace . '\\Model\\TranscriptionJson';
+        $audio->method('createTranscription')->willReturnOnConsecutiveCalls(
+            new $responseClass(
+                200,
+                $unionClass::fromArray(['text' => 'hello', 'duration' => 1.5]),
+                ['Content-Type' => 'application/json'],
+            ),
+            new $responseClass(200, 'hello', ['Content-Type' => 'text/plain']),
+        );
+
+        $json = $router->handle(new ServerRequest('POST', '/transcriptions'));
+        self::assertSame('{"text":"hello","duration":1.5}', (string) $json->getBody());
+        self::assertSame('application/json', $json->getHeaderLine('Content-Type'));
+
+        $text = $router->handle(new ServerRequest('POST', '/transcriptions'));
+        self::assertSame('hello', (string) $text->getBody());
+        self::assertSame('text/plain', $text->getHeaderLine('Content-Type'));
     }
 
     public function testTypedJsonErrorWithoutSuccessResponse(): void
@@ -634,6 +1198,8 @@ final class Psr15ServerRuntimeTest extends TestCase
         $container = $this->namespace . '\\Model\\Container';
         $state = $this->namespace . '\\Model\\State';
         $booleanState = $this->namespace . '\\Model\\BooleanState';
+        $union = $this->namespace . '\\Model\\ObjectUnion';
+        $unionContainer = $this->namespace . '\\Model\\UnionContainer';
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $values = [
             'getEmpty' => $empty::fromArray([]),
@@ -642,11 +1208,13 @@ final class Psr15ServerRuntimeTest extends TestCase
             'getState' => $state::fromArray('ready'),
             'getBooleanState' => $booleanState::fromArray(false),
             'getBooleanStates' => [$booleanState::fromArray(false), $booleanState::fromArray(true)],
+            'getUnion' => $union::fromArray([]),
+            'getUnionContainer' => $unionContainer::fromArray(['child' => [], 'children' => [[], ['value' => 'ok']]]),
         ];
         foreach ($values as $method => $value) {
             $api->method($method)->willReturn($typed ? new $responseClass(200, $value) : $value);
         }
-        foreach (['/empty' => '{}', '/objects' => '[{}]', '/nested' => '{"child":{},"children":[{}],"empty_array":[]}', '/state' => '"ready"', '/boolean-state' => 'false', '/boolean-states' => '[false,true]'] as $path => $expected) {
+        foreach (['/empty' => '{}', '/objects' => '[{}]', '/nested' => '{"child":{},"children":[{}],"empty_array":[]}', '/state' => '"ready"', '/boolean-state' => 'false', '/boolean-states' => '[false,true]', '/union' => '{}', '/union-container' => '{"child":{},"children":[{},{"value":"ok"}]}'] as $path => $expected) {
             self::assertSame($expected, (string) $router->handle(new ServerRequest('GET', $path))->getBody());
         }
     }
@@ -770,6 +1338,50 @@ final class Psr15ServerRuntimeTest extends TestCase
         $router->handle(new ServerRequest('POST', '/widgets', [], '{"name":"Valid"}'));
     }
 
+    public function testMultipartFileArraysAreParsed(): void
+    {
+        [$router, $files] = $this->router(ValidationStrategy::NativeMethod, fixture: 'multipart-file-array.yaml', group: 'Files');
+        $files->expects(self::once())->method('uploadFiles')->with(self::callback(
+            static fn ($body): bool => $body->files === ["\x00\xFFfirst", 'second'],
+        ));
+        $request = (new ServerRequest('POST', '/uploads', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withUploadedFiles(['files' => [
+                new UploadedFile(Utils::streamFor("\x00\xFFfirst"), 7, UPLOAD_ERR_OK),
+                new UploadedFile(Utils::streamFor('second'), 6, UPLOAD_ERR_OK),
+            ]]);
+        self::assertSame(204, $router->handle($request)->getStatusCode());
+        self::assertSame(400, $router->handle($request->withUploadedFiles([])->withParsedBody(['files' => ['not an upload']]))->getStatusCode());
+        self::assertSame(400, $router->handle($request->withUploadedFiles(['files' => [
+            new UploadedFile(Utils::streamFor('partial'), 7, UPLOAD_ERR_PARTIAL),
+        ]]))->getStatusCode());
+    }
+
+    public function testMultipartSingleOrArrayBinaryChoiceIsParsed(): void
+    {
+        [$router, $skills] = $this->router(ValidationStrategy::NativeMethod, fixture: 'multipart-single-or-array-file.yaml', group: 'Skills');
+        $skills->expects(self::exactly(3))->method('createSkill')->with(self::callback(
+            static fn ($body): bool => in_array($body->files, [["\x00\xFFfirst", "\x00\xFFsecond"], "\x00\xFFarchive", []], true),
+        ));
+        $multipleFiles = (new ServerRequest('POST', '/skills', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['label' => 'directory'])
+            ->withUploadedFiles(['files' => [
+                new UploadedFile(Utils::streamFor("\x00\xFFfirst"), 7, UPLOAD_ERR_OK),
+                new UploadedFile(Utils::streamFor("\x00\xFFsecond"), 8, UPLOAD_ERR_OK),
+            ]]);
+        self::assertSame(204, $router->handle($multipleFiles)->getStatusCode());
+
+        $singleFile = (new ServerRequest('POST', '/skills', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withUploadedFiles(['files' => new UploadedFile(Utils::streamFor("\x00\xFFarchive"), 9, UPLOAD_ERR_OK)]);
+        self::assertSame(204, $router->handle($singleFile)->getStatusCode());
+
+        $missingFile = (new ServerRequest('POST', '/skills', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['label' => 'missing']);
+        self::assertSame(400, $router->handle($missingFile)->getStatusCode());
+
+        $json = new ServerRequest('POST', '/skills', ['Content-Type' => 'application/json'], '{"files":[]}');
+        self::assertSame(204, $router->handle($json)->getStatusCode());
+    }
+
     public function testMultipartJsonObjectIsParsed(): void
     {
         [$router, $files] = $this->router(ValidationStrategy::NativeMethod, fixture: 'multipart-json-object.yaml', group: 'Files', sentinel: true);
@@ -805,6 +1417,26 @@ final class Psr15ServerRuntimeTest extends TestCase
             self::assertSame(400, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => $invalid]))->getStatusCode());
         }
         self::assertSame(422, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => '{"anchor":"created_at","seconds":1}']))->getStatusCode());
+    }
+
+    #[DataProvider('multipartObjectValidationStrategies')]
+    public function testMultipartOpenJsonObjectWithoutNativeValidation(ValidationStrategy $strategy): void
+    {
+        [$router, $files] = $this->router($strategy, fixture: 'openai-files-multipart.yaml', group: 'Files');
+        $files->expects(self::once())->method('createFile')->with(self::callback(
+            static fn ($body): bool => $body->file === "\x00\xFFfile"
+                && json_encode($body->expiresAfter->toRequestJsonValue(), JSON_THROW_ON_ERROR) === '{"extra":{"nested":{}},"values":[null,2],"anchor":"created_at","seconds":3600}',
+        ));
+        $request = (new ServerRequest('POST', '/files', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withUploadedFiles(['file' => new UploadedFile(Utils::streamFor("\x00\xFFfile"), 6, UPLOAD_ERR_OK)]);
+        $policy = '{"anchor":"created_at","seconds":3600,"extra":{"nested":{}},"values":[null,2]}';
+        self::assertSame(204, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => $policy]))->getStatusCode());
+        foreach (['[]', 'null', '{}', '{"anchor":"created_at"}', '{"anchor":"created_at","seconds":null}'] as $invalid) {
+            self::assertSame(400, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => $invalid]))->getStatusCode());
+        }
+        if ($strategy === ValidationStrategy::SymfonyConstraints) {
+            self::assertSame(422, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => '{"anchor":"created_at","seconds":1}']))->getStatusCode());
+        }
     }
 
     public function testMultipartScalarFieldsAreParsed(): void
@@ -877,6 +1509,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(204, $router->handle(new ServerRequest('POST', '/items/fixed'))->getStatusCode());
         self::assertSame('"found"', (string) $router->handle(new ServerRequest('GET', '/items/other'))->getBody());
         self::assertSame(400, $router->handle(new ServerRequest('POST', '/raw', ['Content-Type' => 'application/json'], 'hello'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/raw', ['Content-Type' => 'text/plain'], ''))->getStatusCode());
         self::assertSame(204, $router->handle(new ServerRequest('POST', '/raw', ['Content-Type' => 'text/plain'], 'hello'))->getStatusCode());
         $file = new UploadedFile(Utils::streamFor('file bytes'), 10, UPLOAD_ERR_OK);
         $upload = (new ServerRequest('POST', '/upload', ['Content-Type' => 'multipart/form-data; boundary=test']))
@@ -916,6 +1549,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         string $group = 'Widgets',
         bool $typedResponses = false,
         bool $sentinel = false,
+        array $jsonResponseMediaTypes = [],
     ): array {
         if ($this->autoloader !== null) {
             spl_autoload_unregister($this->autoloader);
@@ -934,6 +1568,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         $config->validateServerRequest = $strategy !== ValidationStrategy::None;
         $config->validateServerResponse = $strategy !== ValidationStrategy::None;
         $config->typedResponses = $typedResponses;
+        $config->jsonResponseMediaTypes = $jsonResponseMediaTypes;
         if ($sentinel) {
             $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
         }

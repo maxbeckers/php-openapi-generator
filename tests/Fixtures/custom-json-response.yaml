@@ -1,0 +1,44 @@
+openapi: 3.1.0
+info:
+  title: Custom JSON response
+  version: 1.0.0
+paths:
+  /tree:
+    get:
+      operationId: getTree
+      tags: [Tree]
+      responses:
+        '200':
+          description: A Git tree
+          content:
+            application/vnd.example.object:
+              schema:
+                $ref: '#/components/schemas/ContentTree'
+        '400':
+          description: A problem
+          content:
+            application/vnd.example.object:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  schemas:
+    ContentTree:
+      type: object
+      required: [sha, tree]
+      properties:
+        sha:
+          type: string
+        tree:
+          type: array
+          items:
+            type: object
+            required: [path]
+            properties:
+              path:
+                type: string
+    Problem:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string

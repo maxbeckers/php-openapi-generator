@@ -1,0 +1,47 @@
+openapi: 3.1.0
+info:
+  title: Nullable object reference union regression
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Conditions:
+      type:
+        - object
+        - 'null'
+      anyOf:
+        - $ref: '#/components/schemas/FirstCondition'
+        - $ref: '#/components/schemas/SecondCondition'
+    Discriminated:
+      type: object
+      properties:
+        kind:
+          type: string
+      required:
+        - kind
+      oneOf:
+        - $ref: '#/components/schemas/FirstCondition'
+      discriminator:
+        propertyName: kind
+        mapping:
+          first: '#/components/schemas/FirstCondition'
+    FirstCondition:
+      type: object
+      properties:
+        kind:
+          type: string
+          const: first
+        shared:
+          type: string
+      required:
+        - kind
+    SecondCondition:
+      type: object
+      properties:
+        kind:
+          type: string
+          const: second
+        shared:
+          type: string
+      required:
+        - kind

@@ -23,6 +23,28 @@ $service = new OpenApiService(new OpenApiLoader(), new FileWriter());
 $generatedDirectories = [];
 
 foreach (FrameworkTarget::cases() as $framework) {
+    $multipartValidations = [ValidationStrategy::None, ValidationStrategy::SymfonyConstraints];
+    if ($framework === FrameworkTarget::Laravel) {
+        $multipartValidations[] = ValidationStrategy::LaravelValidation;
+    }
+    foreach ($multipartValidations as $validation) {
+        $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot,
+            'openai-files-multipart-server-' . $framework->value . '-' . $validation->value,
+            GenerationTarget::Server, $framework, null, $validation,
+            'openai-files-multipart.yaml',
+        );
+    }
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'status-strings-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'status-string-media-alternatives.yaml', false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'status-model-strings-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'status-model-string-responses.yaml', false, true,
+    );
     foreach (ValidationStrategy::cases() as $validation) {
         if ($framework === FrameworkTarget::Psr15 && $validation === ValidationStrategy::LaravelValidation) {
             continue;
@@ -42,6 +64,24 @@ foreach (FrameworkTarget::cases() as $framework) {
 }
 
 foreach (HttpClientAdapter::cases() as $adapter) {
+    foreach ([ValidationStrategy::None, ValidationStrategy::SymfonyConstraints] as $validation) {
+        $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot,
+            'openai-files-multipart-client-' . $adapter->value . '-' . $validation->value,
+            GenerationTarget::Client, null, $adapter, $validation,
+            'openai-files-multipart.yaml',
+        );
+    }
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'status-strings-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'status-string-media-alternatives.yaml', false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'status-model-strings-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'status-model-string-responses.yaml', false, true,
+    );
     foreach (ValidationStrategy::cases() as $validation) {
         $case = 'client-' . $adapter->value . '-' . $validation->value;
         $generatedDirectories[] = generateCombination(
@@ -84,11 +124,13 @@ $generatedDirectories[] = generateCombination(
 
 foreach ([
     'nullable-enums' => 'nullable-enums.yaml',
+    'boolean-enums' => 'boolean-enums.yaml',
     'generated-name-collisions' => 'generated-name-collisions.yaml',
     'property-name-collisions' => 'property-name-collisions.yaml',
     'name-collisions' => 'name-collisions.yaml',
     'readable-name-collisions' => 'readable-name-collisions/openapi.yaml',
     'github-markdown-raw' => 'github-markdown-raw.yaml',
+    'response-json-objects' => 'response-json-objects.yaml',
     'raw-server-responses' => 'raw-server-responses.yaml',
     'openai-live-model-id' => 'openai-live-model-id.yaml',
     'openai-metadata-query' => 'openai-metadata-query.yaml',
@@ -131,6 +173,24 @@ foreach ([
 
 foreach (FrameworkTarget::cases() as $framework) {
     $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'github-json-error-alternatives-typed-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'github-json-error-alternatives.yaml', false, true,
+    );
+    foreach ([false, true] as $typed) {
+        $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot,
+            'status-json-' . $framework->value . ($typed ? '-typed' : '-untyped'),
+            GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+            'status-json-media-types.yaml', false, $typed, false, ['application/vnd.example.queued'],
+        );
+    }
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'openai-audio-raw-typed-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'openai-audio-raw-responses.yaml', false, true,
+    );
+    $generatedDirectories[] = generateCombination(
         $service, $projectRoot, $outputRoot, 'github-markdown-typed-server-' . $framework->value,
         GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
         'github-markdown-typed.yaml', false, true,
@@ -143,6 +203,16 @@ foreach (FrameworkTarget::cases() as $framework) {
 }
 foreach (HttpClientAdapter::cases() as $adapter) {
     $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'openai-audio-raw-typed-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'openai-audio-raw-responses.yaml', false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'type-unions-typed-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::None,
+        'type-unions.yaml', false, true,
+    );
+    $generatedDirectories[] = generateCombination(
         $service, $projectRoot, $outputRoot, 'github-markdown-typed-client-' . $adapter->value,
         GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
         'github-markdown-typed.yaml', true, true,
@@ -154,6 +224,20 @@ foreach (HttpClientAdapter::cases() as $adapter) {
     );
 }
 
+$generatedDirectories[] = generateCombination(
+    $service,
+    $projectRoot,
+    $outputRoot,
+    'audio-response-unions-client',
+    GenerationTarget::Client,
+    null,
+    HttpClientAdapter::Guzzle,
+    ValidationStrategy::NativeMethod,
+    'openai-audio-response-unions.yaml',
+    false,
+    false,
+    true,
+);
 $generatedDirectories[] = generateCombination(
     $service,
     $projectRoot,
@@ -311,6 +395,12 @@ foreach (FrameworkTarget::cases() as $framework) {
         GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
         'openai-files-multipart.yaml',
     );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot,
+        'multipart-file-array-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'multipart-file-array.yaml',
+    );
 }
 foreach (HttpClientAdapter::cases() as $adapter) {
     $generatedDirectories[] = generateCombination(
@@ -324,6 +414,12 @@ foreach (HttpClientAdapter::cases() as $adapter) {
         'openai-files-multipart-client-' . $adapter->value,
         GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
         'openai-files-multipart.yaml',
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot,
+        'multipart-file-array-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'multipart-file-array.yaml',
     );
 }
 
@@ -392,18 +488,39 @@ if (!is_file($phpstan) || !is_file($fixer)) {
     exit(1);
 }
 
-$phpstanCommand = [PHP_BINARY, $phpstan, 'analyse', '--configuration=' . __DIR__ . '/phpstan.generated.neon', '--memory-limit=1G'];
-$phpstanCommand = array_merge($phpstanCommand, $generatedDirectories, ['--no-progress', '--error-format=table']);
-if (runCommand($phpstanCommand, 'PHPStan') !== 0) {
-    printTemplateMap($generatedDirectories);
-    exit(1);
+$directoriesPerProcess = 20;
+foreach (array_chunk($generatedDirectories, $directoriesPerProcess) as $index => $directories) {
+    $phpstanCommand = [
+        PHP_BINARY,
+        $phpstan,
+        'analyse',
+        '--configuration=' . __DIR__ . '/phpstan.generated.neon',
+        '--memory-limit=1G',
+        ...$directories,
+        '--no-progress',
+        '--error-format=table',
+    ];
+    if (runCommand($phpstanCommand, 'PHPStan batch ' . ($index + 1)) !== 0) {
+        printTemplateMap($generatedDirectories);
+        exit(1);
+    }
 }
 
-$fixerCommand = [PHP_BINARY, $fixer, 'fix', '--config=' . __DIR__ . '/.php-cs-fixer.generated.php', '--dry-run', '--diff', '--allow-risky=yes', ...$generatedDirectories];
-
-if (runCommand($fixerCommand, 'PHP-CS-Fixer') !== 0) {
-    printTemplateMap($generatedDirectories);
-    exit(1);
+foreach (array_chunk($generatedDirectories, $directoriesPerProcess) as $index => $directories) {
+    $fixerCommand = [
+        PHP_BINARY,
+        $fixer,
+        'fix',
+        '--config=' . __DIR__ . '/.php-cs-fixer.generated.php',
+        '--dry-run',
+        '--diff',
+        '--allow-risky=yes',
+        ...$directories,
+    ];
+    if (runCommand($fixerCommand, 'PHP-CS-Fixer batch ' . ($index + 1)) !== 0) {
+        printTemplateMap($generatedDirectories);
+        exit(1);
+    }
 }
 
 fwrite(STDOUT, 'Generated code passed PHPStan and PHP-CS-Fixer for ' . count($generatedDirectories) . " combinations.\n");
@@ -425,6 +542,7 @@ function generateCombination(
     bool $typedErrorResponses = false,
     bool $typedResponses = false,
     bool $sentinel = false,
+    array $jsonResponseMediaTypes = [],
 ): string {
     $namespaceSuffix = implode('', array_map('ucfirst', explode('-', $case)));
     $directory = $outputRoot . DIRECTORY_SEPARATOR . $case;
@@ -447,6 +565,7 @@ function generateCombination(
     $config->validateClientResponse = $target === GenerationTarget::Client && $validation !== ValidationStrategy::None;
     $config->typedErrorResponses = $typedErrorResponses;
     $config->typedResponses = $typedResponses;
+    $config->jsonResponseMediaTypes = $jsonResponseMediaTypes;
     if ($sentinel) {
         $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
     }

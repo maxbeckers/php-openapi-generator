@@ -83,6 +83,9 @@ class GeneratorConfig
      */
     public array $typeMapping = [];
 
+    /** @var list<string> Exact nonstandard response media types known to carry JSON. */
+    public array $jsonResponseMediaTypes = [];
+
     // -------------------------------------------------------------------------
     // Split read/write DTOs
     // -------------------------------------------------------------------------

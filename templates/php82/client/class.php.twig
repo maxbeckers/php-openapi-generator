@@ -7,7 +7,7 @@
 {% set hasFormEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'form')|length > 0 %}
 {% set hasMultipleRequestMediaTypes = group.operations|filter(op => op.requestBodyContentTypes|length > 1)|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.returnType != 'void')|length > 0 %}
-{% set hasValidatableResponsePayloads = group.operations|filter(op => (op.returnType != 'mixed' and (op.returnsArray or op.returnsModel())) or op.clientSuccessMediaArms()|filter(type => '\\' in type)|length > 0)|length > 0 %}
+{% set hasValidatableResponsePayloads = group.operations|filter(op => (op.returnType != 'mixed' and (op.returnsArray or op.returnsModel())) or op.clientSuccessMediaArms()|filter(type => '\\' in type)|length > 0 or op.clientStatusMediaResponses is not empty)|length > 0 %}
 {% set needsClientPayloadValidation = (config.validateClientRequest and hasParameterValues) or (config.validateClientResponse and hasValidatableResponsePayloads) %}
 {% set needsClientRequestValidation = config.validateClientRequest and hasRequestBodies %}
 {% set needsSymfonyValidator = config.validationStrategy.name == 'SymfonyConstraints' and (needsClientPayloadValidation or needsClientRequestValidation) %}
@@ -59,9 +59,9 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     /**
      * Encodes multipart fields as bytes so every HTTP adapter sends identical content.
      *
-     * @param array<array-key, mixed>                                                   $fields
-     * @param array<string, array{binary: bool, contentType: string|null, json?: bool}> $metadata
-     * @param array<array-key, mixed>                                                   $files
+     * @param array<array-key, mixed>                                                                                      $fields
+     * @param array<string, array{binary: bool, contentType: string|null, array?: bool, binaryChoice?: bool, json?: bool}> $metadata
+     * @param array<array-key, mixed>                                                                                      $files
      *
      * @return array{body: string, contentType: string}
      */
@@ -73,22 +73,31 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             ) {
                 throw new \InvalidArgumentException(sprintf('Multipart file metadata refers to an absent or unknown file field "%s".', $name));
             }
-            if (!is_array($options) || array_diff(array_keys($options), ['filename', 'contentType']) !== []) {
-                throw new \InvalidArgumentException(sprintf('Invalid multipart file metadata for "%s".', $name));
+            $isArray = ($metadata[$name]['array'] ?? false)
+                || (($metadata[$name]['binaryChoice'] ?? false) && is_array($fields[$name]));
+            if ($isArray && (!is_array($fields[$name]) || !array_is_list($fields[$name])
+                || (!(($metadata[$name]['binaryChoice'] ?? false)) && $fields[$name] === [])
+                || !is_array($options) || !array_is_list($options) || count($options) !== count($fields[$name]))) {
+                throw new \InvalidArgumentException(sprintf('Multipart file metadata for "%s" must match the file list.', $name));
             }
-            if (array_key_exists('filename', $options)
-                && (!is_string($options['filename']) || $options['filename'] === '' || preg_match('/[\x00-\x1F\x7F]/', $options['filename']) === 1)
-            ) {
-                throw new \InvalidArgumentException(sprintf('Invalid multipart filename for "%s".', $name));
-            }
-            if (array_key_exists('contentType', $options)) {
-                $contentType = $options['contentType'];
-                if (!is_string($contentType)
-                    || preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $contentType) !== 1
-                    || preg_match('/[\x00-\x1F\x7F]/', $contentType) === 1
-                    || ($metadata[$name]['contentType'] !== null && strcasecmp($metadata[$name]['contentType'], $contentType) !== 0)
+            foreach ($isArray ? $options : [$options] as $fileOptions) {
+                if (!is_array($fileOptions) || array_diff(array_keys($fileOptions), ['filename', 'contentType']) !== []) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart file metadata for "%s".', $name));
+                }
+                if (array_key_exists('filename', $fileOptions)
+                    && (!is_string($fileOptions['filename']) || $fileOptions['filename'] === '' || preg_match('/[\x00-\x1F\x7F]/', $fileOptions['filename']) === 1)
                 ) {
-                    throw new \InvalidArgumentException(sprintf('Invalid multipart content type for "%s".', $name));
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart filename for "%s".', $name));
+                }
+                if (array_key_exists('contentType', $fileOptions)) {
+                    $contentType = $fileOptions['contentType'];
+                    if (!is_string($contentType)
+                        || preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $contentType) !== 1
+                        || preg_match('/[\x00-\x1F\x7F]/', $contentType) === 1
+                        || ($metadata[$name]['contentType'] !== null && strcasecmp($metadata[$name]['contentType'], $contentType) !== 0)
+                    ) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart content type for "%s".', $name));
+                    }
                 }
             }
         }
@@ -102,8 +111,17 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 
             $fieldName = (string) $name;
             $fieldMetadata = $metadata[$fieldName] ?? ['binary' => false, 'contentType' => null];
-            $values = is_array($value) && !$fieldMetadata['binary'] && !($fieldMetadata['json'] ?? false) ? $value : [$value];
-            foreach ($values as $item) {
+            $isArray = ($fieldMetadata['array'] ?? false)
+                || (($fieldMetadata['binaryChoice'] ?? false) && is_array($value));
+            if (($fieldMetadata['binaryChoice'] ?? false) && $isArray && !array_is_list($value)) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a list.', $fieldName));
+            }
+            if (($fieldMetadata['array'] ?? false) && (!is_array($value) || !array_is_list($value) || $value === [])) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $fieldName));
+            }
+            $values = is_array($value) && (!$fieldMetadata['binary'] || ($fieldMetadata['array'] ?? false)
+                || ($fieldMetadata['binaryChoice'] ?? false)) && !($fieldMetadata['json'] ?? false) ? $value : [$value];
+            foreach ($values as $index => $item) {
                 $isBinary = $fieldMetadata['binary'];
                 if ($isBinary) {
                     if (!is_string($item)) {
@@ -136,16 +154,18 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                     $contents = (string) $item;
                 }
 
-                $safeName = str_replace(['\\', '"', "\r", "\n"], ['\\\\', '\\"', '', ''], $fieldName);
+                $partName = $fieldName . ($isArray ? '[]' : '');
+                $safeName = str_replace(['\\', '"', "\r", "\n"], ['\\\\', '\\"', '', ''], $partName);
                 $part = '--' . $boundary . "\r\n";
                 $part .= 'Content-Disposition: form-data; name="' . $safeName . '"';
                 if ($isBinary) {
-                    $filename = $files[$fieldName]['filename'] ?? str_replace(["\r", "\n"], '', $fieldName);
+                    $fileOptions = $isArray ? ($files[$fieldName][$index] ?? []) : ($files[$fieldName] ?? []);
+                    $filename = $fileOptions['filename'] ?? str_replace(["\r", "\n"], '', $fieldName);
                     $safeFilename = str_replace(['\\', '"'], ['\\\\', '\\"'], $filename);
                     $part .= '; filename="' . $safeFilename . '"';
                 }
                 $part .= "\r\n";
-                $contentType = $files[$fieldName]['contentType'] ?? $fieldMetadata['contentType'] ?? ($isBinary ? 'application/octet-stream' : (($fieldMetadata['json'] ?? false) ? 'application/json' : 'text/plain'));
+                $contentType = ($isBinary ? ($fileOptions['contentType'] ?? null) : null) ?? $fieldMetadata['contentType'] ?? ($isBinary ? 'application/octet-stream' : (($fieldMetadata['json'] ?? false) ? 'application/json' : 'text/plain'));
                 $part .= 'Content-Type: ' . $contentType . "\r\n\r\n";
                 $parts[] = $part . $contents . "\r\n";
             }
@@ -385,7 +405,10 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
 
         return $mediaType === 'application/json'
-            || (str_starts_with($mediaType, 'application/') && str_ends_with($mediaType, '+json'));
+{% if config.jsonResponseMediaTypes is not empty %}
+            || in_array($mediaType, {{ config.jsonResponseMediaTypes|map(type => type|lower)|php_export|raw }}, true)
+{% endif %}
+            || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'));
     }
 
     private function decodeErrorPayload(string $contentType, string $body): mixed
@@ -501,6 +524,32 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% endif %}
 
 {% if hasResponsePayloads %}
+{% if group.operations|filter(op => op.hasStatusSpecificResponseContentTypes() and op.clientStatusMediaResponses is empty)|length > 0 %}
+    /**
+     * @param array<int|string, list<string>> $contentTypesByStatus
+     *
+     * @return list<string>
+     */
+    private function responseContentTypesForStatus(array $contentTypesByStatus, int $statusCode): array
+    {
+        return $contentTypesByStatus[$statusCode]
+            ?? $contentTypesByStatus[(string) intdiv($statusCode, 100) . 'XX']
+            ?? $contentTypesByStatus['default']
+            ?? [];
+    }
+
+{% endif %}
+{% if group.operations|filter(op => op.clientStringSuccessMediaTypes() is not empty and op.clientStatusMediaResponses is empty)|length > 0 %}
+    /**
+     * @param array<int, list<string>> $mediaTypesByStatus
+     *
+     * @return list<string>
+     */
+    private function stringMediaTypesForStatus(array $mediaTypesByStatus, int $statusCode): array
+    {
+        return $mediaTypesByStatus[$statusCode] ?? [];
+    }
+{% endif %}
     /**
      * @param list<string> $declaredContentTypes
      */
@@ -569,7 +618,10 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             }
             $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
             $encoding = $mediaType === 'application/json'
-                || (str_starts_with($mediaType, 'application/') && str_ends_with($mediaType, '+json'))
+{% if config.jsonResponseMediaTypes is not empty %}
+                || in_array($mediaType, {{ config.jsonResponseMediaTypes|map(type => type|lower)|php_export|raw }}, true)
+{% endif %}
+                || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'))
                 ? 'json'
                 : (str_starts_with($mediaType, 'text/') ? 'text' : 'binary');
         }
@@ -618,7 +670,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% else %}
     ) {}
 {% endif %}
-{% if config.validationStrategy.name == 'NativeMethod' and (config.validateClientRequest or config.validateClientResponse) %}
+{% if config.validationStrategy.name == 'NativeMethod' and (needsClientPayloadValidation or needsClientRequestValidation) %}
 
 {{ payloadValidation.renderNativePayloadMethod(
     '    ',
@@ -627,7 +679,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     config.validateClientResponse and hasValidatableResponsePayloads
 )|trim("\n", 'right') }}
 {% endif %}
-{% if config.validationStrategy.name == 'SymfonyConstraints' and (config.validateClientRequest or config.validateClientResponse) %}
+{% if config.validationStrategy.name == 'SymfonyConstraints' and (needsClientPayloadValidation or needsClientRequestValidation) %}
 
 {{ payloadValidation.renderSymfonyPayloadMethod(
     '    ',
@@ -740,15 +792,20 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% if hasSecurityCookies and op.cookieParams is not empty %}
         $cookies = array_merge($cookies, $security['cookies']);
 {% endif %}
+{% set hasGuaranteedCookie = op.cookieParams|filter(p => p.required and (not p.isArray() or not p.explode))|length > 0 %}
+{% if not hasGuaranteedCookie %}
         if ($cookies !== []) {
-{% if op.headerParams|filter(p => p.wireName|lower == 'cookie')|length > 0 %}
-            $headers['Cookie'] = isset($headers['Cookie'])
-                ? $headers['Cookie'] . '; ' . implode('; ', $cookies)
-                : implode('; ', $cookies);
-{% else %}
-            $headers['Cookie'] = implode('; ', $cookies);
 {% endif %}
+{% if op.headerParams|filter(p => p.wireName|lower == 'cookie')|length > 0 %}
+        {% if not hasGuaranteedCookie %}    {% endif %}$headers['Cookie'] = isset($headers['Cookie'])
+        {% if not hasGuaranteedCookie %}    {% endif %}    ? $headers['Cookie'] . '; ' . implode('; ', $cookies)
+        {% if not hasGuaranteedCookie %}    {% endif %}    : implode('; ', $cookies);
+{% else %}
+        {% if not hasGuaranteedCookie %}    {% endif %}$headers['Cookie'] = implode('; ', $cookies);
+{% endif %}
+{% if not hasGuaranteedCookie %}
         }
+{% endif %}
 {% endif %}
 {% if op.responseAcceptHeader() != '' %}
 {% if op.headerParams is empty and not hasCookies and not isSecured %}

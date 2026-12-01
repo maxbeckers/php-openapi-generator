@@ -97,13 +97,20 @@ class ModelGenerator implements GeneratorInterface
      * Must be called after SchemaResolver::resolve().
      *
      * @param array<string, SchemaKind> $kinds
+     * @param array<string, true> $responseUnionRoots
      *
      * @return GenerationContext[]
      */
-    public function buildContexts(Components $components, array $kinds): array
+    public function buildContexts(Components $components, array $kinds, array $responseUnionRoots = []): array
     {
         $this->resolvePropertyNames($components);
         $unionWrapperRoots = $this->getUndiscriminatedUnionWrapperRoots($components);
+        foreach ($responseUnionRoots as $schemaName => $_) {
+            $schema = $components->schemas[$schemaName] ?? null;
+            if ($schema !== null && $this->isObjectReferenceUnion($schema, $components)) {
+                $unionWrapperRoots[$schemaName] = true;
+            }
+        }
         $contexts = [];
 
         foreach ($kinds as $schemaName => $kind) {
@@ -329,6 +336,10 @@ class ModelGenerator implements GeneratorInterface
                 foreach ($members as $sub) {
                     if ($sub->ref !== null) {
                         $refName = $this->extractRefName($sub->ref);
+                        if ($isUnionWrapper && $this->resolver->getKind($refName) === SchemaKind::Alias) {
+                            $unionTypes[] = null;
+                            continue;
+                        }
                         $fqcn = $namespace . '\\' . $this->generatedSchemaName($refName);
                         $unionTypes[] = $imports->add($fqcn);
                     } elseif ($isUnionWrapper) {
@@ -425,9 +436,14 @@ class ModelGenerator implements GeneratorInterface
         $owners = [];
         $wrapperRoots = [];
         foreach ($components->schemas as $rootName => $schema) {
+            $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+            $hasNullableObjectType = in_array('object', $types, true)
+                && in_array('null', $types, true)
+                && array_diff($types, ['null', 'object']) === [];
             if ($schema->discriminator !== null
                 || $schema->allOf !== []
-                || ($schema->type !== 'object' && $schema->properties === [])
+                || ($schema->type !== 'object' && $schema->properties === []
+                    && $types !== [] && !$hasNullableObjectType)
                 || (
                     $this->config->validationStrategy === ValidationStrategy::NativeMethod
                     && $this->config->propertyPresenceMode === PropertyPresenceMode::Sentinel
@@ -472,14 +488,13 @@ class ModelGenerator implements GeneratorInterface
                 $branch = $components->schemas[$branchName] ?? null;
                 if ($branch === null
                     || ($branch->type !== 'object' && $branch->properties === [])
-                    || $branch->allOf !== []
                 ) {
                     $allBranchesSupported = false;
                     continue;
                 }
                 $owners[$branchName][$rootName] = true;
             }
-            if ($hasRawValueBranch && $allBranchesSupported) {
+            if (($hasRawValueBranch || $hasNullableObjectType) && $allBranchesSupported) {
                 $wrapperRoots[$rootName] = true;
             }
         }
@@ -494,6 +509,43 @@ class ModelGenerator implements GeneratorInterface
         }
 
         return $wrapperRoots;
+    }
+
+    private function isObjectReferenceUnion(Schema $schema, Components $components): bool
+    {
+        if ($schema->discriminator !== null || $schema->allOf !== [] || $schema->properties !== []
+            || !in_array($schema->type, [null, 'object'], true)
+        ) {
+            return false;
+        }
+        $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+        if ($members === []) {
+            return false;
+        }
+        foreach ($members as $member) {
+            if ($member->ref === null || !str_starts_with($member->ref, '#/components/schemas/')) {
+                return false;
+            }
+            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($member->ref, strlen('#/components/schemas/'))));
+            $branch = $components->schemas[$name] ?? null;
+            $isObject = $branch !== null
+                && ($branch->type === 'object' || $branch->properties !== [])
+                && $branch->allOf === [];
+            $isArrayAlias = $branch !== null
+                && $this->resolver->getKind($name) === SchemaKind::Alias
+                && $branch->type === 'array'
+                && $branch->items !== null
+                && ($branch->items->type === 'object'
+                    || $branch->items->properties !== []
+                    || ($branch->items->ref !== null
+                        && $this->resolver->getKind($this->extractRefName($branch->items->ref)) === SchemaKind::Object));
+            if (!$isObject && !$isArrayAlias
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function isRequiredOnlyUnionBranch(Schema $schema): bool

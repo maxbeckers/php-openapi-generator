@@ -85,11 +85,26 @@ Other error response shapes are not accepted as typed response variants.
 
 Typed success responses may select a declared media type with `Content-Type`
 when the representations are supported referenced JSON models (including
-arrays), an open JSON object, unconstrained JSON strings, or raw strings.
+arrays), inline unions of object model references, an open JSON object,
+unconstrained JSON strings, or raw strings,
+including multiple concrete raw media types.
 The adapter verifies the body against the selected representation and preserves
 raw bytes. Open JSON objects use `stdClass`, including for empty objects.
-Multiple body-bearing success statuses, streaming responses and unsupported
-schema constraints remain outside this contract.
+These alternatives require `generateToArray` and normally a single body-bearing
+success status. Multiple body-bearing success statuses are supported when
+each offers one or more unconstrained string representations, in any combination
+of JSON, text and binary media types. A single representation's content type
+is supplied if omitted; alternatives require an explicit content type.
+Status-specific responses may also combine a single non-nullable referenced
+JSON object model per model status with string representations on other statuses.
+Streaming responses and unsupported schema constraints remain outside this contract.
+
+For a single JSON representation on an exact success status, generated servers supply
+its declared media type for the selected status when omitted and typed servers
+reject conflicting content types. For a single non-nullable referenced JSON
+object response, typed servers also require the model declared for that status.
+Nonstandard JSON media types without a `+json` suffix require an
+explicit `$config->jsonResponseMediaTypes` entry.
 
 For a single wildcard success representation with an unconstrained
 `string`/`binary` schema, typed responses must supply a concrete `Content-Type`

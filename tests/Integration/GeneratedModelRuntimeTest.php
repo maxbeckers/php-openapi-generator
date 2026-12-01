@@ -10,6 +10,7 @@ use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class GeneratedModelRuntimeTest extends TestCase
@@ -132,6 +133,73 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame($input, $model->toArray());
         self::assertInstanceOf($namespace . '\\Alpha', $model);
         self::assertSame([], $model->validate());
+    }
+
+    public function testUnionWrapperWithDiscriminatorParentValidatesWithoutInheritanceCalls(): void
+    {
+        $namespace = $this->generateModels('union-wrapper-with-discriminator-parent.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\InnerUnion';
+        $model = $class::fromArray(['kind' => 'first']);
+
+        self::assertSame(['kind' => 'first'], $model->toArray());
+        self::assertSame([], $model->validate());
+        self::assertSame([], $model->validateForRequest());
+        self::assertSame([], $model->validateForResponse());
+    }
+
+    public function testNestedArrayItemsWithScalarUnionsRemainArrays(): void
+    {
+        $namespace = $this->generateModels('nested-array-scalar-union.yaml');
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\ProjectView';
+        $sortBy = [[123, 'asc'], ['priority', 'desc']];
+
+        self::assertSame(['sort_by' => $sortBy], $class::fromArray(['sort_by' => $sortBy])->toArray());
+    }
+
+    public function testNullableObjectReferenceUnionUsesWrapperInsteadOfInvalidInheritance(): void
+    {
+        $namespace = $this->generateModels('nullable-object-reference-union.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\Conditions';
+        $model = $class::fromArray(['kind' => 'first', 'shared' => 'value']);
+
+        self::assertSame(['kind' => 'first', 'shared' => 'value'], $model->toArray());
+        self::assertInstanceOf($namespace . '\\FirstCondition', $model->matches[0]);
+    }
+
+    public function testGeneratedConstructorPlacesRequiredParametersBeforeOptionalOnes(): void
+    {
+        $namespace = $this->generateModels('constructor-required-order.yaml');
+        $this->registerModelAutoloader($namespace);
+        $constructor = new \ReflectionMethod($namespace . '\\ModelWithOptionalBeforeRequired', '__construct');
+        $parameters = $constructor->getParameters();
+
+        self::assertSame('required', $parameters[0]->getName());
+        self::assertSame('optional', $parameters[1]->getName());
+        self::assertTrue($parameters[1]->isOptional());
+    }
+
+    public function testInheritedNullablePropertiesRemainSafeInRequiredChildModels(): void
+    {
+        $namespace = $this->generateModels('nullable-inherited-properties.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->allowNullableObjectIntersection = true;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\ArchivedLabel';
+        $input = ['archived_by' => ['login' => 'octo']];
+        $model = $class::fromArray($input);
+
+        self::assertSame($input, $model->toArray());
+        self::assertSame([], $model->validate());
+        self::assertSame([], $model->validateForRequest());
+        self::assertSame([], $model->validateForResponse());
     }
 
     public function testNullableNumericIntersectionGeneratesIntegerOrNullProperty(): void
@@ -369,11 +437,26 @@ final class GeneratedModelRuntimeTest extends TestCase
         }
     }
 
-    public function testOpenScalarObjectPreservesAdditionalPropertiesAndAvoidsNameCollisions(): void
+    public static function openScalarObjectConfigurations(): iterable
     {
-        $namespace = $this->generateModels('multipart-json-object.yaml', static function (GeneratorConfig $config): void {
-            $config->validationStrategy = ValidationStrategy::NativeMethod;
-            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        foreach (ValidationStrategy::cases() as $validation) {
+            foreach ([PropertyPresenceMode::Null, PropertyPresenceMode::Sentinel] as $presence) {
+                if ($validation === ValidationStrategy::SymfonyConstraints && $presence === PropertyPresenceMode::Sentinel) {
+                    continue;
+                }
+                yield $validation->value . '-' . $presence->value => [$validation, $presence];
+            }
+        }
+    }
+
+    #[DataProvider('openScalarObjectConfigurations')]
+    public function testOpenScalarObjectPreservesAdditionalPropertiesAndAvoidsNameCollisions(
+        ValidationStrategy $validation,
+        PropertyPresenceMode $presence,
+    ): void {
+        $namespace = $this->generateModels('multipart-json-object.yaml', static function (GeneratorConfig $config) use ($validation, $presence): void {
+            $config->validationStrategy = $validation;
+            $config->propertyPresenceMode = $presence;
         });
         $this->registerModelAutoloader($namespace);
         $class = $namespace . '\\Collision';
@@ -382,9 +465,19 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame('known', $model->additionalProperties);
         self::assertSame(['extra' => $object, 'optional' => null], $model->additionalProperties2);
         self::assertSame(['extra' => $object, 'optional' => null, 'additional_properties' => 'known'], $model->toArray());
-        self::assertSame([], $model->validate());
+        if ($validation === ValidationStrategy::NativeMethod) {
+            self::assertSame([], $model->validate());
+        }
         self::assertSame($model->toArray(), $model->toRequestArray());
         self::assertSame($model->toArray(), $model->toResponseArray());
+        foreach ([[], ['additional_properties' => null]] as $invalid) {
+            try {
+                $class::fromArray($invalid);
+                self::fail('Required non-null properties must be present.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('additional_properties', $exception->getMessage());
+            }
+        }
         try {
             new $class('known', ['additional_properties' => 'conflict']);
             self::fail('Declared properties must not be supplied as additional properties.');
@@ -550,6 +643,108 @@ final class GeneratedModelRuntimeTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         $left::fromArray(['kind' => 'unknown']);
+    }
+
+    /** @return iterable<string, array{PropertyPresenceMode}> */
+    public static function unionPresenceModes(): iterable
+    {
+        yield 'null presence' => [PropertyPresenceMode::Null];
+        yield 'sentinel presence' => [PropertyPresenceMode::Sentinel];
+    }
+
+    #[DataProvider('unionPresenceModes')]
+    public function testAudioResponseUnionMatchingDoesNotSelectTheFirstOverlappingBranch(PropertyPresenceMode $presence): void
+    {
+        $namespace = $this->generateModels('openai-audio-response-unions.yaml', static function (GeneratorConfig $config) use ($presence): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->propertyPresenceMode = $presence;
+        });
+        $this->registerModelAutoloader($namespace);
+        $translation = $namespace . '\\TranslationResponse';
+        $transcription = $namespace . '\\TranscriptionResponse';
+        $simple = ['text' => 'hello'];
+        $verbose = ['text' => 'hello', 'language' => 'english', 'duration' => 1.5, 'segments' => [['text' => 'hello']]];
+
+        $result = $translation::fromResponseArray($simple);
+        self::assertSame($simple, $result->toResponseArray());
+        self::assertInstanceOf($namespace . '\\TranslationJson', $result->matches[0]);
+
+        foreach ([$verbose, ['language' => 'english'], ['text' => 123]] as $invalid) {
+            try {
+                $translation::fromResponseArray($invalid);
+                self::fail('Translation oneOf must reject zero or multiple matches.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('exactly one', $exception->getMessage());
+            }
+        }
+
+        $result = $transcription::fromResponseArray($verbose);
+        self::assertSame($verbose, $result->toResponseArray());
+        self::assertCount(2, $result->matches);
+        self::assertInstanceOf($namespace . '\\TranslationJson', $result->matches[0]);
+        self::assertInstanceOf($namespace . '\\TranslationVerboseJson', $result->matches[1]);
+        $inline = ($namespace . '\\InlineResponse')::fromResponseArray(['message' => 'hello']);
+        self::assertSame([['message' => 'hello']], $inline->matches);
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
+    public function testUnionBranchUniqueItemsUsesJsonValueEquality(): void
+    {
+        $namespace = $this->generateModels('openai-audio-response-unions.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\UniqueResponse';
+
+        foreach ([
+            [1, 1.0],
+            [['a' => 1, 'b' => [2]], ['b' => [2.0], 'a' => 1.0]],
+        ] as $values) {
+            try {
+                $class::fromArray(['values' => $values]);
+                self::fail('JSON-equal items must not satisfy uniqueItems.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString('exactly one', $exception->getMessage());
+            }
+
+            $fallback = ['values' => $values, 'text' => 'fallback'];
+            self::assertSame($fallback, $class::fromArray($fallback)->toArray());
+        }
+
+        foreach ([
+            [1, '1', true, null],
+            [9007199254740992, 9007199254740993],
+            [9007199254740993, 9007199254740992.0],
+            [['a' => 1], ['a' => 2]],
+            [[1, 2], [2, 1]],
+        ] as $values) {
+            $input = ['values' => $values];
+            self::assertSame($input, $class::fromArray($input)->toArray());
+        }
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
+    public function testUnionBranchNumericConstantsPreserveLargeIntegerPrecision(): void
+    {
+        $namespace = $this->generateModels('openai-audio-response-unions.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\NumericResponse';
+        foreach ([9007199254740992, 9007199254740992.0] as $number) {
+            $input = ['number' => $number];
+            self::assertSame($input, $class::fromArray($input)->toArray());
+        }
+
+        try {
+            $class::fromArray(['number' => 9007199254740993]);
+            self::fail('Distinct large integers must not match the same numeric constant.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('exactly one', $exception->getMessage());
+        }
+
+        $fallback = ['number' => 9007199254740993, 'fallback' => true];
+        self::assertSame($fallback, $class::fromArray($fallback)->toArray());
     }
 
     public function testArrayItemUnionSurvivesObjectPropertyIntersection(): void
@@ -750,6 +945,42 @@ final class GeneratedModelRuntimeTest extends TestCase
             self::fail('A boolean value outside the enum must be rejected.');
         } catch (\InvalidArgumentException $exception) {
             self::assertStringContainsString('Unknown value for disabled', $exception->getMessage());
+        }
+    }
+
+    public function testBooleanEnumUnknownPoliciesAndParameterValues(): void
+    {
+        foreach (EnumUnknownDefault::cases() as $policy) {
+            $namespace = $this->generateModels('boolean-enums.yaml', static function (GeneratorConfig $config) use ($policy): void {
+                $config->enumUnknownDefault = $policy;
+            });
+            $this->registerModelAutoloader($namespace);
+            $disabled = $namespace . '\\Disabled';
+            $state = $namespace . '\\SwitchState';
+            self::assertSame($disabled::FalseValue, $disabled::fromArray(false));
+            self::assertSame($state::TrueValue, $state::fromArray(true));
+            self::assertSame($state::FalseValue, $state::fromParameter('false'));
+            self::assertSame($state::TrueValue, $state::fromParameter('true'));
+            self::assertNull($disabled::fromParameter('true'));
+            self::assertNull($state::fromParameter('1'));
+
+            foreach ([true, 'false'] as $unknown) {
+                if ($policy === EnumUnknownDefault::Throw) {
+                    try {
+                        $disabled::fromArray($unknown);
+                        self::fail('Unknown boolean enum values must throw.');
+                    } catch (\ValueError) {
+                        self::assertTrue(true);
+                    }
+                } elseif ($policy === EnumUnknownDefault::Null) {
+                    self::assertNull($disabled::fromArray($unknown));
+                } else {
+                    self::assertSame($disabled::FalseValue, $disabled::fromArray($unknown));
+                }
+            }
+            $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+            $this->removeGeneratedCodeOutput();
+            $this->initializeGeneratedCodeTestSupport();
         }
     }
 

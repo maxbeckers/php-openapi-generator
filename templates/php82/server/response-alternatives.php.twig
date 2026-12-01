@@ -1,10 +1,20 @@
         $responseAlternatives = {{ op.serverMediaAlternatives()|php_export_inline|raw }};
-        if (isset($responseAlternatives[$result->statusCode])) {
-            $mediaType = $this->responseAlternativeMediaType($result->headers);
-            if ($mediaType === null || !isset($responseAlternatives[$result->statusCode][$mediaType])) {
+        $statusAlternatives = $this->responseAlternativesForStatus($responseAlternatives, $result->statusCode);
+        if ($statusAlternatives !== null) {
+            $headers = $result->headers;
+            $mediaType = $this->responseAlternativeMediaType($headers);
+{% if op.serverSingleSuccessMediaTypes() is not empty %}
+            $singleSuccessMediaTypes = {{ op.serverSingleSuccessMediaTypes()|php_export_inline|raw }};
+            $singleSuccessMediaType = $this->responseMediaTypeForStatus($singleSuccessMediaTypes, $result->statusCode);
+            if ($mediaType === null && $singleSuccessMediaType !== null) {
+                $mediaType = $singleSuccessMediaType;
+                $headers['Content-Type'] = $mediaType;
+            }
+{% endif %}
+            if ($mediaType === null || !isset($statusAlternatives[$mediaType])) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} requires a declared response Content-Type.');
             }
-            $body = $this->encodeResponseAlternative($result->body, $responseAlternatives[$result->statusCode][$mediaType], $mediaType);
+            $body = $this->encodeResponseAlternative($result->body, $statusAlternatives[$mediaType], $mediaType);
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
             $this->validateNativeResponsePayload($result->body);
 {% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerResponse %}
@@ -14,13 +24,16 @@
 {% endif %}
 {% if psr15 %}
             $response = $this->responseFactory->createResponse($result->statusCode);
-            foreach ($result->headers as $name => $value) {
+            foreach ($headers as $name => $value) {
                 $response = $response->withHeader($name, $value);
             }
             $response->getBody()->write($body);
 
             return $response;
 {% else %}
-            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($body, $result->statusCode, $result->headers);
+{% if config.validateServerResponse and (config.validationStrategy.name == 'NativeMethod' or config.validationStrategy.name == 'SymfonyConstraints' or (config.validationStrategy.name == 'LaravelValidation' and config.frameworkTarget.value == 'laravel')) %}
+
+{% endif %}
+            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($body, $result->statusCode, $headers);
 {% endif %}
         }

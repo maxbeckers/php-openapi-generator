@@ -44,19 +44,22 @@ enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
 {% else %}
             return null;
 {% endif %}
-                }
-{% for case in enumCases %}
-        if ($value === {{ case.value ? 'true' : 'false' }}) {
-            return self::{{ case.caseName }};
         }
+
+        return match ($value) {
+{% for case in enumCases %}
+            {{ case.value ? 'true' : 'false' }} => self::{{ case.caseName }},
 {% endfor %}
+{% if enumCases|length < 2 %}
 {% if config.enumUnknownDefault.value == 'throw' %}
-        throw new \ValueError('Invalid value for {{ schema.className }}.');
+            default => throw new \ValueError('Invalid value for {{ schema.className }}.'),
 {% elseif config.enumUnknownDefault.value == 'raw' %}
-        return {{ schema.className }}::cases()[0];
+            default => {{ schema.className }}::cases()[0],
 {% else %}
-        return null;
+            default => null,
 {% endif %}
+{% endif %}
+        };
 {% elseif isIntEnum %}
         if (!is_int($value) && !is_string($value)) {
 {% if config.enumUnknownDefault.value == 'throw' %}
@@ -107,20 +110,12 @@ enum {{ schema.className }}: {{ isIntEnum ? 'int' : 'string' }}
 {% if isBooleanEnum %}
     public static function fromParameter(string $value): ?self
     {
-        $boolean = match ($value) {
-            'true' => true,
-            'false' => false,
+        return match ($value) {
+{% for case in enumCases %}
+            {{ (case.value ? 'true' : 'false')|php_export }} => self::{{ case.caseName }},
+{% endfor %}
             default => null,
         };
-        if ($boolean === null) {
-            return null;
-        }
-{% for case in enumCases %}
-        if ($boolean === {{ case.value ? 'true' : 'false' }}) {
-            return self::{{ case.caseName }};
-        }
-{% endfor %}
-        return null;
     }
 
     public function toArray(): bool

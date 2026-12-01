@@ -80,9 +80,10 @@ strings after checking the declared `Content-Type`. Multipart object bodies
 hydrate the same DTO contract from form fields and uploaded file contents; file
 values are strings and multipart filenames are not passed separately. Numeric
 and boolean multipart fields (including array elements) are converted to their
-declared types; invalid values are rejected. With native validation, supported
-open scalar object fields are parsed as JSON with either presence mode; closed
-scalar object fields require sentinel presence. PHP
+declared types; invalid values are rejected. Supported open scalar object
+fields are parsed as JSON with either compatible presence mode; Symfony
+constraints cannot be combined with sentinel presence. Closed scalar object
+fields require native validation and sentinel presence. PHP
 form parsing does not expose their individual content-type headers. Missing
 required bodies or multipart fields, failed uploads, invalid payloads or mismatched content types throw a
 `BadRequestHttpException` (HTTP 400); optional bodies are passed as `null` when

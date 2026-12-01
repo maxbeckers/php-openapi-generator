@@ -1,8 +1,9 @@
 {%- set hasReadonly = config.phpReadonly and config.generateConstructor -%}
 {%- set unionValueDocType = schema.hasScalarUnionBranch ? 'mixed' : 'array<array-key, mixed>' -%}
 {%- set unionValuePhpType = schema.hasScalarUnionBranch ? 'mixed' : 'array' -%}
+{%- set orderedConstructorProperties = schema.constructorProperties|sort((a, b) => (((not a.required) or a.hasDefault) ? 1 : 0) <=> (((not b.required) or b.hasDefault) ? 1 : 0)) -%}
 {%- set isAdditionalPropertiesMap = schema.schema.type == 'object' and schema.schema.additionalProperties is not null and schema.schema.additionalProperties is not same as(false) and schema.schema.properties is empty and schema.properties is empty -%}
-{%- set preservesAdditionalProperties = schema.schema.openScalarObject and schema.parentClass is null and config.generateConstructor and config.validationStrategy.name == 'NativeMethod' -%}
+{%- set preservesAdditionalProperties = schema.schema.openScalarObject and schema.parentClass is null and config.generateConstructor -%}
 {%- set extraName = schema.additionalPropertiesName() -%}
 {%- set hasLaravelRuleEnrichment = config.validationStrategy.name == 'LaravelValidation' and schema.properties|filter(prop => prop.schema.ref is not null or (prop.schema.type == 'array' and prop.schema.items is not null and prop.schema.items.ref is not null) or (prop.schema.type == 'array' and prop.schema.uniqueItems))|length > 0 -%}
 {%- import 'model/macros/validation.php.twig' as validation -%}
@@ -53,6 +54,7 @@ use Symfony\Component\Validator\Constraints as Assert;
     public function __construct(
         public {% if config.phpReadonly %}readonly {% endif %}mixed $data,
         public {% if config.phpReadonly %}readonly {% endif %}array $matches,
+        public {% if config.phpReadonly %}readonly {% endif %}mixed $responseJsonValue = null,
     ) {}
 {% else %}
 {% if config.generateConstructor %}
@@ -62,7 +64,7 @@ use Symfony\Component\Validator\Constraints as Assert;
      */
     public function __construct(public array $additionalProperties = []) {}
 {% else %}
-{% set arrayProperties = schema.constructorProperties|filter(prop => prop.phpType ends with '[]' or prop.phpType == 'array') %}
+{% set arrayProperties = orderedConstructorProperties|filter(prop => prop.phpType ends with '[]' or prop.phpType == 'array' or 'array' in prop.phpType|split('|')) %}
 {% if (config.generatePhpDoc and arrayProperties is not empty) or preservesAdditionalProperties %}
 {% set arrayDocTypes = [] %}
 {% set maxArrayDocTypeLength = 0 %}
@@ -71,8 +73,10 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% if prop.phpType ends with '[]' %}
 {% set elementType = prop.phpType|slice(0, prop.phpType|length - 2) %}
 {% set docType = 'list<' ~ (elementType starts with '?' ? elementType|slice(1) : elementType) ~ (prop.isArrayItemNullable ? '|null' : '') ~ '>' ~ (elementType starts with '?' or prop.nullable ? '|null' : '') ~ (isSentinelOptional ? '|UnsetValue' : '') %}
-{% else %}
+{% elseif prop.phpType == 'array' %}
 {% set docType = 'array<array-key, mixed>' ~ (isSentinelOptional ? '|UnsetValue' : '') %}
+{% else %}
+{% set docType = prop.phpType|split('|')|map(type => type == 'array' ? 'array<array-key, mixed>' : type)|join('|') ~ (isSentinelOptional ? '|UnsetValue' : (not prop.required and '|null' not in prop.phpType ? '|null' : '')) %}
 {% endif %}
 {% set arrayDocTypes = arrayDocTypes|merge([docType]) %}
 {% if docType|length > maxArrayDocTypeLength %}{% set maxArrayDocTypeLength = docType|length %}{% endif %}
@@ -87,7 +91,7 @@ use Symfony\Component\Validator\Constraints as Assert;
      */
 {% endif %}
     public function __construct(
-{% for prop in schema.constructorProperties %}
+{% for prop in orderedConstructorProperties %}
 {% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.required %}
 {% set validationAttributes = validation.renderValidationAttributes(config, prop, '        ')|trim("\n\r") %}
 {% if validationAttributes != '' %}
@@ -342,7 +346,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% elseif isArray %}
 {% set elementType = prop.phpType|slice(0, prop.phpType|length - 2) %}
 {% set elementScalarTypes = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
-{% set isScalarArray = elementType in elementScalarTypes %}
+{% set isScalarArray = elementType in elementScalarTypes or elementType ends with '[]' %}
 {% set hasDiscriminatedUnionItems = prop.schema is not null and prop.schema.items is not null and prop.schema.items.discriminator is not null and (prop.schema.items.oneOf is not empty or prop.schema.items.anyOf is not empty) %}
 {% if hasDiscriminatedUnionItems %}
 {% if isSentinelOptional %}
@@ -357,7 +361,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% endfor %}
                     default => $item,
                 };
-            }, $data['{{ prop.wireName }}']) : UnsetValue::Value,
+            }, array_values($data['{{ prop.wireName }}'])) : UnsetValue::Value,
 {% else %}
             {{ prop.phpName }}: array_map(static function ($item) {
                 if (!is_array($item) || !isset($item['{{ prop.schema.items.discriminator.propertyName }}'])) {
@@ -370,7 +374,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% endfor %}
                     default => $item,
                 };
-            }, $data['{{ prop.wireName }}'] ?? []),
+            }, array_values($data['{{ prop.wireName }}'] ?? [])),
 {% endif %}
 {% elseif isScalarArray %}
 {% if isSentinelOptional %}
@@ -388,7 +392,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% elseif isNullableArray %}
 {% set elementType = prop.phpType|slice(1, prop.phpType|length - 3) %}
 {% set elementScalarTypes = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
-{% set isScalarArray = elementType in elementScalarTypes %}
+{% set isScalarArray = elementType in elementScalarTypes or elementType ends with '[]' %}
 {% set hasDiscriminatedUnionItems = prop.schema is not null and prop.schema.items is not null and prop.schema.items.discriminator is not null and (prop.schema.items.oneOf is not empty or prop.schema.items.anyOf is not empty) %}
 {% if hasDiscriminatedUnionItems %}
 {% if isSentinelOptional %}
@@ -405,7 +409,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% endfor %}
                         default => $item,
                     };
-                }, $data['{{ prop.wireName }}']),
+                }, array_values($data['{{ prop.wireName }}'])),
 {% else %}
             {{ prop.phpName }}: isset($data['{{ prop.wireName }}']) ? array_map(static function ($item) {
                 if (!is_array($item) || !isset($item['{{ prop.schema.items.discriminator.propertyName }}'])) {
@@ -418,7 +422,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% endfor %}
                     default => $item,
                 };
-            }, $data['{{ prop.wireName }}']) : null,
+            }, array_values($data['{{ prop.wireName }}'])) : null,
 {% endif %}
 {% elseif isScalarArray %}
 {% if isSentinelOptional %}
@@ -587,7 +591,7 @@ use Symfony\Component\Validator\Constraints as Assert;
             $instance->matches,
         );
 
-        return new self($instance->data, $matches);
+        return new self($instance->data, $matches, $instance->responseJsonValue);
 {% else %}
         return self::fromArray($data);
 {% endif %}
@@ -639,20 +643,39 @@ use Symfony\Component\Validator\Constraints as Assert;
     /**
      * @param {{ unionValueDocType }} $data
      */
-    public static function fromResponseArray({{ unionValuePhpType }} $data): {{ schema.className }}
+    public static function fromResponseArray({{ unionValuePhpType }} $data{% if schema.isUnionWrapper %}, mixed $responseJsonValue = null{% endif %}): {{ schema.className }}
     {
+{% if schema.isUnionWrapper %}
+        $instance = self::fromArray($data);
+
+        return $responseJsonValue === null
+            ? $instance
+            : new self($instance->data, $instance->matches, $responseJsonValue);
+{% else %}
 {% set writeOnlyProperties = schema.properties|filter(prop => prop.writeOnly) %}
 {% for prop in schema.properties %}
 {% if prop.writeOnly %}
         unset($data['{{ prop.wireName }}']);
 {% endif %}
 {% endfor %}{% if writeOnlyProperties is not empty %}{{ "\n" }}{% endif %}        return {{ schema.className }}::fromArray($data);
+{% endif %}
     }
 {% else %}
     ) {}
 {% endif %}
 
 {% if config.generateToArray %}
+{% set needsArrayItemSerializer = false %}
+{% for prop in schema.properties %}
+{% set arrayType = prop.phpType starts with '?' ? prop.phpType|slice(1) : prop.phpType %}
+{% set isArrayType = arrayType ends with '[]' and arrayType != '[]' %}
+{% set arrayElement = isArrayType ? arrayType|slice(0, -2) : '' %}
+{% set hasDiscriminatedItems = isArrayType and prop.schema is not null and prop.schema.items is not null and prop.schema.items.discriminator is not null and (prop.schema.items.oneOf is not empty or prop.schema.items.anyOf is not empty) %}
+{% set hasModelItems = isArrayType and arrayElement not in ['string', 'int', 'float', 'bool', 'mixed', 'array'] and (prop.schema.items is null or prop.schema.items.format not in ['date', 'date-time', 'date-time-only']) %}
+{% if hasDiscriminatedItems or hasModelItems or prop.unionArrayItemType is not null %}
+{% set needsArrayItemSerializer = true %}
+{% endif %}
+{% endfor %}
     /**
      * @return {{ unionValueDocType }}
      */
@@ -678,7 +701,8 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% set bareType = prop.phpType starts with '?' ? prop.phpType|slice(1) : prop.phpType %}
 {% set scalars = ['string', 'int', 'float', 'bool', 'mixed', 'array', 'null'] %}
 {% set isObjectProp = bareType not in scalars and not isArray and not isNullableArray %}
-{% set isPhpNullable = prop.phpType starts with '?' or prop.phpType ends with '|null' or prop.isCircular %}
+{% set isInheritedNullable = schema.parentConstructorProperties|filter(parentProp => parentProp.phpName == prop.phpName and (parentProp.nullable or parentProp.phpType starts with '?' or parentProp.phpType ends with '|null'))|length > 0 %}
+{% set isPhpNullable = prop.phpType starts with '?' or prop.phpType ends with '|null' or prop.isCircular or isInheritedNullable %}
 {% set hasDiscriminatedUnionItems = prop.schema is not null and prop.schema.items is not null and prop.schema.items.discriminator is not null and (prop.schema.items.oneOf is not empty or prop.schema.items.anyOf is not empty) %}
 {% if isArray %}
 {% set arrayElementType = prop.phpType|slice(0, prop.phpType|length - 2) %}
@@ -701,14 +725,14 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% if config.omitNullsInToArray and isPhpNullable and not prop.required and not isSentinelOptional %}
         if ($this->{{ prop.phpName }} !== null) {
 {% if prop.unionArrayItemType is not null %}
-            $data['{{ prop.wireName }}'] = is_array($this->{{ prop.phpName }}) ? array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }}) : $this->{{ prop.phpName }};
+            $data['{{ prop.wireName }}'] = is_array($this->{{ prop.phpName }}) ? array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }}) : $this->{{ prop.phpName }};
 {% else %}
             $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
 {% endif %}
         }
 {% else %}
 {% if prop.unionArrayItemType is not null %}
-        $data['{{ prop.wireName }}'] = is_array($this->{{ prop.phpName }}) ? array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }}) : $this->{{ prop.phpName }};
+        $data['{{ prop.wireName }}'] = is_array($this->{{ prop.phpName }}) ? array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }}) : $this->{{ prop.phpName }};
 {% else %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
 {% endif %}
@@ -716,11 +740,11 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% elseif config.omitNullsInToArray and isPhpNullable and not prop.required and not isSentinelOptional %}
         if ($this->{{ prop.phpName }} !== null) {
 {% if hasDiscriminatedUnionItems %}
-            $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
+            $data['{{ prop.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }});
 {% elseif isDateArray %}
             $data['{{ prop.wireName }}'] = array_map(static fn($item) => $item{% if prop.isArrayItemNullable %}?{% endif %}->format({{ prop.schema.items.format == 'date' ? "'Y-m-d'" : 'DATE_ATOM' }}), $this->{{ prop.phpName }});
 {% elseif (isArray or isNullableArray) and not isScalarArray %}
-            $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
+            $data['{{ prop.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }});
 {% elseif isArray or isNullableArray %}
             $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
 {% elseif isDateTime %}
@@ -737,17 +761,17 @@ use Symfony\Component\Validator\Constraints as Assert;
         }
 {% else %}
 {% if hasDiscriminatedUnionItems and isArray %}
-        $data['{{ prop.wireName }}'] = array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }});
+        $data['{{ prop.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }});
 {% elseif hasDiscriminatedUnionItems and isNullableArray %}
-        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }} !== null ? array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }}) : null;
+        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }} !== null ? array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }}) : null;
 {% elseif isDateArray %}
         $data['{{ prop.wireName }}'] = {% if isNullableArray %}$this->{{ prop.phpName }} !== null ? {% endif %}array_map(static fn($item) => $item{% if prop.isArrayItemNullable %}?{% endif %}->format({{ prop.schema.items.format == 'date' ? "'Y-m-d'" : 'DATE_ATOM' }}), $this->{{ prop.phpName }}){% if isNullableArray %} : null{% endif %};
 {% elseif isArray and not isScalarArray %}
-        $data['{{ prop.wireName }}'] = array_map({% if schema.schema.requiredPropertyUnion and config.validationStrategy.name == 'NativeMethod' and config.propertyPresenceMode.value == 'sentinel' %}self::serializeValidationValue(...){% else %}static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item{% endif %}, $this->{{ prop.phpName }});
+        $data['{{ prop.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }});
 {% elseif isArray %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
 {% elseif isNullableArray and not isScalarArray %}
-        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }} !== null ? array_map(static fn($item) => is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item, $this->{{ prop.phpName }}) : null;
+        $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }} !== null ? array_map(self::serializeArrayItem(...), $this->{{ prop.phpName }}) : null;
 {% elseif isNullableArray %}
         $data['{{ prop.wireName }}'] = $this->{{ prop.phpName }};
 {% elseif isDateTime and isPhpNullable %}
@@ -785,6 +809,13 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% endif %}
     }
 
+{% if not schema.isUnionWrapper and needsArrayItemSerializer %}
+    private static function serializeArrayItem(mixed $item): mixed
+    {
+        return is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item;
+    }
+
+{% endif %}
     /**
      * @return {{ unionValueDocType }}
      */
@@ -848,7 +879,7 @@ use Symfony\Component\Validator\Constraints as Assert;
     public function toRequestJsonValue(): mixed
     {
 {% if schema.isUnionWrapper %}
-        return $this->toRequestArray();
+        return {% if schema.schema.type == 'object' and not schema.hasScalarUnionBranch %}(object) {% endif %}$this->toRequestArray();
 {% else %}
         $data = {% if schema.parentClass is not null %}(array) parent::toRequestJsonValue(){% else %}$this->toRequestArray(){% endif %};
 {% for prop in schema.properties %}
@@ -866,7 +897,7 @@ use Symfony\Component\Validator\Constraints as Assert;
     public function toResponseJsonValue(): mixed
     {
 {% if schema.isUnionWrapper %}
-        return $this->toResponseArray();
+        return $this->responseJsonValue ?? {% if schema.schema.type == 'object' and not schema.hasScalarUnionBranch %}(object) {% endif %}$this->toResponseArray();
 {% else %}
         $data = {% if schema.parentClass is not null %}(array) parent::toResponseJsonValue(){% else %}$this->toResponseArray(){% endif %};
 {% for prop in schema.properties %}
@@ -912,12 +943,13 @@ use Symfony\Component\Validator\Constraints as Assert;
      */
     public function validate(): array
     {
-        $errors = {% if schema.parentClass is not null %}parent::validate(){% else %}[]{% endif %};
+        $errors = {% if schema.parentClass is not null and not schema.isUnionWrapper %}parent::validate(){% else %}[]{% endif %};
 {% if not schema.isUnionWrapper %}
 {% for prop in schema.properties %}
 {% if not (config.splitReadWriteDtos and prop.writeOnly) %}
+{% set isInheritedNullable = schema.parentConstructorProperties|filter(parentProp => parentProp.phpName == prop.phpName and (parentProp.nullable or parentProp.phpType starts with '?' or parentProp.phpType ends with '|null'))|length > 0 %}
 {% set nativeIndent = config.propertyPresenceMode.value == 'sentinel' and not prop.required ? '            ' : '        ' %}
-{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent)|trim("\n\r") %}
+{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'all', isInheritedNullable)|trim("\n\r") %}
 {% if nativeChecks != '' %}
 {% if config.propertyPresenceMode.value == 'sentinel' and not prop.required %}
         if ($this->{{ prop.phpName }} !== UnsetValue::Value) {
@@ -942,11 +974,12 @@ use Symfony\Component\Validator\Constraints as Assert;
      */
     public function validateForRequest(): array
     {
-        $errors = {% if schema.parentClass is not null %}parent::validateForRequest(){% else %}[]{% endif %};
+        $errors = {% if schema.parentClass is not null and not schema.isUnionWrapper %}parent::validateForRequest(){% else %}[]{% endif %};
 {% if not schema.isUnionWrapper %}
 {% for prop in schema.properties %}
 {% set nativeIndent = config.propertyPresenceMode.value == 'sentinel' and not prop.required ? '            ' : '        ' %}
-{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'request')|trim("\n\r") %}
+{% set isInheritedNullable = schema.parentConstructorProperties|filter(parentProp => parentProp.phpName == prop.phpName and (parentProp.nullable or parentProp.phpType starts with '?' or parentProp.phpType ends with '|null'))|length > 0 %}
+{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'request', isInheritedNullable)|trim("\n\r") %}
 {% if nativeChecks != '' %}
 {% if config.propertyPresenceMode.value == 'sentinel' and not prop.required %}
         if ($this->{{ prop.phpName }} !== UnsetValue::Value) {
@@ -970,11 +1003,12 @@ use Symfony\Component\Validator\Constraints as Assert;
      */
     public function validateForResponse(): array
     {
-        $errors = {% if schema.parentClass is not null %}parent::validateForResponse(){% else %}[]{% endif %};
+        $errors = {% if schema.parentClass is not null and not schema.isUnionWrapper %}parent::validateForResponse(){% else %}[]{% endif %};
 {% if not schema.isUnionWrapper %}
 {% for prop in schema.properties %}
 {% set nativeIndent = config.propertyPresenceMode.value == 'sentinel' and not prop.required ? '            ' : '        ' %}
-{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'response')|trim("\n\r") %}
+{% set isInheritedNullable = schema.parentConstructorProperties|filter(parentProp => parentProp.phpName == prop.phpName and (parentProp.nullable or parentProp.phpType starts with '?' or parentProp.phpType ends with '|null'))|length > 0 %}
+{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'response', isInheritedNullable)|trim("\n\r") %}
 {% if nativeChecks != '' %}
 {% if config.propertyPresenceMode.value == 'sentinel' and not prop.required %}
         if ($this->{{ prop.phpName }} !== UnsetValue::Value) {
@@ -1040,6 +1074,10 @@ use Symfony\Component\Validator\Constraints as Assert;
 
     private static function serializeValidationValue(mixed $value): mixed
     {
+        if ($value instanceof \stdClass) {
+            return get_object_vars($value);
+        }
+
         return is_object($value) && method_exists($value, 'toArray') ? $value->toArray() : $value;
     }
 
@@ -1127,8 +1165,15 @@ use Symfony\Component\Validator\Constraints as Assert;
             if (isset($schema['maxItems']) && count($value) > $schema['maxItems']) {
                 $errors[] = $path . ' has more items than permitted.';
             }
-            if (($schema['uniqueItems'] ?? false) && count(array_unique(array_map('serialize', $value))) !== count($value)) {
-                $errors[] = $path . ' contains duplicate items.';
+            if ($schema['uniqueItems'] ?? false) {
+                $seen = [];
+                foreach ($value as $item) {
+                    if (self::validationContainsValue($seen, $item)) {
+                        $errors[] = $path . ' contains duplicate items.';
+                        break;
+                    }
+                    $seen[] = $item;
+                }
             }
             if (isset($schema['items']) && is_array($schema['items'])) {
                 foreach ($value as $index => $item) {
@@ -1211,8 +1256,18 @@ use Symfony\Component\Validator\Constraints as Assert;
 
     private static function validationValuesEqual(mixed $left, mixed $right): bool
     {
-        if ((is_int($left) || is_float($left)) && (is_int($right) || is_float($right))) {
-            return (float) $left === (float) $right;
+        if (is_int($left) && is_int($right)) {
+            return $left === $right;
+        }
+        if (is_float($left) && is_float($right)) {
+            return $left === $right;
+        }
+        if ((is_int($left) && is_float($right)) || (is_float($left) && is_int($right))) {
+            $integer = is_int($left) ? $left : $right;
+            $number = is_float($left) ? $left : $right;
+
+            return $number >= PHP_INT_MIN && $number < PHP_INT_MAX
+                && floor($number) === $number && (int) $number === $integer;
         }
         if (is_array($left) && is_array($right)) {
             if (array_is_list($left) !== array_is_list($right) || count($left) !== count($right)) {

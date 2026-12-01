@@ -104,6 +104,21 @@ non-inherited objects in this configuration reject unknown properties during
 hydration rather than silently discarding them. Other top-level union shapes
 remain subject to the normal polymorphic hydration restrictions.
 
+Undiscriminated named unions with shared or inline branches use wrapper
+models even when the union itself has no explicit `type`. A named union
+composed only of object references also uses a wrapper when directly referenced
+by a response body, without changing its standalone model behavior elsewhere.
+For a supported JSON/text success alternative, a constraint-free inline
+`oneOf` or `anyOf` of references to explicitly object-typed models is promoted
+to a generated wrapper model as well.
+Wrapper `matches` retain every matching `anyOf` branch; `oneOf` rejects zero or
+multiple matches.
+Object-typed wrappers without scalar alternatives serialize their root value
+as a JSON object, including when empty.
+Advanced schema checks compare `uniqueItems` with numeric equivalence and
+order-independent object properties. PHP arrays still cannot distinguish an
+empty JSON object from an empty JSON array in raw union values.
+
 Preflight reports `schema.intersection-unsatisfiable` when explicit type
 constraints in an `allOf` or referenced schema cannot overlap. For example,
 intersecting a null-only schema with a non-nullable object schema does not

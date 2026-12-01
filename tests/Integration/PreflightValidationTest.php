@@ -560,22 +560,51 @@ final class PreflightValidationTest extends TestCase
         self::assertTrue($this->service->validate($this->config, $this->directory)->hasErrors());
     }
 
-    public function testOpenAiFilesMultipartSupportsNativeValidationWithDefaultPresence(): void
+    public function testOpenAiFilesMultipartSupportsOpenObjectsWithDefaultPresence(): void
     {
         $this->config->specFile = 'openai-files-multipart.yaml';
         $fixtures = dirname(__DIR__) . '/Fixtures';
         foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
             $this->config->generationTarget = $target;
-            $this->config->validationStrategy = ValidationStrategy::NativeMethod;
-            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
-            $this->config->validationStrategy = ValidationStrategy::None;
-            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            foreach (ValidationStrategy::cases() as $strategy) {
+                $this->config->validationStrategy = $strategy;
+                self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            }
             $this->config->validationStrategy = ValidationStrategy::NativeMethod;
             foreach (['generateFromArray', 'generateToArray', 'generateConstructor'] as $setting) {
                 $this->config->$setting = false;
                 self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
                 $this->config->$setting = true;
             }
+        }
+    }
+
+    public function testBinaryFileArraysRequireExplicitBracketedEncodingAndNonEmptyLists(): void
+    {
+        $spec = $this->spec();
+        $field = ['type' => 'array', 'minItems' => 1, 'items' => ['type' => 'string', 'format' => 'binary']];
+        $spec['paths']['/pets']['get']['requestBody'] = [
+            'content' => ['multipart/form-data' => [
+                'schema' => ['type' => 'object', 'properties' => ['files' => $field]],
+            ]],
+        ];
+        $schema = &$spec['paths']['/pets']['get']['requestBody']['content']['multipart/form-data']['schema']['properties']['files'];
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            unset($schema['x-php-multipart-array']);
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            $schema['x-php-multipart-array'] = 'bracketed';
+            $this->writeSpec($spec);
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            $schema['minItems'] = 0;
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            $schema['minItems'] = 1;
+            $schema['items']['nullable'] = true;
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            unset($schema['items']['nullable']);
         }
     }
 
@@ -762,6 +791,9 @@ final class PreflightValidationTest extends TestCase
             'content' => ['application/json' => ['schema' => ['type' => 'string']]],
         ];
         $this->writeSpec($spec);
+        self::assertFalse($this->service->validate($this->config, $this->directory)->hasErrors());
+        $spec['paths']['/skills/{id}/content']['get']['responses']['201']['content']['application/json']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
     }
 
@@ -817,6 +849,206 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
     }
 
+    public function testCustomJsonMediaAlternativesRequireExplicitMapping(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'custom-json-media-alternatives.yaml';
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $this->config->typedResponses = true;
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        }
+        $this->config->jsonResponseMediaTypes = ['Application/Vnd.Example.Object'];
+        $this->config->generationTarget = GenerationTarget::Client;
+        $diagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->typedResponses = true;
+        $diagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->typedResponses = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/custom-json-media-alternatives.yaml'),
+        );
+        $spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.other.object']
+            = $spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.example.object'];
+        unset($spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.example.object']);
+        $this->config->specFile = 'spec.json';
+        $this->writeSpec($spec);
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->typedResponses = true;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testCustomJsonMediaTypeConfigurationRejectsInvalidValues(): void
+    {
+        foreach (['application/*', 'text/event-stream', 'application/example; charset=utf-8', '', 42] as $type) {
+            $this->config->jsonResponseMediaTypes = [$type];
+            $diagnostics = new DiagnosticBag();
+            (new PreflightValidator())->validateConfig($this->config, $diagnostics);
+            self::assertTrue($diagnostics->hasErrors());
+            self::assertContains('config.json-response-media-type', array_column($diagnostics->all(), 'code'));
+        }
+    }
+
+    public function testResponseMediaRangesRejectPartialWildcards(): void
+    {
+        $spec = $this->spec();
+        $response = $spec['paths']['/pets']['get']['responses']['200'];
+        $response['content']['application/*+json'] = $response['content']['application/json'];
+        unset($response['content']['application/json']);
+        $spec['paths']['/pets']['get']['responses']['200'] = $response;
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+            self::assertContains('representation.response', array_column($diagnostics->all(), 'code'));
+        }
+    }
+
+    public function testMultipleSuccessStatusesWithStringAlternativesRequireTypedServers(): void
+    {
+        $this->config->specFile = 'status-string-media-alternatives.yaml';
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertFalse($this->service->validate($this->config, $fixtures)->hasErrors());
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->typedResponses = true;
+        self::assertFalse($this->service->validate($this->config, $fixtures)->hasErrors());
+        $this->config->generateToArray = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->generateToArray = true;
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->generateFromArray = false;
+        self::assertFalse($this->service->validate($this->config, $fixtures)->hasErrors());
+        $this->config->generateFromArray = true;
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/status-string-media-alternatives.yaml'),
+        );
+        $original = $spec;
+        $spec['paths']['/document']['get']['responses']['201']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
+        $this->config->specFile = 'spec.json';
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $messages = implode("\n", array_map('strval', $this->service->validate($this->config, $this->directory)->all()));
+            self::assertStringContainsString('streaming', $messages);
+        }
+        $this->config->generationTarget = GenerationTarget::Server;
+        $spec = $original;
+        $spec['paths']['/document']['get']['responses']['201']['content']['application/json']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec = $original;
+        $spec['paths']['/document']['get']['responses']['202']['content']['application/octet-stream']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+        $spec = $original;
+        $this->config->generationTarget = GenerationTarget::Server;
+        $spec['paths']['/document']['get']['responses']['208'] = [
+            'description' => 'A structured response',
+            'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Record']]],
+        ];
+        $spec['components']['schemas']['Record'] = ['type' => 'object', 'properties' => ['id' => ['type' => 'string']]];
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertFalse($this->service->validate($this->config, $this->directory)->hasErrors());
+        }
+        $spec['components']['schemas']['Record']['type'] = ['object', 'null'];
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+        $spec = $original;
+        $spec['paths']['/document']['get']['responses']['206']['content']['application/octet-stream']['schema']['maxLength'] = 1;
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+    }
+
+    public function testStatusSpecificModelStringResponsesRequireSupportedConfigurations(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'status-model-string-responses.yaml';
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertFalse($this->service->validate($this->config, $fixtures)->hasErrors());
+        $this->config->generateFromArray = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->generateFromArray = true;
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->typedResponses = true;
+        self::assertFalse($this->service->validate($this->config, $fixtures)->hasErrors());
+        $this->config->generateToArray = false;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->generateToArray = true;
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/status-model-string-responses.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $spec['paths']['/records']['head'] = $spec['paths']['/records']['get'];
+        unset($spec['paths']['/records']['get']);
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testRawAudioAlternativesRequireTypedServersAndExcludeStreaming(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'openai-audio-raw-responses.yaml';
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->typedResponses = true;
+        $diagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->generationTarget = GenerationTarget::Client;
+        $diagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->generationTarget = GenerationTarget::Server;
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/openai-audio-raw-responses.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $original = $spec;
+        $spec['paths']['/speech']['post']['responses']['200']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec = $original;
+        $spec['paths']['/speech']['post']['responses']['200']['content']['audio/wav']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec = $original;
+        $spec['paths']['/speech']['post']['responses']['200']['content']['audio/*'] = ['schema' => ['type' => 'string', 'format' => 'binary']];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec = $original;
+        $spec['paths']['/speech']['post']['responses']['201'] = $spec['paths']['/speech']['post']['responses']['200'];
+        $this->writeSpec($spec);
+        self::assertFalse($this->service->validate($this->config, $this->directory)->hasErrors());
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertFalse($this->service->validate($this->config, $this->directory)->hasErrors());
+        $spec = $original;
+        $spec['paths']['/raw']['get']['responses']['200']['content']['text/plain']['schema']['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec = $original;
+        $spec['paths']['/raw']['get']['responses']['200']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
+        $this->writeSpec($spec);
+        self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
     public function testServerSuccessAlternativesRequireTypedResponsesAndSupportedSchemas(): void
     {
         $this->config->specFile = 'server-success-media-alternatives.yaml';
@@ -863,6 +1095,80 @@ final class PreflightValidationTest extends TestCase
         $spec['paths']['/commit']['get']['responses']['200']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
         $this->writeSpec($spec);
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testInlineJsonUnionAlternativesAreRestrictedAndStreamingRemainsUnsupported(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'openai-inline-audio-text-success.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $this->config->typedResponses = true;
+            $diagnostics = $this->service->validate($this->config, $fixtures);
+            self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        }
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/openai-inline-audio-text-success.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $original = $spec;
+        $spec['paths']['/transcriptions']['post']['responses']['200']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+            $messages = implode("\n", array_map('strval', $diagnostics->all()));
+            self::assertStringContainsString('text~1event-stream', $messages);
+            self::assertStringContainsString('streaming', $messages);
+        }
+        foreach ([
+            ['type' => ['object', 'null']],
+            ['minProperties' => 1],
+            ['anyOf' => [['type' => 'object']]],
+            ['oneOf' => [['type' => 'array']]],
+            ['oneOf' => [['$ref' => '#/components/schemas/Text', 'minProperties' => 1]]],
+            ['oneOf' => [['$ref' => '#/components/schemas/%54ext']]],
+        ] as $changes) {
+            $spec = $original;
+            $schema = &$spec['paths']['/translations']['post']['responses']['200']['content']['application/json']['schema'];
+            $schema = array_replace($schema, $changes);
+            unset($schema);
+            $this->writeSpec($spec);
+            foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+                $this->config->generationTarget = $target;
+                $diagnostics = $this->service->validate($this->config, $this->directory);
+                self::assertContains(
+                    'representation.response',
+                    array_column($diagnostics->all(), 'code'),
+                    json_encode($changes, JSON_THROW_ON_ERROR) . ' ' . $target->value . ' ' . implode("\n", array_map('strval', $diagnostics->all())),
+                );
+            }
+        }
+        $spec = $original;
+        $spec['components']['schemas']['Text']['type'] = ['object', 'null'];
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertContains(
+                'representation.response',
+                array_column($this->service->validate($this->config, $this->directory)->all(), 'code'),
+            );
+        }
+    }
+
+    public function testJsonUnionCanBeSelectedAlongsidePlainTextSuccess(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'openai-audio-text-success.yaml';
+        $this->config->generationTarget = GenerationTarget::Client;
+        $diagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->typedResponses = true;
+        $diagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
     }
 
     public function testMixedErrorRepresentationsAreSupportedForClients(): void
@@ -962,6 +1268,31 @@ final class PreflightValidationTest extends TestCase
         }
     }
 
+    public function testHeterogeneousSuccessRepresentationsRequireTypedServerResponses(): void
+    {
+        $this->config->specFile = 'heterogeneous-array-object-response.yaml';
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $this->config->generateFromArray = true;
+        $this->config->generateToArray = true;
+        $this->config->jsonResponseMediaTypes = ['application/vnd.example.object'];
+
+        $fixtures = __DIR__ . '/../Fixtures';
+        $this->config->typedResponses = false;
+        $untypedDiagnostics = $this->service->validate($this->config, $fixtures);
+        $representationErrors = array_values(array_filter(
+            $untypedDiagnostics->all(),
+            static fn (Diagnostic $diagnostic): bool => $diagnostic->code === 'representation.response',
+        ));
+        self::assertCount(1, $representationErrors);
+        self::assertStringContainsString('Alternative response representations must declare the same schema.', $representationErrors[0]->message);
+        self::assertSame('/paths/~1content/get/responses/200/content/application~1vnd.example.object', $representationErrors[0]->pointer);
+
+        $this->config->typedResponses = true;
+        $typedDiagnostics = $this->service->validate($this->config, $fixtures);
+        self::assertNotContains('representation.response', array_column($typedDiagnostics->all(), 'code'));
+    }
+
     public function testDistinctJsonErrorAlternativesSupportTypedAndUntypedClientErrors(): void
     {
         $this->config->specFile = 'github-json-error-alternatives.yaml';
@@ -976,6 +1307,8 @@ final class PreflightValidationTest extends TestCase
         $this->config->typedErrorResponses = false;
         $this->config->generationTarget = GenerationTarget::Server;
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        $this->config->typedResponses = true;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
     }
 
     public function testDistinctJsonAlternativesRejectAmbiguousAndUnsupportedShapes(): void

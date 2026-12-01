@@ -1,0 +1,23 @@
+openapi: 3.1.0
+info:
+  title: Structured JSON response
+  version: 1.0.0
+paths:
+  /item:
+    get:
+      operationId: getItem
+      tags: [Items]
+      responses:
+        '200':
+          description: A structured JSON response
+          content:
+            text/vnd.example+json:
+              schema:
+                $ref: '#/components/schemas/Item'
+components:
+  schemas:
+    Item:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}

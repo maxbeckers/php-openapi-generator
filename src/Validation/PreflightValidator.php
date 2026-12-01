@@ -10,7 +10,7 @@ use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
-use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentation;
+use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentationRules;
 use MaxBeckers\OpenApiGenerator\Loader\RequiredPropertyUnion;
 use MaxBeckers\OpenApiGenerator\Loader\OpenScalarObject;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
@@ -45,6 +45,18 @@ final class PreflightValidator
                         '(configuration)',
                     ));
                 }
+            }
+        }
+        foreach ($config->jsonResponseMediaTypes as $key => $type) {
+            if (!$this->isValidJsonResponseMediaType($type)) {
+                $diagnostics->add(new Diagnostic(
+                    'config.json-response-media-type',
+                    'error',
+                    Diagnostic::append('/jsonResponseMediaTypes', (string) $key),
+                    'Invalid custom JSON response media type.',
+                    'Use a concrete media type without parameters; event streams are not JSON responses.',
+                    '(configuration)',
+                ));
             }
         }
         $checks = [
@@ -152,6 +164,7 @@ final class PreflightValidator
      */
     public function validateSpec(OpenApiSpec $spec, array $raw, GeneratorConfig $config, DiagnosticBag $diagnostics, callable $source): void
     {
+        $responseRepresentation = new ResponseRepresentationRules($config->jsonResponseMediaTypes);
         $this->supportsOpenApi30Nullable = preg_match('/^3\.0\.\d+$/', $spec->openapi) === 1;
         $report = static function (string $code, string $pointer, string $message, string $hint, bool $blocking = false) use ($config, $diagnostics, $source): void {
             [$document, $pointer] = $source($pointer);
@@ -473,11 +486,14 @@ final class PreflightValidator
                                 continue;
                             }
                             $resolvedProperty = $this->resolveLocalSchema($property, $raw);
+                            if ($this->supportsMultipartBinaryFileChoice($resolvedProperty)) {
+                                continue;
+                            }
                             $propertyType = $resolvedProperty['type'] ?? null;
                             if ($propertyType === 'object'
-                                && $config->validationStrategy === ValidationStrategy::NativeMethod
                                 && $config->generateFromArray && $config->generateToArray
-                                && (($config->propertyPresenceMode === PropertyPresenceMode::Sentinel
+                                && (($config->validationStrategy === ValidationStrategy::NativeMethod
+                                        && $config->propertyPresenceMode === PropertyPresenceMode::Sentinel
                                         && $this->supportsMultipartJsonObject($resolvedProperty))
                                     || ($config->generateConstructor
                                         && OpenScalarObject::matches($resolvedProperty)
@@ -491,10 +507,23 @@ final class PreflightValidator
                             if (!in_array($propertyType, ['string', 'integer', 'number', 'boolean'], true)) {
                                 $unsupportedRepresentation = true;
                             }
-                            if (($resolvedProperty['type'] ?? null) === 'array'
-                                && ($this->resolveLocalSchema($resolvedProperty['items'] ?? [], $raw)['format'] ?? null) === 'binary'
-                            ) {
-                                $unsupportedRepresentation = true;
+                            if (($resolvedProperty['type'] ?? null) === 'array') {
+                                $items = $this->resolveLocalSchema($resolvedProperty['items'] ?? [], $raw);
+                                if (($items['format'] ?? null) === 'binary'
+                                    && (($items['type'] ?? null) !== 'string'
+                                        || ($items['nullable'] ?? false) !== false
+                                        || ($resolvedProperty['nullable'] ?? false) !== false
+                                        || isset($property['$ref'])
+                                        || ($resolvedProperty['x-php-multipart-array'] ?? null) !== 'bracketed'
+                                        || !is_string($field)
+                                        || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field) !== 1
+                                        || array_key_exists('default', $resolvedProperty)
+                                        || !is_int($resolvedProperty['minItems'] ?? null)
+                                        || $resolvedProperty['minItems'] < 1
+                                        || !$config->generateFromArray || !$config->generateToArray)
+                                ) {
+                                    $unsupportedRepresentation = true;
+                                }
                             }
                         }
                         $encoding = is_array($rawMedia) && is_array($rawMedia['encoding'] ?? null) ? $rawMedia['encoding'] : [];
@@ -590,16 +619,29 @@ final class PreflightValidator
                     }
                 }
                 $rawSuccessType = $config->generationTarget === GenerationTarget::Server
-                    ? ResponseRepresentation::serverRawSuccessContentType($operation, $config->typedResponses)
+                    ? $responseRepresentation->serverRawSuccessContentType($operation, $config->typedResponses)
                     : null;
+                if ($responseRepresentation->supportsStatusSpecificModelStringSuccess($operation, $spec->components)
+                    && (($config->generationTarget === GenerationTarget::Client && !$config->generateFromArray)
+                        || ($config->generationTarget === GenerationTarget::Server
+                            && (!$config->typedResponses || !$config->generateToArray || $method === 'head')))
+                ) {
+                    $report(
+                        'representation.response',
+                        $pointer . '/responses',
+                        'Status-specific model and string responses require explicit representation handling.',
+                        'Enable model hydration for clients or typed responses and model serialization for non-HEAD servers.',
+                        true,
+                    );
+                }
                 foreach ($operation->responses as $status => $response) {
                     $isSupportedServerSuccessAlternatives = $config->generationTarget === GenerationTarget::Server
                         && $config->typedResponses && $config->generateToArray && $method !== 'head'
-                        && ResponseRepresentation::supportsServerSuccessAlternatives($operation, (string) $status, $spec->components);
+                        && $responseRepresentation->supportsServerSuccessAlternatives($operation, (string) $status, $spec->components);
                     $isSupportedServerJsonErrorAlternatives = $config->generationTarget === GenerationTarget::Server
                         && $config->typedResponses && $config->generateToArray && $method !== 'head'
                         && preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
-                        && ResponseRepresentation::supportsServerJsonErrorAlternatives($response, $spec->components);
+                        && $responseRepresentation->supportsServerJsonErrorAlternatives($response, $spec->components);
                     $responsePointer = $this->referencePointer(
                         $operationRaw['responses'][$status] ?? [],
                         Diagnostic::append($pointer . '/responses', (string) $status),
@@ -613,13 +655,16 @@ final class PreflightValidator
                     $responseSchema = null;
                     foreach ($response->content as $type => $media) {
                         $contentPointer = Diagnostic::append($responsePointer . '/content', $type);
-                        $normalizedType = ResponseRepresentation::normalize($type);
-                        if (preg_match('/^[A-Za-z0-9!#$&^_.+*-]+\/[A-Za-z0-9!#$&^_.+*-]+$/', $normalizedType) !== 1) {
+                        $normalizedType = $responseRepresentation->normalize($type);
+                        if (preg_match('/^[A-Za-z0-9!#$&^_.+*-]+\/[A-Za-z0-9!#$&^_.+*-]+$/', $normalizedType) !== 1
+                            || (str_contains($normalizedType, '*')
+                                && preg_match('/^(?:\*\/\*|[A-Za-z0-9!#$&^_.+-]+\/\*)$/', $normalizedType) !== 1)
+                        ) {
                             $report('representation.response', $contentPointer, 'Response Content-Type is invalid.', 'Use a valid media type.', true);
                             continue;
                         }
 
-                        $kind = ResponseRepresentation::kind($type);
+                        $kind = $responseRepresentation->kind($type);
                         if ($kind === 'stream') {
                             $report('representation.response', $contentPointer, 'Server-sent events require the separate streaming response API.', 'Use a non-streaming response representation or consume SSE with a dedicated client.', true);
                             continue;
@@ -630,8 +675,8 @@ final class PreflightValidator
                         $isSupportedRawError = $config->generationTarget === GenerationTarget::Server
                             && $config->typedResponses && $method !== 'head'
                             && preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
-                            && (ResponseRepresentation::singleRawErrorContentType($response) === $type
-                                || ResponseRepresentation::supportsServerErrorAlternatives($response, $spec->components));
+                            && ($responseRepresentation->singleRawErrorContentType($response) === $type
+                                || $responseRepresentation->supportsServerErrorAlternatives($response, $spec->components));
                         if ($config->generationTarget === GenerationTarget::Server && $kind !== 'json' && !$isSupportedRawSuccess && !$isSupportedRawError && !$isSupportedServerSuccessAlternatives) {
                             $report('representation.response', $contentPointer, 'Generated server adapters currently serialize response bodies as JSON.', 'Use a JSON response representation for server generation.', true);
                         }
@@ -659,23 +704,29 @@ final class PreflightValidator
                             && !($config->generationTarget === GenerationTarget::Server
                                 && $config->typedResponses && $method !== 'head' && $config->generateFromArray
                                 && preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
-                                && ResponseRepresentation::supportsServerErrorAlternatives($response, $spec->components))
+                                && $responseRepresentation->supportsServerErrorAlternatives($response, $spec->components))
                             && !($config->generationTarget === GenerationTarget::Client
-                                && ResponseRepresentation::supportsClientStringSuccessAlternatives($operation, (string) $status))
+                                && $responseRepresentation->supportsClientStringSuccessAlternatives($operation, (string) $status))
+                            && !($config->generationTarget === GenerationTarget::Client
+                                && $config->generateFromArray
+                                && $responseRepresentation->supportsStatusSpecificModelStringSuccess($operation, $spec->components))
+                            && !($config->generationTarget === GenerationTarget::Client
+                                && $responseRepresentation->hasSingleBodySuccess($operation, (string) $status)
+                                && $responseRepresentation->supportsRawSuccessAlternatives($response))
                             && !($config->generationTarget === GenerationTarget::Client
                                 && preg_match('/^2[0-9]{2}$/', (string) $status) === 1
                                     && $config->generateFromArray
-                                    && ResponseRepresentation::hasSingleBodySuccess($operation, (string) $status)
-                                    && ResponseRepresentation::supportsClientSuccessModelAlternatives(
+                                    && $responseRepresentation->hasSingleBodySuccess($operation, (string) $status)
+                                    && $responseRepresentation->supportsClientSuccessModelAlternatives(
                                         $response,
                                         $spec->components,
                                     ))
                             && !($config->generationTarget === GenerationTarget::Client
                                 && preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
-                                && (ResponseRepresentation::supportsErrorAlternatives($response)
-                                    || (!$config->typedErrorResponses && ResponseRepresentation::supportsUntypedJsonErrorAlternatives($response))
+                                && ($responseRepresentation->supportsErrorAlternatives($response)
+                                    || (!$config->typedErrorResponses && $responseRepresentation->supportsUntypedJsonErrorAlternatives($response))
                                     || ($config->typedErrorResponses && $config->generateFromArray
-                                        && ResponseRepresentation::supportsTypedJsonErrorAlternatives($response, $spec->components))))
+                                        && $responseRepresentation->supportsTypedJsonErrorAlternatives($response, $spec->components))))
                         ) {
                             $report(
                                 'representation.response',
@@ -723,6 +774,52 @@ final class PreflightValidator
         }
 
         return true;
+    }
+
+    /** @param array<string, mixed> $schema */
+    private function supportsMultipartBinaryFileChoice(array $schema): bool
+    {
+        if (array_diff(array_keys($schema), ['oneOf', 'description', 'title']) !== []
+            || !is_array($schema['oneOf'] ?? null)
+            || count($schema['oneOf']) !== 2
+        ) {
+            return false;
+        }
+
+        $hasSingleFile = false;
+        $hasFileList = false;
+        foreach ($schema['oneOf'] as $branch) {
+            if (!is_array($branch) || array_key_exists('$ref', $branch)
+                || ($branch['nullable'] ?? false) !== false
+            ) {
+                return false;
+            }
+            if (($branch['type'] ?? null) === 'string'
+                && ($branch['format'] ?? null) === 'binary'
+                && array_diff(array_keys($branch), ['type', 'format', 'description', 'title']) === []
+            ) {
+                $hasSingleFile = true;
+                continue;
+            }
+
+            $items = $branch['items'] ?? null;
+            if (($branch['type'] ?? null) === 'array'
+                && is_array($items)
+                && ($items['type'] ?? null) === 'string'
+                && ($items['format'] ?? null) === 'binary'
+                && array_diff(array_keys($items), ['type', 'format', 'description', 'title']) === []
+                && array_diff(array_keys($branch), ['type', 'items', 'maxItems', 'description', 'title']) === []
+                && !array_key_exists('minItems', $branch)
+                && ($branch['uniqueItems'] ?? false) === false
+            ) {
+                $hasFileList = true;
+                continue;
+            }
+
+            return false;
+        }
+
+        return $hasSingleFile && $hasFileList;
     }
 
     /**
@@ -1987,6 +2084,13 @@ final class PreflightValidator
         }
 
         return $scalarBranch;
+    }
+
+    private function isValidJsonResponseMediaType(mixed $type): bool
+    {
+        return is_string($type)
+            && preg_match('/^[a-z0-9!#$%&\'`.+^_|~-]+\/[a-z0-9!#$%&\'`.+^_|~-]+$/i', $type) === 1
+            && strtolower($type) !== 'text/event-stream';
     }
 
     private function validNamespace(string $namespace): bool

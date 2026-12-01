@@ -16,6 +16,7 @@ use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\OperationContextBuilder;
 use MaxBeckers\OpenApiGenerator\Generator\OperationFilter;
 use MaxBeckers\OpenApiGenerator\Generator\OperationSecurityMetadataGenerator;
+use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentationRules;
 use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
 use MaxBeckers\OpenApiGenerator\Generator\ServerGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\TemplateEngine;
@@ -23,6 +24,8 @@ use MaxBeckers\OpenApiGenerator\Generator\WebhookGenerator;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Plugin\Builtin\SensitivePlugin;
 use MaxBeckers\OpenApiGenerator\Plugin\Builtin\TrimPlugin;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
+use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\PreflightValidator;
@@ -152,9 +155,14 @@ readonly class OpenApiService
             $modelGenerator->addSchemaPlugin($plugin);
         }
 
+        $this->hoistInlineResponseUnions($spec, new ResponseRepresentationRules($config->jsonResponseMediaTypes));
         $kinds = $resolver->resolve($spec->components);
 
-        $contexts = $modelGenerator->buildContexts($spec->components, $kinds);
+        $contexts = $modelGenerator->buildContexts(
+            $spec->components,
+            $kinds,
+            $this->responseUnionRoots($spec),
+        );
 
         $files = [];
         $filePaths = [];
@@ -309,6 +317,75 @@ readonly class OpenApiService
         }
 
         return $files;
+    }
+
+    private function hoistInlineResponseUnions(OpenApiSpec $spec, ResponseRepresentationRules $responseRepresentation): void
+    {
+        foreach ($spec->paths as $path => $pathItem) {
+            foreach ($pathItem->getOperations() as $method => $operation) {
+                foreach ($operation->responses as $status => $response) {
+                    if (!$responseRepresentation->hasSingleBodySuccess($operation, (string) $status)
+                        || !$responseRepresentation->supportsClientSuccessModelAlternatives($response, $spec->components)
+                    ) {
+                        continue;
+                    }
+                    foreach ($response->content as $type => $media) {
+                        $schema = $media->schema;
+                        if ($responseRepresentation->kind((string) $type) !== 'json'
+                            || $schema === null
+                            || (!$responseRepresentation->isInlineObjectReferenceUnion($schema, $spec->components)
+                                && !$responseRepresentation->isArrayObjectUnion($schema, $spec->components))
+                        ) {
+                            continue;
+                        }
+                        $base = preg_replace(
+                            '/[^a-zA-Z0-9_]+/',
+                            '_',
+                            ($operation->operationId ?? $method . ' ' . $path) . '_response_' . $status . '_' . $type,
+                        );
+                        $name = $base;
+                        $suffix = 2;
+                        while (isset($spec->components->schemas[$name])) {
+                            $name = $base . '_' . $suffix++;
+                        }
+                        $union = clone $schema;
+                        $union->type = null;
+                        $union->types = [];
+                        $union->discriminator = null;
+                        $spec->components->schemas[$name] = $union;
+                        $reference = new Schema();
+                        $reference->ref = '#/components/schemas/' . $name;
+                        $media->schema = $reference;
+                    }
+                }
+            }
+        }
+    }
+
+    /** @return array<string, true> */
+    private function responseUnionRoots(OpenApiSpec $spec): array
+    {
+        $roots = [];
+        foreach ($spec->paths as $pathItem) {
+            foreach ($pathItem->getOperations() as $operation) {
+                foreach ($operation->responses as $response) {
+                    foreach ($response->content as $mediaType) {
+                        $reference = $mediaType->schema?->ref;
+                        if ($reference === null || !str_starts_with($reference, '#/components/schemas/')) {
+                            continue;
+                        }
+                        $name = str_replace(
+                            ['~1', '~0'],
+                            ['/', '~'],
+                            rawurldecode(substr($reference, strlen('#/components/schemas/'))),
+                        );
+                        $roots[$name] = true;
+                    }
+                }
+            }
+        }
+
+        return $roots;
     }
 
     private function isNullableDeepObjectParameter(\MaxBeckers\OpenApiGenerator\Spec\Parameter $parameter): bool

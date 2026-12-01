@@ -18,6 +18,11 @@
 {% set hasEnumBodies = false %}
 {% set hasTypedRawResponses = false %}
 {% set hasErrorMediaAlternatives = false %}
+{% set hasRawErrorContentTypes = false %}
+{% set hasSingleSuccessMediaTypes = false %}
+{% set hasJsonSuccessContentTypes = false %}
+{% set hasSingleJsonSuccessModels = false %}
+{% set hasTypedBodylessResponses = false %}
 {% set hasPathParams = routes|filter(route => route.names is not empty)|length > 0 %}
 {% for group in groups %}
 {% for op in group.operations %}
@@ -43,6 +48,11 @@
 {% set hasEnumBodies = hasEnumBodies or op.requestBodyIsEnum %}
 {% set hasTypedRawResponses = hasTypedRawResponses or (config.typedResponses and (op.serverRawSuccessContentType(config.typedResponses) is not null or op.serverRawErrorContentTypes() is not empty)) %}
 {% set hasErrorMediaAlternatives = hasErrorMediaAlternatives or (config.typedResponses and (op.serverErrorMediaAlternatives() is not empty or op.serverMediaAlternatives() is not empty)) %}
+{% set hasRawErrorContentTypes = hasRawErrorContentTypes or (config.typedResponses and op.serverRawErrorContentTypes() is not empty) %}
+{% set hasSingleSuccessMediaTypes = hasSingleSuccessMediaTypes or (config.typedResponses and op.serverSingleSuccessMediaTypes() is not empty) %}
+{% set hasJsonSuccessContentTypes = hasJsonSuccessContentTypes or (op.returnType != 'void' and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null) %}
+{% set hasSingleJsonSuccessModels = hasSingleJsonSuccessModels or (config.typedResponses and op.serverSingleJsonSuccessModels is not empty) %}
+{% set hasTypedBodylessResponses = hasTypedBodylessResponses or (config.typedResponses and (op.serverBodylessErrorCodes() is not empty or op.hasEmptyNotModifiedResponse() or op.emptySuccessCodes() is not empty)) %}
 {% endfor %}
 {% endfor %}
 {% set nativeRequest = config.validationStrategy.name == 'NativeMethod' and config.validateServerRequest and hasRequestBodies %}
@@ -73,8 +83,51 @@ final class Psr15Router implements RequestHandlerInterface
 {
     private const ROUTES = {{ routes|php_export_array }};
 
+{% if hasTypedBodylessResponses %}
+    private static function hasResponseBody(mixed $body): bool
+    {
+        return $body !== null;
+    }
+
+{% endif %}
+{% if hasJsonSuccessContentTypes or hasRawErrorContentTypes %}
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+{% endif %}
+{% if not config.typedResponses and hasJsonSuccessContentTypes %}
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
+
+{% endif %}
 {% if config.typedResponses and hasErrorMediaAlternatives %}
 {% include 'server/response-alternative-helpers.php.twig' %}
+{% endif %}
+{% if hasSingleJsonSuccessModels %}
+    /**
+     * @param array<int, class-string> $models
+     */
+    private static function responseModelForStatus(array $models, int $statusCode): ?string
+    {
+        return $models[$statusCode] ?? null;
+    }
+
 {% endif %}
 {% if symfonyRequest or symfonyResponse %}
     private readonly ValidatorInterface $validator;
@@ -113,9 +166,11 @@ final class Psr15Router implements RequestHandlerInterface
                 $parameters = [];
 {% if hasPathParams %}
                 foreach ($route['names'] as $index => $name) {
+{% if routes|length > 1 %}
                     if (!isset($matches[$index + 1])) {
                         throw new \LogicException('Route capture does not match its parameter list.');
                     }
+{% endif %}
                     $parameters[$name] = rawurldecode($matches[$index + 1]);
                 }
 {% endif %}
@@ -191,7 +246,7 @@ final class Psr15Router implements RequestHandlerInterface
 {% if config.typedResponses %}
 {% if op.serverBodylessErrorCodes() is not empty %}
         if (in_array($result->statusCode, [{{ op.serverBodylessErrorCodes()|join(', ') }}], true)) {
-            if ($result->body !== null) {
+            if (self::hasResponseBody($result->body)) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
             $response = $this->responseFactory->createResponse($result->statusCode);
@@ -207,7 +262,8 @@ final class Psr15Router implements RequestHandlerInterface
 {% endif %}
 {% if op.serverErrorMediaAlternatives() is not empty %}
         $errorMediaAlternatives = {{ op.serverErrorMediaAlternatives()|php_export_inline|raw }};
-        if (isset($errorMediaAlternatives[$result->statusCode])) {
+        $errorAlternative = $this->responseAlternativesForStatus($errorMediaAlternatives, $result->statusCode);
+        if ($errorAlternative !== null) {
             $mediaType = null;
             foreach ($result->headers as $name => $value) {
                 if (!is_string($name)) {
@@ -215,13 +271,13 @@ final class Psr15Router implements RequestHandlerInterface
                 }
                 if (strtolower($name) === 'content-type') {
                     $values = is_array($value) ? $value : [$value];
-                    if ($mediaType !== null || !array_is_list($values) || count($values) !== 1 || !is_string($values[0])) {
+                    if ($mediaType !== null || !array_is_list($values) || count($values) !== 1) {
                         throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid Content-Type.');
                     }
                     $mediaType = strtolower(trim(explode(';', $values[0], 2)[0]));
                 }
             }
-            $alternative = $errorMediaAlternatives[$result->statusCode];
+            $alternative = $errorAlternative;
             if ($mediaType === $alternative['raw']) {
                 if (!is_string($result->body)) {
                     throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a non-string raw error body.');
@@ -245,14 +301,15 @@ final class Psr15Router implements RequestHandlerInterface
 {% endif %}
 {% if op.serverRawErrorContentTypes() is not empty %}
         $rawErrorTypes = {{ op.serverRawErrorContentTypes()|php_export_inline|raw }};
-        if (isset($rawErrorTypes[$result->statusCode])) {
+        $rawErrorType = self::contentTypeForStatus($rawErrorTypes, $result->statusCode);
+        if ($rawErrorType !== null) {
             $rawBody = $this->rawResponseBody($result->body);
             $response = $this->responseFactory->createResponse($result->statusCode);
             $hasContentType = false;
             foreach ($result->headers as $name => $value) {
                 if (strtolower($name) === 'content-type') {
                     $values = is_array($value) ? $value : [$value];
-                    if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== strtolower(trim(explode(';', $rawErrorTypes[$result->statusCode], 2)[0]))) {
+                    if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== strtolower(trim(explode(';', $rawErrorType, 2)[0]))) {
                         throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
                     }
                     $hasContentType = true;
@@ -260,7 +317,7 @@ final class Psr15Router implements RequestHandlerInterface
                 $response = $response->withHeader($name, $value);
             }
             if (!$response->hasHeader('Content-Type')) {
-                $response = $response->withHeader('Content-Type', $rawErrorTypes[$result->statusCode]);
+                $response = $response->withHeader('Content-Type', $rawErrorType);
             }
             $response->getBody()->write($rawBody);
 
@@ -269,7 +326,7 @@ final class Psr15Router implements RequestHandlerInterface
 {% endif %}
 {% if op.hasEmptyNotModifiedResponse() %}
         if ($result->statusCode === 304) {
-            if ($result->body !== null) {
+            if (self::hasResponseBody($result->body)) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
             $response = $this->responseFactory->createResponse(304);
@@ -294,7 +351,7 @@ final class Psr15Router implements RequestHandlerInterface
         }
 {% if op.emptySuccessCodes() is not empty %}
         if (in_array($result->statusCode, [{{ op.emptySuccessCodes()|join(', ') }}], true)) {
-            if ($result->body !== null) {
+            if (self::hasResponseBody($result->body)) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
             $response = $this->responseFactory->createResponse($result->statusCode);
@@ -304,6 +361,9 @@ final class Psr15Router implements RequestHandlerInterface
 
             return $response;
         }
+{% endif %}
+{% if op.serverSingleJsonSuccessModels is not empty %}
+{% include 'server/single-json-success-models.php.twig' %}
 {% endif %}
 {% if nativeResponse or symfonyResponse %}
 {% if op.returnType != 'void' and not op.returnsNullable %}
@@ -348,7 +408,11 @@ final class Psr15Router implements RequestHandlerInterface
 
         return $response;
 {% else %}
-        return $this->jsonResponse($result->body, $result->statusCode, $result->headers);
+{% if op.serverJsonSuccessContentTypes() is not empty %}
+{% include 'server/json-response-headers.php.twig' %}
+
+{% endif %}
+        return $this->jsonResponse($result->body, $result->statusCode, {% if op.serverJsonSuccessContentTypes() is not empty %}$headers{% else %}$result->headers{% endif %});
 {% endif %}
 {% else %}
 {% if op.returnType == 'void' %}
@@ -380,7 +444,13 @@ final class Psr15Router implements RequestHandlerInterface
 
         return $response;
 {% else %}
+{% if op.serverJsonSuccessContentTypes() is not empty %}
+        $jsonContentTypes = {{ op.serverJsonSuccessContentTypes()|php_export_inline|raw }};
+
+        return $this->jsonResponse($result, $status, self::jsonContentTypeHeaders($jsonContentTypes, $status));
+{% else %}
         return $this->jsonResponse($result, $status);
+{% endif %}
 {% endif %}
 {% endif %}
 {% endif %}
@@ -396,7 +466,11 @@ final class Psr15Router implements RequestHandlerInterface
 {% endif %}
 {% endif %}
 {% if symfonyRequest or symfonyResponse %}
+{% if symfonyRequest and not symfonyResponse %}
+{{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse)|trim("\n") }}
+{% else %}
 {{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse) }}
+{% endif %}
 {% endif %}
 {% include 'server/psr15-helpers.php.twig' %}
 }

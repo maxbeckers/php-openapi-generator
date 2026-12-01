@@ -20,6 +20,11 @@
             $data = $this->urlEncodedBody($request, {{ op.requestBodyFormFields|php_export|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }});
 {% elseif op.requestBodyEncoding == 'raw' %}
             $data = $this->rawBody($request, {% if op.requestBodyContentTypes|length > 1 %}[{% for type in op.requestBodyContentTypes %}{{ type|php_export|raw }}{% if not loop.last %}, {% endif %}{% endfor %}]{% else %}{{ op.requestBodyContentType|php_export|raw }}{% endif %}, {{ op.requestBodyRequired ? 'true' : 'false' }});
+{% if op.requestBodyRequired %}
+            if ($data === null) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+{% endif %}
 {% else %}
             $data = $this->jsonBody($request, {{ op.requestBodyRequired ? 'true' : 'false' }});
 {% endif %}

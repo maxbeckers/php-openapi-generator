@@ -1,0 +1,31 @@
+openapi: 3.1.0
+info:
+  title: Inherited nullable property regression
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    BaseLabel:
+      type: object
+      properties:
+        archived_by:
+          type:
+            - 'null'
+          allOf:
+            - $ref: '#/components/schemas/SimpleUser'
+    ArchivedLabel:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/BaseLabel'
+        - type: object
+          properties:
+            archived_by:
+              allOf:
+                - $ref: '#/components/schemas/SimpleUser'
+          required:
+            - archived_by
+    SimpleUser:
+      type: object
+      properties:
+        login:
+          type: string

@@ -20,6 +20,26 @@ paths:
             application/vnd.github.patch:
               schema:
                 type: string
+            application/vnd.github.sha:
+              schema:
+                type: string
+  /compare:
+    get:
+      operationId: getCompare
+      tags: [Responses]
+      responses:
+        '200':
+          description: Comparison or raw diff/patch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comparison'
+            application/vnd.github.diff:
+              schema:
+                type: string
+            application/vnd.github.patch:
+              schema:
+                type: string
   /download:
     get:
       operationId: download
@@ -44,6 +64,10 @@ paths:
       responses:
         '200':
           description: Two types of model arrays
+          headers:
+            Link:
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -55,6 +79,24 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Star'
+        '304':
+          description: Not modified
+          headers:
+            Link:
+              schema:
+                type: string
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicError'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicError'
   /analysis:
     get:
       operationId: getAnalysis
@@ -114,6 +156,18 @@ components:
         id:
           type: string
           minLength: 2
+    Comparison:
+      type: object
+      required: [total_commits]
+      properties:
+        total_commits:
+          type: integer
+    BasicError:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
     Star:
       type: object
       properties:

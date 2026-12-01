@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Union wrapper inheritance regression
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Discriminated:
+      type: object
+      properties:
+        kind:
+          type: string
+      required:
+        - kind
+      oneOf:
+        - $ref: '#/components/schemas/InnerUnion'
+      discriminator:
+        propertyName: kind
+        mapping:
+          union: '#/components/schemas/InnerUnion'
+    InnerUnion:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/First'
+        - $ref: '#/components/schemas/Second'
+    OtherUnion:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/First'
+        - $ref: '#/components/schemas/Second'
+    First:
+      type: object
+      properties:
+        kind:
+          type: string
+          const: first
+      required:
+        - kind
+    Second:
+      type: object
+      properties:
+        kind:
+          type: string
+          const: second
+      required:
+        - kind

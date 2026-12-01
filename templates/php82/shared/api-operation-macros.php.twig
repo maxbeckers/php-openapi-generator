@@ -3,7 +3,7 @@
 {% set bodyDocType = includeBody ? op.requestBodyDocType() : null %}
 {% set requestMediaType = includeRequestMediaType and op.requestBodyContentTypes|length > 1 %}
 {% set multipartFiles = includeRequestMediaType and op.hasMultipartFiles() %}
-{% set multipartFilesDocType = 'array<string, array{filename?: string, contentType?: string}>' %}
+{% set multipartFilesDocType = op.requestBodyMultipartFields|filter(field => field.array|default(false) or field.binaryChoice|default(false))|length > 0 ? 'array<string, array{filename?: string, contentType?: string}|list<array{filename?: string, contentType?: string}>>' : 'array<string, array{filename?: string, contentType?: string}>' %}
 {% if typedResponses or op.deprecated or op.summary is not null or op.description is not null or op.returnsArray or documentedParams is not empty or bodyDocType is not null or requestMediaType or multipartFiles %}
 {{ indent }}/**
 {% if op.deprecated %}

@@ -12,6 +12,8 @@
 {% set hasModelRequestBodies = group.operations|filter(op => op.requestBodyType is not null and (op.requestBodyIsModel() or (op.requestBodyType ends with '[]' and '\\' in op.requestBodyType)))|length > 0 %}
 {% set needsServerRequestValidation = config.validateServerRequest and (config.validationStrategy.name == 'LaravelValidation' ? hasRequestBodies : hasModelRequestBodies) and supportsLaravelValidation %}
 {% set hasErrorMediaAlternatives = config.typedResponses and group.operations|filter(op => op.serverErrorMediaAlternatives() is not empty or op.serverMediaAlternatives() is not empty)|length > 0 %}
+{% set hasSingleSuccessMediaTypes = config.typedResponses and group.operations|filter(op => op.serverSingleSuccessMediaTypes() is not empty)|length > 0 %}
+{% set hasTypedBodylessResponses = config.typedResponses and group.operations|filter(op => op.serverBodylessErrorCodes() is not empty or op.hasEmptyNotModifiedResponse() or op.emptySuccessCodes() is not empty)|length > 0 %}
 {% set needsServerResponseValidation = config.validateServerResponse and (hasResponsePayloads or hasErrorMediaAlternatives) and supportsLaravelValidation %}
 {% set needsSymfonyValidator = config.validationStrategy.name == 'SymfonyConstraints' and (needsServerRequestValidation or needsServerResponseValidation) %}
 <?php
@@ -44,6 +46,13 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 abstract class {{ group.className }}Controller implements {{ group.className }}Interface
 {
+{% if hasTypedBodylessResponses %}
+    private static function hasResponseBody(mixed $body): bool
+    {
+        return $body !== null;
+    }
+
+{% endif %}
 {% if not config.typedResponses and group.operations|filter(op => op.returnsArray and '\\' in op.returnType)|length > 0 %}
     private static function serializeResponseItem(mixed $item): mixed
     {
@@ -61,8 +70,44 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
     }
 
 {% endif %}
-{% if config.typedResponses and group.operations|filter(op => op.serverMediaAlternatives() is not empty)|length > 0 %}
+{% if config.typedResponses and hasErrorMediaAlternatives %}
 {% include 'server/response-alternative-helpers.php.twig' %}
+{% endif %}
+{% if group.operations|filter(op => (op.returnType != 'void' and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null) or op.serverRawErrorContentTypes() is not empty)|length > 0 %}
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+{% endif %}
+{% if not config.typedResponses and group.operations|filter(op => op.returnType != 'void' and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null)|length > 0 %}
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
+
+{% endif %}
+{% if config.typedResponses and group.operations|filter(op => op.serverSingleJsonSuccessModels is not empty)|length > 0 %}
+    /**
+     * @param array<int, class-string> $models
+     */
+    private static function responseModelForStatus(array $models, int $statusCode): ?string
+    {
+        return $models[$statusCode] ?? null;
+    }
+
 {% endif %}
 {% if config.typedResponses and group.operations|filter(op => op.serverRawSuccessContentType(config.typedResponses) is not null or op.serverRawErrorContentTypes() is not empty)|length > 0 %}
     private function rawResponseBody(mixed $body): string
@@ -120,9 +165,10 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
      * Reads object members encoded with OpenAPI deepObject or exploded form query style.
      *
      * @param list<string> $fieldNames
+     *
      * @return array<array-key, string>|null{% if group.operations|filter(op => op.queryParams|filter(p => p.nullableDeepObject)|length > 0)|length > 0 %}|UnsetValue{% endif %}
      */
-    protected function queryObjectParameterValues({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string $name, bool $strictMap = false, string $style = 'deepObject', array $fieldNames = [], bool $nullableLiteral = false): array|null{% if group.operations|filter(op => op.queryParams|filter(p => p.nullableDeepObject)|length > 0)|length > 0 %}|UnsetValue{% endif %}
+    protected function queryObjectParameterValues({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string $name, bool $strictMap = false, string $style = 'deepObject', array $fieldNames = [], bool $nullableLiteral = false): array|null{{ group.operations|filter(op => op.queryParams|filter(p => p.nullableDeepObject)|length > 0)|length > 0 ? '|UnsetValue' : '' }}
     {
         $queryString = $request->server->get('QUERY_STRING');
         if (!is_string($queryString) || $queryString === '') {
@@ -523,6 +569,31 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 {% else %}
         $data = $request->all();
 {% endif %}
+        foreach ($metadata as $name => $field) {
+            if ($field['type'] === 'binary-choice' && array_key_exists($name, $data)) {
+                $files = is_array($data[$name]) ? $data[$name] : [$data[$name]];
+                if (is_array($data[$name]) && !array_is_list($data[$name])) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must be a list.', $name));
+                }
+                foreach ($files as $file) {
+                    if (!$file instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                    }
+                }
+                continue;
+            }
+            if ($field['type'] !== 'binary-array' || !array_key_exists($name, $data)) {
+                continue;
+            }
+            if (!is_array($data[$name]) || !array_is_list($data[$name]) || $data[$name] === []) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must be a non-empty list.', $name));
+            }
+            foreach ($data[$name] as $file) {
+                if (!$file instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                }
+            }
+        }
         $normalize = static function (mixed $value) use (&$normalize): mixed {
             if ($value instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
                 if ($value->getError() !== UPLOAD_ERR_OK) {
@@ -566,7 +637,7 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
                 $data[$name] = get_object_vars($value);
                 continue;
             }
-            if ($field['type'] === 'string' || !array_key_exists($name, $data)) {
+            if (in_array($field['type'], ['string', 'binary-array', 'binary-choice'], true) || !array_key_exists($name, $data)) {
                 continue;
             }
             if ($field['array'] && is_array($data[$name])) {
@@ -687,7 +758,7 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 {% endfor %}
 {% for op in group.operations %}
 
-{{ operation.renderDocblock(op, '    ', false, config.typedResponses) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
+{{ operation.renderDocblock(op, '    ', true, config.typedResponses) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
     {{ signature }}
     {
         throw new \BadMethodCallException('Override {{ op.operationId }}() or {{ op.operationId }}Action() to implement this operation.');

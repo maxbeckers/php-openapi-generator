@@ -44,9 +44,10 @@ alternatives, and exact JSON or bodyless errors; see the
 Event streams remain unsupported. Multipart requires upstream
 PSR-7 parsing to populate `getParsedBody()` and `getUploadedFiles()`. Repeated
 multipart numeric and boolean fields are converted to their declared element
-types, and invalid values are rejected. With native validation, supported open
-scalar object fields are parsed as JSON with either presence mode; closed
-scalar object fields require sentinel presence. They are read from
+types, and invalid values are rejected. Supported open scalar object fields
+are parsed as JSON with either compatible presence mode; Symfony constraints
+cannot be combined with sentinel presence. Closed scalar object fields require
+native validation and sentinel presence. They are read from
 `getParsedBody()`; per-part content-type headers are not available through
 that API. Repeated
 query values are read from the URI query string; when it is empty, the router

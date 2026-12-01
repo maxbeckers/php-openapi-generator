@@ -118,6 +118,41 @@ class ApiGenerationTest extends TestCase
         }
     }
 
+    public function testResponseRepresentationsGeneratedFilesAreValidPhp(): void
+    {
+        $configs = [];
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            $configs[] = $this->makeClientConfig($adapter);
+        }
+        foreach (FrameworkTarget::cases() as $framework) {
+            $config = $this->makeServerConfig($framework);
+            $config->typedResponses = true;
+            $configs[] = $config;
+        }
+        foreach (['openai-inline-audio-text-success.yaml', 'custom-json-media-alternatives.yaml', 'structured-json-response.yaml', 'status-json-media-types.yaml', 'status-string-media-alternatives.yaml', 'status-model-string-responses.yaml'] as $fixture) {
+            foreach ($configs as $index => $config) {
+                if ($fixture === 'status-string-media-alternatives.yaml' && $config->generationTarget === GenerationTarget::Server && !$config->typedResponses) {
+                    continue;
+                }
+                $config->specFile = $fixture;
+                $config->jsonResponseMediaTypes = ['application/vnd.example.object', 'application/vnd.example.queued'];
+                $config->validationStrategy = ValidationStrategy::NativeMethod;
+                $config->outputDir = $this->outputDir . DIRECTORY_SEPARATOR . $fixture . DIRECTORY_SEPARATOR . $index;
+                $this->service->generate($config, self::FIXTURES_DIR);
+                $files = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($config->outputDir, \FilesystemIterator::SKIP_DOTS),
+                );
+                foreach ($files as $file) {
+                    if (!$file->isFile() || $file->getExtension() !== 'php') {
+                        continue;
+                    }
+                    $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($file->getPathname()) . ' 2>&1');
+                    self::assertStringContainsString('No syntax errors', (string) $output, $file->getPathname());
+                }
+            }
+        }
+    }
+
     // =========================================================================
     // Server: Symfony controller
     // =========================================================================

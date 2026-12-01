@@ -1,0 +1,33 @@
+openapi: 3.1.0
+info:
+  title: Multipart file arrays
+  version: 1.0.0
+paths:
+  /uploads:
+    post:
+      operationId: uploadFiles
+      tags: [Files]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Upload'
+      responses:
+        '204':
+          description: Uploaded
+components:
+  schemas:
+    Upload:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          minItems: 1
+          x-php-multipart-array: bracketed
+          items:
+            type: string
+            format: binary
+        label:
+          type: string

@@ -1,0 +1,16 @@
+openapi: 3.1.0
+info:
+  title: Constructor required ordering regression
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    ModelWithOptionalBeforeRequired:
+      type: object
+      properties:
+        optional:
+          type: string
+        required:
+          type: string
+      required:
+        - required

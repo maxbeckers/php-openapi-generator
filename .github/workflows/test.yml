@@ -11,7 +11,7 @@ jobs:
 
     strategy:
       matrix:
-        php-version: ['8.2', '8.6']
+        php-version: ['8.2', '8.4', '8.5', '8.6']
 
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +44,10 @@ jobs:
       - name: Check generated code
         run: composer check-generated
 
+      - name: Run cs fixer
+        if: matrix.php-version == '8.2'
+        run: php ./vendor/bin/php-cs-fixer fix --config=.php_cs.php --verbose --diff --dry-run --allow-risky=yes
+
   framework:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -58,9 +62,9 @@ jobs:
             dependency: symfony/framework-bundle
             companion-dependency: symfony/browser-kit
             constraint: ^7.4
-          - name: Symfony 8.x / PHP 8.5
+          - name: Symfony 8.x / PHP 8.6
             target: symfony
-            php-version: '8.5'
+            php-version: '8.6'
             dependency: symfony/framework-bundle
             companion-dependency: symfony/browser-kit
             constraint: ^8.0
@@ -68,12 +72,12 @@ jobs:
             target: laravel
             php-version: '8.2'
             dependency: orchestra/testbench
-            constraint: ^10.0
+            constraint: ^11.0
           - name: Laravel 13 / PHP 8.5
             target: laravel
             php-version: '8.5'
             dependency: orchestra/testbench
-            constraint: ^11.0
+            constraint: ^13.0
 
     steps:
       - uses: actions/checkout@v4

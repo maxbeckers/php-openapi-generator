@@ -137,8 +137,70 @@ paths:
       responses:
         '204':
           description: Accepted
+  /union:
+    get:
+      operationId: getUnion
+      tags: [Objects]
+      responses:
+        '200':
+          description: Object union
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ObjectUnion'}
+    post:
+      operationId: postUnion
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ObjectUnion'}
+      responses:
+        '204':
+          description: Accepted
+  /union-container:
+    get:
+      operationId: getUnionContainer
+      tags: [Objects]
+      responses:
+        '200':
+          description: Nested object unions
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UnionContainer'}
+    post:
+      operationId: postUnionContainer
+      tags: [Objects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UnionContainer'}
+      responses:
+        '204':
+          description: Accepted
 components:
   schemas:
+    ObjectUnion:
+      type: object
+      oneOf:
+        - type: object
+          additionalProperties: false
+        - $ref: '#/components/schemas/NamedObject'
+    NamedObject:
+      type: object
+      properties:
+        value: {type: string}
+      required: [value]
+      additionalProperties: false
+    UnionContainer:
+      type: object
+      required: [child, children]
+      properties:
+        child: {$ref: '#/components/schemas/ObjectUnion'}
+        children:
+          type: array
+          items: {$ref: '#/components/schemas/ObjectUnion'}
     State:
       type: string
       enum: [ready, waiting]

@@ -1,0 +1,42 @@
+openapi: 3.1.0
+info:
+  title: Raw audio response alternatives
+  version: 1.0.0
+paths:
+  /speech:
+    post:
+      operationId: createSpeech
+      tags: [Audio]
+      responses:
+        '200':
+          description: Audio
+          headers:
+            Transfer-Encoding:
+              schema: {type: string}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+            audio/mpeg:
+              schema: {type: string, format: binary}
+            audio/aac:
+              schema: {type: string, format: binary}
+            audio/opus:
+              schema: {type: string, format: binary}
+            audio/flac:
+              schema: {type: string, format: binary}
+            audio/pcm:
+              schema: {type: string, format: binary}
+            audio/wav:
+              schema: {type: string, format: binary}
+  /raw:
+    get:
+      operationId: getRaw
+      tags: [Audio]
+      responses:
+        '200':
+          description: Text or binary
+          content:
+            text/plain:
+              schema: {type: string}
+            application/octet-stream:
+              schema: {type: string, format: binary}
