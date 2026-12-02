@@ -1,8 +1,6 @@
 {
     "server-contracts": [
         "error representation.request /paths/~1audio~1transcriptions/post/requestBody/content/multipart~1form-data",
-        "error representation.request /paths/~1audio~1voices/post/requestBody",
-        "error representation.request /paths/~1audio~1voices/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1edits/post/requestBody",
         "error representation.request /paths/~1images~1edits/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1variations/post/requestBody/content/multipart~1form-data",
@@ -86,8 +84,6 @@
     ],
     "client-symfony": [
         "error representation.request /paths/~1audio~1transcriptions/post/requestBody/content/multipart~1form-data",
-        "error representation.request /paths/~1audio~1voices/post/requestBody",
-        "error representation.request /paths/~1audio~1voices/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1edits/post/requestBody",
         "error representation.request /paths/~1images~1edits/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1variations/post/requestBody/content/multipart~1form-data",
@@ -117,8 +113,6 @@
     ],
     "client-guzzle": [
         "error representation.request /paths/~1audio~1transcriptions/post/requestBody/content/multipart~1form-data",
-        "error representation.request /paths/~1audio~1voices/post/requestBody",
-        "error representation.request /paths/~1audio~1voices/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1edits/post/requestBody",
         "error representation.request /paths/~1images~1edits/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1variations/post/requestBody/content/multipart~1form-data",
@@ -148,8 +142,6 @@
     ],
     "client-psr18": [
         "error representation.request /paths/~1audio~1transcriptions/post/requestBody/content/multipart~1form-data",
-        "error representation.request /paths/~1audio~1voices/post/requestBody",
-        "error representation.request /paths/~1audio~1voices/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1edits/post/requestBody",
         "error representation.request /paths/~1images~1edits/post/requestBody/content/multipart~1form-data",
         "error representation.request /paths/~1images~1variations/post/requestBody/content/multipart~1form-data",

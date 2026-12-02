@@ -1,0 +1,109 @@
+openapi: 3.1.0
+info:
+  title: SDP and multipart request selection
+  version: 1.0.0
+paths:
+  /calls:
+    post:
+      operationId: createCall
+      tags: [Calls]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Call'
+            encoding:
+              sdp: {contentType: application/sdp}
+              session: {contentType: application/json}
+              composed: {contentType: application/json}
+              open: {contentType: application/json}
+          application/sdp:
+            schema:
+              type: string
+      responses:
+        '204':
+          description: Request received
+  /reverse:
+    post:
+      operationId: createReverse
+      tags: [Calls]
+      requestBody:
+        required: true
+        content:
+          application/sdp:
+            schema:
+              type: string
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Call'
+            encoding:
+              sdp: {contentType: application/sdp}
+              session: {contentType: application/json}
+              composed: {contentType: application/json}
+              open: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+  /empty:
+    post:
+      operationId: createEmpty
+      tags: [Calls]
+      requestBody:
+        required: true
+        content:
+          application/sdp:
+            schema:
+              type: string
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/EmptyCall'
+      responses:
+        '204':
+          description: Request received
+components:
+  schemas:
+    Call:
+      type: object
+      additionalProperties: false
+      required: [sdp]
+      properties:
+        sdp:
+          type: string
+        session:
+          type: object
+          additionalProperties: false
+          properties:
+            model:
+              type: string
+              minLength: 2
+        composed:
+          title: Session configuration
+          description: A composed JSON object part.
+          allOf:
+            - $ref: '#/components/schemas/ComposedSession'
+        open:
+          allOf:
+            - $ref: '#/components/schemas/OpenSession'
+        file:
+          type: string
+          format: binary
+    EmptyCall:
+      type: object
+      additionalProperties: false
+      properties:
+        sdp:
+          type: string
+    ComposedSession:
+      type: object
+      additionalProperties: false
+      properties:
+        model:
+          type: string
+          minLength: 2
+    OpenSession:
+      type: object
+      required: [model]
+      properties:
+        model:
+          type: string

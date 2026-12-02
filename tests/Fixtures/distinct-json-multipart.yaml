@@ -1,0 +1,96 @@
+openapi: 3.1.0
+info:
+  title: Distinct JSON and multipart requests
+  version: 1.0.0
+paths:
+  /videos:
+    post:
+      operationId: createVideo
+      tags: [Videos]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VideoUpload'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VideoReference'
+      responses:
+        '204':
+          description: Accepted
+  /required:
+    post:
+      operationId: createRequired
+      tags: [Videos]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VideoReference'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VideoUpload'
+      responses:
+        '204':
+          description: Accepted
+  /empty:
+    post:
+      operationId: createEmpty
+      tags: [Videos]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyReference'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/EmptyUpload'
+      responses:
+        '204':
+          description: Accepted
+  /empty-required:
+    post:
+      operationId: createEmptyRequired
+      tags: [Videos]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyReference'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/EmptyUpload'
+      responses:
+        '204':
+          description: Accepted
+components:
+  schemas:
+    EmptyReference:
+      type: object
+      additionalProperties: false
+      properties: {}
+    EmptyUpload:
+      type: object
+      additionalProperties: false
+      properties: {}
+    VideoReference:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+          minLength: 2
+    VideoUpload:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+        caption:
+          type: string
+          minLength: 2

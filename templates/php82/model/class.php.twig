@@ -637,7 +637,13 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% if prop.readOnly %}
         unset($data['{{ prop.wireName }}']);
 {% endif %}
-{% endfor %}{% if readOnlyProperties is not empty %}{{ "\n" }}{% endif %}        return {{ schema.className }}::fromArray($data);
+{% endfor %}{% if readOnlyProperties is not empty %}{{ "\n" }}{% endif %}
+{% if schema.schema.discriminator is not null and schema.requestDefaultDiscriminatorValue is not null %}
+        if (!array_key_exists({{ schema.schema.discriminator.propertyName|php_export }}, $data)) {
+            $data[{{ schema.schema.discriminator.propertyName|php_export }}] = {{ schema.requestDefaultDiscriminatorValue|php_export }};
+        }
+{% endif %}
+        return {{ schema.className }}::fromArray($data);
     }
 
     /**

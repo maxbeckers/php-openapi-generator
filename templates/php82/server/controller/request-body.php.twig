@@ -3,29 +3,64 @@
 {% if op.requestBodyIsModel() %}
 {% set bodyClass = op.requestBodyType|split('\\')|last %}
 {% endif %}
-{% if op.requestBodyIsModel() or (op.requestBodyType ends with '[]' and '\\' in op.requestBodyType) %}
+{% if op.requestBodyIsModel() or op.requestBodyEncoding in ['raw-multipart', 'json-multipart-distinct'] or (op.requestBodyType ends with '[]' and '\\' in op.requestBodyType) %}
 {% if config.validateServerRequest and config.validationStrategy.name == 'NativeMethod' %}
 {% set requestValidator = 'validateNativeRequestPayload' %}
 {% elseif config.validateServerRequest and config.validationStrategy.name == 'SymfonyConstraints' %}
 {% set requestValidator = 'validateSymfonyRequestPayload' %}
 {% endif %}
 {% endif %}
-{% if op.requestBodyEncoding == 'json-multipart' %}
-        $contentType = strtolower(trim(explode(';', $request->headers->get('Content-Type', ''), 2)[0]));
+{% if op.requestBodyEncoding == 'raw-multipart' %}
+{% set multipartClass = op.multipartRequestModelType()|split('\\')|last %}
+        $contentType = strtolower(trim(explode(';', $request->headers->get('Content-Type') ?? '', 2)[0]));
+        $this->assertRequestContentType($request, ['application/sdp', 'multipart/form-data']);
+        if ($contentType === 'multipart/form-data') {
+            $body = $this->parseMultipartRequestBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, static fn(array $data): {{ multipartClass }} => {{ multipartClass }}::fromRequestArray($data), true, true);
+        } else {
+            $body = $request->getContent();
+        }
+{% elseif op.requestBodyEncoding in ['json-multipart', 'json-multipart-distinct'] %}
+{% if op.requestBodyEncoding == 'json-multipart-distinct' %}
+{% set multipartClass = op.multipartRequestModelType()|split('\\')|last %}
+{% set bodyClass = op.jsonRequestModelType()|split('\\')|last %}
+{% else %}
+{% set multipartClass = bodyClass %}
+{% endif %}
+        $contentType = strtolower(trim(explode(';', $request->headers->get('Content-Type') ?? '', 2)[0]));
 {% if not op.requestBodyRequired %}
         if ($contentType === '' && $request->getContent() === '' && $request->request->all() === [] && $request->files->all() === []) {
             $body = null;
         } else {
 {% endif %}
-        $this->assertRequestContentType($request, ['application/json', 'multipart/form-data']);
-        if ($contentType === 'multipart/form-data') {
-            $body = $this->parseMultipartRequestBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data), {{ op.requestBodyRequired ? 'true' : 'false' }}, true);
-        } else {
-            if (trim($request->getContent()) !== '' && !str_starts_with(ltrim($request->getContent()), '{')) {
-                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
-            }
-            $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
-        }
+{{ op.requestBodyRequired ? '' : '    ' }}        $this->assertRequestContentType($request, ['application/json', 'multipart/form-data']);
+{{ op.requestBodyRequired ? '' : '    ' }}        if ($contentType === 'multipart/form-data') {
+{% if op.requestBodyEncoding == 'json-multipart-distinct' %}
+{{ op.requestBodyRequired ? '' : '    ' }}            $body = $this->parseMultipartRequestBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, static function (array $data): {{ multipartClass }} {
+{{ op.requestBodyRequired ? '' : '    ' }}                if (array_diff_key($data, array_fill_keys({{ op.requestBodyFormFields|keys|php_export_inline|raw }}, true)) !== []) {
+{{ op.requestBodyRequired ? '' : '    ' }}                    throw new \InvalidArgumentException('Unknown multipart field.');
+{{ op.requestBodyRequired ? '' : '    ' }}                }
+
+{{ op.requestBodyRequired ? '' : '    ' }}                return {{ multipartClass }}::fromRequestArray($data);
+{{ op.requestBodyRequired ? '' : '    ' }}            }, {{ op.requestBodyRequired ? 'true' : 'false' }}, true);
+{% else %}
+{{ op.requestBodyRequired ? '' : '    ' }}            $body = $this->parseMultipartRequestBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, static fn(array $data): {{ multipartClass }} => {{ multipartClass }}::fromRequestArray($data), {{ op.requestBodyRequired ? 'true' : 'false' }}, true);
+{% endif %}
+{{ op.requestBodyRequired ? '' : '    ' }}        } else {
+{{ op.requestBodyRequired ? '' : '    ' }}            if (trim($request->getContent()) !== '' && !str_starts_with(ltrim($request->getContent()), '{')) {
+{{ op.requestBodyRequired ? '' : '    ' }}                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
+{{ op.requestBodyRequired ? '' : '    ' }}            }
+{% if op.requestBodyEncoding == 'json-multipart-distinct' %}
+{{ op.requestBodyRequired ? '' : '    ' }}            $body = $this->parseJsonRequestBody($request, static function (array $data): {{ bodyClass }} {
+{{ op.requestBodyRequired ? '' : '    ' }}                if (array_diff_key($data, array_fill_keys({{ op.requestBodyJsonFields|php_export_inline|raw }}, true)) !== []) {
+{{ op.requestBodyRequired ? '' : '    ' }}                    throw new \InvalidArgumentException('Unknown JSON field.');
+{{ op.requestBodyRequired ? '' : '    ' }}                }
+
+{{ op.requestBodyRequired ? '' : '    ' }}                return {{ bodyClass }}::fromRequestArray($data);
+{{ op.requestBodyRequired ? '' : '    ' }}            }{% if not op.requestBodyRequired %}, false{% endif %});
+{% else %}
+{{ op.requestBodyRequired ? '' : '    ' }}            $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
+{% endif %}
+{{ op.requestBodyRequired ? '' : '    ' }}        }
 {% if not op.requestBodyRequired %}        }
 {% endif %}
 {% elseif op.requestBodyEncoding == 'multipart' %}

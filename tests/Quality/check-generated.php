@@ -34,6 +34,12 @@ foreach (FrameworkTarget::cases() as $framework) {
             GenerationTarget::Server, $framework, null, $validation,
             'openai-files-multipart.yaml',
         );
+        $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot,
+            'openai-files-composed-server-' . $framework->value . '-' . $validation->value,
+            GenerationTarget::Server, $framework, null, $validation,
+            'openai-files-multipart-composed.yaml',
+        );
     }
     $generatedDirectories[] = generateCombination(
         $service, $projectRoot, $outputRoot, 'status-strings-server-' . $framework->value,
@@ -70,6 +76,12 @@ foreach (HttpClientAdapter::cases() as $adapter) {
             'openai-files-multipart-client-' . $adapter->value . '-' . $validation->value,
             GenerationTarget::Client, null, $adapter, $validation,
             'openai-files-multipart.yaml',
+        );
+        $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot,
+            'openai-files-composed-client-' . $adapter->value . '-' . $validation->value,
+            GenerationTarget::Client, null, $adapter, $validation,
+            'openai-files-multipart-composed.yaml',
         );
     }
     $generatedDirectories[] = generateCombination(
@@ -172,6 +184,47 @@ foreach ([
 }
 
 foreach (FrameworkTarget::cases() as $framework) {
+    foreach (['multipart-nullable-json-scalars-30.yaml', 'multipart-nullable-json-bounds-30.yaml', 'multipart-nullable-json-string-bounds-30.yaml'] as $specFile) {
+        $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot, basename($specFile, '.yaml') . '-server-' . $framework->value,
+            GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+            $specFile, false, false, true,
+        );
+    }
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'distinct-json-multipart-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'distinct-json-multipart.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'nullable-json-multipart-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-scalars.yaml',
+        false,
+        false,
+        true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'nullable-json-bounds-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-bounds.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'nullable-json-string-bounds-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-string-bounds.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'sdp-multipart-server-' . $framework->value,
+        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        'multipart-sdp-selection.yaml', false, false, true,
+    );
     $generatedDirectories[] = generateCombination(
         $service, $projectRoot, $outputRoot, 'github-json-error-alternatives-typed-server-' . $framework->value,
         GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
@@ -202,6 +255,47 @@ foreach (FrameworkTarget::cases() as $framework) {
     );
 }
 foreach (HttpClientAdapter::cases() as $adapter) {
+    foreach (['multipart-nullable-json-scalars-30.yaml', 'multipart-nullable-json-bounds-30.yaml', 'multipart-nullable-json-string-bounds-30.yaml'] as $fixture) {
+        $generatedDirectories[] = generateCombination(
+            $service, $projectRoot, $outputRoot, basename($fixture, '.yaml') . '-client-' . $adapter->value,
+            GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+            $fixture, false, false, true,
+        );
+    }
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'distinct-json-multipart-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'distinct-json-multipart.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'nullable-json-multipart-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-scalars.yaml',
+        false,
+        false,
+        true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'nullable-json-bounds-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-bounds.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'nullable-json-string-bounds-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-string-bounds.yaml', false, false, true,
+    );
+    $generatedDirectories[] = generateCombination(
+        $service, $projectRoot, $outputRoot, 'sdp-multipart-client-' . $adapter->value,
+        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        'multipart-sdp-selection.yaml', false, false, true,
+    );
     $generatedDirectories[] = generateCombination(
         $service, $projectRoot, $outputRoot, 'openai-audio-raw-typed-client-' . $adapter->value,
         GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,

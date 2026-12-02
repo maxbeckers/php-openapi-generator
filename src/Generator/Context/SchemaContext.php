@@ -47,6 +47,7 @@ class SchemaContext
      * @param ImportManager $imports Manages use-statement deduplication
      * @param bool $hasScalarUnionBranch Whether a wrapper accepts a scalar alternative
      * @param list<string>|null $closedObjectProperties Properties allowed by inherited closed-object schemas
+     * @param string|null $requestDefaultDiscriminatorValue Discriminator value defaulted during request hydration
      */
     public function __construct(
         public readonly string $schemaName,
@@ -69,6 +70,7 @@ class SchemaContext
         public bool $isUnionWrapper = false,
         public bool $hasScalarUnionBranch = false,
         public ?array $closedObjectProperties = null,
+        public ?string $requestDefaultDiscriminatorValue = null,
     ) {
     }
 }

@@ -424,6 +424,8 @@ final class PreflightValidator
                     $bodyPointer = $this->referencePointer($operationRaw['requestBody'] ?? [], $pointer . '/requestBody');
                     $contentPointer = Diagnostic::append($bodyPointer . '/content', $type);
                     $unsupportedRepresentation = false;
+                    $unsupportedMultipartScalarArray = false;
+                    $unsupportedMultipartJsonScalar = false;
                     $normalizedType = strtolower(trim(explode(';', $type, 2)[0]));
                     if (preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $type) !== 1
                         || preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $type) === 1
@@ -474,18 +476,50 @@ final class PreflightValidator
                         $unsupportedRepresentation = true;
                     }
                     if ($isMultipart) {
-                        $schemaType = $resolvedSchema['type'] ?? null;
-                        if ($schemaType !== 'object' && !isset($rawSchema['$ref']) && !isset($resolvedSchema['properties'])) {
+                        $multipartProperties = $this->multipartObjectProperties($rawSchema, $raw);
+                        if ($multipartProperties === null) {
                             $unsupportedRepresentation = true;
+                            $multipartProperties = [];
                         }
-                        if (isset($resolvedSchema['allOf']) || isset($resolvedSchema['oneOf']) || isset($resolvedSchema['anyOf'])) {
-                            $unsupportedRepresentation = true;
-                        }
-                        foreach ($resolvedSchema['properties'] ?? [] as $field => $property) {
+                        foreach ($multipartProperties as $field => $property) {
                             if (!is_array($property)) {
                                 continue;
                             }
-                            $resolvedProperty = $this->resolveLocalSchema($property, $raw);
+                            $multipartProperty = $this->unwrapMultipartObjectReference($property, $raw);
+                            $resolvedProperty = $this->resolveLocalSchema($multipartProperty, $raw);
+                            $fieldEncoding = $rawMedia['encoding'][$field] ?? [];
+                            $isJsonScalar = $this->supportsNullableMultipartJsonScalar($property, $fieldEncoding)
+                                && is_string($rawSchema['$ref'] ?? null)
+                                && str_starts_with($rawSchema['$ref'], '#/components/schemas/')
+                                && array_diff(array_keys($rawSchema), ['$ref']) === []
+                                && is_string($field)
+                                && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field) === 1
+                                && $config->propertyPresenceMode === PropertyPresenceMode::Sentinel
+                                && $config->validationStrategy === ValidationStrategy::NativeMethod
+                                && (!$this->hasMultipartJsonScalarBounds($property)
+                                    || ($config->generationTarget === GenerationTarget::Client
+                                        ? $config->validateClientRequest
+                                        : $config->validateServerRequest))
+                                && $config->generateFromArray && $config->generateToArray;
+                            if ($isJsonScalar) {
+                                continue;
+                            }
+                            $propertyTypes = $resolvedProperty['type'] ?? [];
+                            $propertyTypes = is_array($propertyTypes) ? $propertyTypes : [$propertyTypes];
+                            $partContentType = is_array($fieldEncoding) && is_string($fieldEncoding['contentType'] ?? null)
+                                ? strtolower(trim(explode(';', $fieldEncoding['contentType'], 2)[0]))
+                                : '';
+                            if (($resolvedProperty['nullable'] ?? false) === true
+                                || in_array('null', $propertyTypes, true)
+                                || (($partContentType === 'application/json' || str_ends_with($partContentType, '+json'))
+                                    && in_array($resolvedProperty['type'] ?? null, ['string', 'integer', 'number', 'boolean', 'array'], true))
+                            ) {
+                                $unsupportedRepresentation = true;
+                                $unsupportedMultipartJsonScalar = true;
+                            }
+                            if ($this->isRedundantMultipartScalarUnion($resolvedProperty)) {
+                                continue;
+                            }
                             if ($this->supportsMultipartBinaryFileChoice($resolvedProperty)) {
                                 continue;
                             }
@@ -497,7 +531,7 @@ final class PreflightValidator
                                         && $this->supportsMultipartJsonObject($resolvedProperty))
                                     || ($config->generateConstructor
                                         && OpenScalarObject::matches($resolvedProperty)
-                                        && !$this->multipartOpenObjectHasSubclass($property, $raw)))
+                                        && !$this->multipartOpenObjectHasSubclass($multipartProperty, $raw)))
                             ) {
                                 continue;
                             }
@@ -509,6 +543,25 @@ final class PreflightValidator
                             }
                             if (($resolvedProperty['type'] ?? null) === 'array') {
                                 $items = $this->resolveLocalSchema($resolvedProperty['items'] ?? [], $raw);
+                                $bracketed = ($resolvedProperty['x-php-multipart-array'] ?? null) === 'bracketed';
+                                if (($items['format'] ?? null) !== 'binary'
+                                    && (($config->generationTarget === GenerationTarget::Server && !$bracketed)
+                                        || (array_key_exists('x-php-multipart-array', $resolvedProperty) && !$bracketed)
+                                        || ($bracketed && (
+                                            ($items['nullable'] ?? false) !== false
+                                            || ($resolvedProperty['nullable'] ?? false) !== false
+                                            || isset($property['$ref'])
+                                            || !is_string($field)
+                                            || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field) !== 1
+                                            || array_key_exists('default', $resolvedProperty)
+                                            || !is_int($resolvedProperty['minItems'] ?? null)
+                                            || $resolvedProperty['minItems'] < 1
+                                            || !$config->generateFromArray || !$config->generateToArray
+                                        )))
+                                ) {
+                                    $unsupportedRepresentation = true;
+                                    $unsupportedMultipartScalarArray = true;
+                                }
                                 if (($items['format'] ?? null) === 'binary'
                                     && (($items['type'] ?? null) !== 'string'
                                         || ($items['nullable'] ?? false) !== false
@@ -528,7 +581,7 @@ final class PreflightValidator
                         }
                         $encoding = is_array($rawMedia) && is_array($rawMedia['encoding'] ?? null) ? $rawMedia['encoding'] : [];
                         foreach ($encoding as $field => $fieldEncoding) {
-                            if (!array_key_exists($field, $resolvedSchema['properties'] ?? [])) {
+                            if (!array_key_exists($field, $multipartProperties)) {
                                 $unsupportedRepresentation = true;
                             }
                             if (!is_array($fieldEncoding)) {
@@ -546,7 +599,10 @@ final class PreflightValidator
                             ) {
                                 $unsupportedRepresentation = true;
                             }
-                            $fieldSchema = $this->resolveLocalSchema($resolvedSchema['properties'][$field] ?? [], $raw);
+                            $fieldSchema = $this->resolveLocalSchema(
+                                $this->unwrapMultipartObjectReference($multipartProperties[$field] ?? [], $raw),
+                                $raw,
+                            );
                             if (($fieldSchema['type'] ?? null) === 'object'
                                 && ((isset($fieldEncoding['contentType'])
                                         && (!is_string($fieldEncoding['contentType']) || strtolower(trim($fieldEncoding['contentType'])) !== 'application/json'))
@@ -558,7 +614,7 @@ final class PreflightValidator
                                 $unsupportedRepresentation = true;
                             }
                             if (($fieldEncoding['explode'] ?? true) === false
-                                && ($resolvedSchema['properties'][$field]['type'] ?? null) === 'array'
+                                && (($multipartProperties[$field]['type'] ?? null) === 'array')
                             ) {
                                 $unsupportedRepresentation = true;
                             }
@@ -578,7 +634,11 @@ final class PreflightValidator
                             'representation.request',
                             $contentPointer,
                             'Request content type "' . $type . '" has no generated body encoder for its schema or encoding metadata.',
-                            'Use a string raw body, a multipart object, JSON, or a form-urlencoded object of scalar fields and scalar arrays.',
+                            $unsupportedMultipartJsonScalar
+                                ? 'Nullable scalar parts require an inline scalar with explicit application/json encoding, a PHP-safe field name, native validation, and sentinel presence. Numeric bounds require request validation.'
+                                : ($unsupportedMultipartScalarArray
+                                ? 'PHP server parsing requires scalar arrays to use x-php-multipart-array: bracketed, a PHP-safe field name, and minItems of at least one; use this only if the peer supports bracketed field names.'
+                                : 'Use a string raw body, a multipart object, JSON, or a form-urlencoded object of scalar fields and scalar arrays.'),
                             true,
                         );
                     }
@@ -596,13 +656,85 @@ final class PreflightValidator
                         && !isset($this->nodeAt($raw, substr($firstRepresentation['schema']['$ref'], 1))['$ref'])
                         && !isset($firstRepresentation['resolvedSchema']['enum'])
                         && $config->generateFromArray;
+                    $representationsByType = array_column($requestRepresentations, null, 'type');
+                    $multipart = $representationsByType['multipart/form-data'] ?? null;
+                    $json = $representationsByType['application/json'] ?? null;
+                    $sdp = $representationsByType['application/sdp'] ?? null;
+                    $distinctJsonMultipart = count($requestRepresentations) === 2
+                        && $json !== null && $multipart !== null
+                        && !$json['unsupported'] && !$multipart['unsupported']
+                        && $json['schema'] !== $multipart['schema']
+                        && $json['mediaEncoding'] === []
+                        && $this->supportsMultipartJsonObject($json['resolvedSchema'])
+                        && $this->supportsMultipartObjectUnion($multipart['schema'], $raw)
+                        && $config->generateFromArray && $config->generateToArray;
+                    if ($distinctJsonMultipart) {
+                        foreach ([$json, $multipart] as $representation) {
+                            $reference = $representation['schema']['$ref'] ?? null;
+                            if (!is_string($reference)
+                                || !str_starts_with($reference, '#/components/schemas/')
+                                || array_diff(array_keys($representation['schema']), ['$ref']) !== []
+                                || isset($this->nodeAt($raw, substr($reference, 1))['$ref'])
+                            ) {
+                                $distinctJsonMultipart = false;
+                                break;
+                            }
+                            if ($representation['type'] === 'multipart/form-data') {
+                                if (!$this->supportsMultipartObjectUnion($representation['schema'], $raw)) {
+                                    $distinctJsonMultipart = false;
+                                    break;
+                                }
+                                continue;
+                            }
+                            if (($representation['resolvedSchema']['type'] ?? null) !== 'object'
+                                || ($representation['resolvedSchema']['nullable'] ?? false) !== false
+                                || isset($representation['resolvedSchema']['enum'])
+                                || isset($representation['resolvedSchema']['oneOf'])
+                                || isset($representation['resolvedSchema']['anyOf'])
+                                || isset($representation['resolvedSchema']['allOf'])
+                                || array_diff(array_keys($representation['resolvedSchema']), [
+                                    'type', 'properties', 'required', 'additionalProperties',
+                                    'title', 'description', 'example', 'examples', 'deprecated',
+                                ]) !== []
+                            ) {
+                                $distinctJsonMultipart = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ($distinctJsonMultipart) {
+                        foreach ($this->multipartObjectProperties($multipart['schema'], $raw) ?? [] as $property) {
+                            if (is_array($property) && (($property['readOnly'] ?? false) !== false
+                                || ($this->resolveLocalSchema($property, $raw)['readOnly'] ?? false) !== false)
+                            ) {
+                                $distinctJsonMultipart = false;
+                                break;
+                            }
+                        }
+                    }
+                    $rawMultipart = count($requestRepresentations) === 2
+                        && $operation->requestBody?->required === true
+                        && $multipart !== null && $sdp !== null
+                        && !$multipart['unsupported'] && !$sdp['unsupported']
+                        && is_string($multipart['schema']['$ref'] ?? null)
+                        && str_starts_with($multipart['schema']['$ref'], '#/components/schemas/')
+                        && array_diff(array_keys($multipart['schema']), ['$ref']) === []
+                        && ($multipart['resolvedSchema']['type'] ?? null) === 'object'
+                        && ($multipart['resolvedSchema']['nullable'] ?? false) !== true
+                        && !isset($multipart['resolvedSchema']['enum'])
+                        && !isset($this->nodeAt($raw, substr($multipart['schema']['$ref'], 1))['$ref'])
+                        && ($sdp['schema']['type'] ?? null) === 'string'
+                        && array_diff(array_keys($sdp['schema']), ['type', 'title', 'description', 'example', 'examples', 'deprecated']) === []
+                        && $sdp['mediaEncoding'] === []
+                        && $config->generateFromArray && $config->generateToArray;
                     $compatibleRepresentations = true;
                     foreach ($requestRepresentations as $representation) {
                         if ($representation['unsupported']
-                            || (!$jsonMultipart && $representation['encoding'] !== $firstRepresentation['encoding'])
+                            || (!$rawMultipart && !$distinctJsonMultipart && (
+                            (!$jsonMultipart && $representation['encoding'] !== $firstRepresentation['encoding'])
                             || $representation['schema'] !== $firstRepresentation['schema']
                             || ($jsonMultipart && $representation['encoding'] === 'json' && $representation['mediaEncoding'] !== [])
-                            || (!$jsonMultipart && $representation['mediaEncoding'] !== $firstRepresentation['mediaEncoding'])
+                            || (!$jsonMultipart && $representation['mediaEncoding'] !== $firstRepresentation['mediaEncoding'])))
                         ) {
                             $compatibleRepresentations = false;
                             break;
@@ -612,8 +744,8 @@ final class PreflightValidator
                         $report(
                             'representation.request',
                             $this->referencePointer($operationRaw['requestBody'] ?? [], $pointer . '/requestBody'),
-                            'Multiple request media types require identical schemas and body encodings for the generated selector.',
-                            'Use equivalent supported representations or split the request into separate operations.',
+                            'Multiple request media types do not match a supported generated selector.',
+                            'Use equivalent supported representations, a supported SDP/multipart pair, or split the request into separate operations.',
                             true,
                         );
                     }
@@ -752,6 +884,76 @@ final class PreflightValidator
         }
     }
 
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $raw
+     * @return array<string, mixed>
+     */
+    private function unwrapMultipartObjectReference(array $schema, array $raw): array
+    {
+        if (array_diff(array_keys($schema), ['allOf', 'title', 'description']) !== []
+            || !is_array($schema['allOf'] ?? null)
+            || count($schema['allOf']) !== 1
+            || !is_array($schema['allOf'][0] ?? null)
+            || array_keys($schema['allOf'][0]) !== ['$ref']
+            || !is_string($schema['allOf'][0]['$ref'])
+            || !str_starts_with($schema['allOf'][0]['$ref'], '#/components/schemas/')
+        ) {
+            return $schema;
+        }
+
+        $target = $this->nodeAt($raw, substr($schema['allOf'][0]['$ref'], 1));
+        if (($target['type'] ?? null) !== 'object' || ($target['nullable'] ?? false) !== false
+            || isset($target['$ref']) || isset($target['oneOf']) || isset($target['anyOf'])
+            || array_key_exists('enum', $target) || array_key_exists('const', $target)
+        ) {
+            return $schema;
+        }
+
+        return $schema['allOf'][0];
+    }
+
+    /** @param array<string, mixed> $schema */
+    private function supportsNullableMultipartJsonScalar(array $schema, mixed $encoding): bool
+    {
+        $types = $schema['type'] ?? null;
+        $nullable30 = $this->supportsOpenApi30Nullable
+            && is_string($types)
+            && in_array($types, ['string', 'integer', 'number', 'boolean'], true)
+            && ($schema['nullable'] ?? null) === true;
+        if ($nullable30) {
+            $types = [$types, 'null'];
+        }
+        if (!is_array($types) || count($types) !== 2 || !in_array('null', $types, true)
+            || count(array_intersect($types, ['string', 'integer', 'number', 'boolean'])) !== 1
+            || !is_array($encoding)
+            || count($encoding) !== 1
+            || !is_string($encoding['contentType'] ?? null)
+            || strtolower(trim($encoding['contentType'])) !== 'application/json'
+        ) {
+            return false;
+        }
+
+        $allowed = ['type', 'title', 'description', 'default', 'example', 'examples', 'deprecated'];
+        if ($nullable30) {
+            $allowed[] = 'nullable';
+        }
+        if (in_array('integer', $types, true) || in_array('number', $types, true)) {
+            $allowed = [...$allowed, 'minimum', 'maximum'];
+        } elseif (in_array('string', $types, true)) {
+            $allowed = [...$allowed, 'minLength', 'maxLength'];
+        }
+
+        return array_diff(array_keys($schema), $allowed) === [];
+    }
+
+    /** @param array<string, mixed> $schema */
+    private function hasMultipartJsonScalarBounds(array $schema): bool
+    {
+        return array_key_exists('minimum', $schema) || array_key_exists('maximum', $schema)
+            || array_key_exists('minLength', $schema) || array_key_exists('maxLength', $schema);
+    }
+
     /** @param array<string, mixed> $schema */
     private function supportsMultipartJsonObject(array $schema): bool
     {
@@ -764,16 +966,211 @@ final class PreflightValidator
         }
 
         foreach ($schema['properties'] as $property) {
-            if (!is_array($property) || !in_array($property['type'] ?? null, ['string', 'integer', 'number', 'boolean'], true)
-                || isset($property['$ref']) || isset($property['allOf']) || isset($property['anyOf']) || isset($property['oneOf'])
+            if (!is_array($property)
                 || ($property['nullable'] ?? false) !== false
                 || ($property['readOnly'] ?? false) !== false || ($property['writeOnly'] ?? false) !== false
+                || (!in_array($property['type'] ?? null, ['string', 'integer', 'number', 'boolean'], true)
+                    && !$this->isRedundantMultipartScalarUnion($property))
+                || isset($property['$ref']) || isset($property['allOf']) || isset($property['oneOf'])
             ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $raw
+     *
+     * @return array<string, mixed>|null
+     */
+    private function multipartObjectProperties(array $schema, array $raw): ?array
+    {
+        $objectSchemas = $this->multipartObjectSchemas($schema, $raw);
+        if ($objectSchemas === null) {
+            return null;
+        }
+        if (count($objectSchemas) === 1) {
+            return $objectSchemas[0]['properties'];
+        }
+
+        $properties = [];
+        $wireTypes = [];
+        foreach ($objectSchemas as $objectSchema) {
+            foreach ($objectSchema['properties'] as $name => $property) {
+                if (!is_string($name) || !is_array($property)) {
+                    return null;
+                }
+                $wireType = $this->multipartPropertyWireType($property, $raw);
+                if ($wireType === null || (isset($wireTypes[$name]) && $wireTypes[$name] !== $wireType)) {
+                    return null;
+                }
+                $wireTypes[$name] = $wireType;
+                $properties[$name] ??= $property;
+            }
+        }
+
+        return $properties;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $raw
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    private function multipartObjectSchemas(array $schema, array $raw): ?array
+    {
+        $resolved = $this->resolveLocalSchema($schema, $raw);
+        if (!isset($resolved['oneOf'])) {
+            if (($resolved['type'] ?? null) === 'object'
+                && is_array($resolved['properties'] ?? null)
+                && !isset($resolved['allOf']) && !isset($resolved['anyOf'])
+            ) {
+                return [$resolved];
+            }
+
+            return null;
+        }
+
+        $reference = $schema['$ref'] ?? null;
+        if (!is_string($reference) || !str_starts_with($reference, '#/components/schemas/')
+            || array_diff(array_keys($schema), ['$ref']) !== []
+            || !is_array($resolved['oneOf']) || count($resolved['oneOf']) < 2
+            || !is_array($resolved['discriminator'] ?? null)
+            || !is_string($resolved['discriminator']['propertyName'] ?? null)
+            || !is_array($resolved['discriminator']['mapping'] ?? null)
+        ) {
+            return null;
+        }
+
+        $discriminator = $resolved['discriminator']['propertyName'];
+        $mappings = array_values($resolved['discriminator']['mapping']);
+        if (count($mappings) !== count($resolved['oneOf'])) {
+            return null;
+        }
+
+        $branches = [];
+        foreach ($resolved['oneOf'] as $branch) {
+            if (!is_array($branch) || !is_string($branch['$ref'] ?? null)
+                || !str_starts_with($branch['$ref'], '#/components/schemas/')
+                || array_diff(array_keys($branch), ['$ref']) !== []
+                || !in_array($branch['$ref'], $mappings, true)
+            ) {
+                return null;
+            }
+            $object = $this->resolveLocalSchema($branch, $raw);
+            if (($object['type'] ?? null) !== 'object'
+                || ($object['additionalProperties'] ?? null) !== false
+                || !is_array($object['properties'] ?? null)
+                || !is_array($object['required'] ?? null)
+                || !is_array($object['properties'][$discriminator] ?? null)
+                || ($object['properties'][$discriminator]['type'] ?? null) !== 'string'
+                || isset($object['allOf']) || isset($object['oneOf']) || isset($object['anyOf'])
+            ) {
+                return null;
+            }
+            if (!in_array($discriminator, $object['required'], true)) {
+                $defaultValue = $resolved['x-oai-default-discriminator-value'] ?? null;
+                if (!is_string($defaultValue)
+                    || ($resolved['discriminator']['mapping'][$defaultValue] ?? null) !== $branch['$ref']
+                    || ($object['properties'][$discriminator]['default'] ?? null) !== $defaultValue
+                ) {
+                    return null;
+                }
+            }
+            $branches[] = $object;
+        }
+
+        return $branches;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $raw
+     */
+    private function multipartPropertyWireType(array $schema, array $raw): ?string
+    {
+        $resolved = $this->resolveLocalSchema($this->unwrapMultipartObjectReference($schema, $raw), $raw);
+        if ($this->supportsMultipartBinaryFileChoice($resolved)) {
+            return 'binary-choice';
+        }
+        if ($this->isRedundantMultipartScalarUnion($resolved)) {
+            return $this->multipartScalarUnionType($resolved);
+        }
+
+        $type = $resolved['type'] ?? null;
+        if (in_array($type, ['string', 'integer', 'number', 'boolean'], true)) {
+            return $type . (($resolved['format'] ?? null) === 'binary' ? ':binary' : '');
+        }
+        if ($type === 'array') {
+            $item = $this->resolveLocalSchema($resolved['items'] ?? [], $raw);
+            if (in_array($item['type'] ?? null, ['string', 'integer', 'number', 'boolean'], true)) {
+                return 'array:' . ($item['type'] ?? '') . ':' . ($item['format'] ?? '');
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     */
+    private function isRedundantMultipartScalarUnion(array $schema): bool
+    {
+        $branches = $schema['anyOf'] ?? null;
+        if (!is_array($branches) || count($branches) < 2
+            || array_diff(array_keys($schema), ['anyOf', 'title', 'description', 'default', 'example', 'examples', 'deprecated']) !== []
+        ) {
+            return false;
+        }
+
+        $types = [];
+        $hasUnconstrainedBranch = false;
+        foreach ($branches as $branch) {
+            if (!is_array($branch) || !in_array($branch['type'] ?? null, ['string', 'integer', 'number', 'boolean'], true)) {
+                return false;
+            }
+            foreach (array_keys($branch) as $key) {
+                if (!in_array($key, [
+                    'type', 'enum', 'const', 'title', 'description', 'default', 'example', 'examples', 'deprecated',
+                ], true) && !str_starts_with($key, 'x-')) {
+                    return false;
+                }
+            }
+            $types[] = $branch['type'];
+            if (!array_key_exists('enum', $branch) && !array_key_exists('const', $branch)) {
+                $hasUnconstrainedBranch = true;
+            }
+        }
+
+        return $hasUnconstrainedBranch && count(array_unique($types)) === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     */
+    private function multipartScalarUnionType(array $schema): ?string
+    {
+        $types = array_values(array_unique(array_map(
+            static fn (array $branch): mixed => $branch['type'] ?? null,
+            $schema['anyOf'],
+        )));
+
+        return count($types) === 1 && is_string($types[0]) ? $types[0] : null;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $raw
+     */
+    private function supportsMultipartObjectUnion(array $schema, array $raw): bool
+    {
+        return ($branches = $this->multipartObjectSchemas($schema, $raw)) !== null
+            && count($branches) > 1
+            && $this->multipartObjectProperties($schema, $raw) !== null;
     }
 
     /** @param array<string, mixed> $schema */

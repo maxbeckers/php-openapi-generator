@@ -54,5 +54,7 @@ components:
           type: boolean
         weights:
           type: array
+          minItems: 1
+          x-php-multipart-array: bracketed
           items:
             type: number

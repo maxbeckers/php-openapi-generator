@@ -30,9 +30,10 @@ readonly class OperationContext
      * @param list<string> $requestBodyContentTypes
      * @param string $requestMediaTypeParameterName
      * @param string $multipartFilesParameterName
-     * @param string $requestBodyEncoding json, raw, multipart, or form
-     * @param array<string, array{binary: bool, contentType: string|null, array?: bool, binaryChoice?: bool, json?: bool}> $requestBodyMultipartFields
+     * @param string $requestBodyEncoding json, raw, multipart, json-multipart, json-multipart-distinct, raw-multipart, or form
+     * @param array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, binaryChoice?: bool, json?: bool, jsonScalar?: bool}> $requestBodyMultipartFields
      * @param array<string, array{type: string, array: bool, required?: bool}> $requestBodyFormFields
+     * @param list<string> $requestBodyJsonFields
      * @param string $returnType PHP return type (e.g. 'PetDto', 'PetDto[]', 'void')
      * @param bool $returnsArray Whether the primary return type is an array of models
      * @param string|null $summary
@@ -87,6 +88,7 @@ readonly class OperationContext
         public array     $requestBodyMultipartFields = [],
         public bool      $requestBodyIsEnum = false,
         public array     $requestBodyFormFields = [],
+        public array     $requestBodyJsonFields = [],
         public string    $multipartFilesParameterName = 'multipartFiles',
         public array     $errorMediaModels = [],
         public array     $successMediaResponses = [],
@@ -109,6 +111,16 @@ readonly class OperationContext
         }
 
         return false;
+    }
+
+    public function multipartRequestModelType(): string
+    {
+        return explode('|', $this->requestBodyType ?? '')[0];
+    }
+
+    public function jsonRequestModelType(): string
+    {
+        return explode('|', $this->requestBodyType ?? '')[1] ?? '';
     }
 
     /**

@@ -35,7 +35,12 @@ single unconstrained text or binary string body preserve bytes and headers.
 Typed errors may also select between a referenced JSON object and an
 unconstrained raw string using an explicit `Content-Type` response header.
 Matching JSON and multipart request representations of the same referenced
-object are selected by the incoming content type. Declared raw response
+object are selected by the incoming content type. Distinct supported closed
+JSON and multipart models are also selected by
+content type for required or optional requests.
+Required `application/sdp`
+string and supported multipart object alternatives are also selected by content
+type and passed to the handler as a string or DTO. Declared raw response
 headers and wildcard binary media ranges require typed responses. A wildcard
 binary response must supply a concrete matching `Content-Type`. Typed responses
 also support selected JSON model, JSON string, open-object, model-array and raw
@@ -44,12 +49,18 @@ alternatives, and exact JSON or bodyless errors; see the
 Event streams remain unsupported. Multipart requires upstream
 PSR-7 parsing to populate `getParsedBody()` and `getUploadedFiles()`. Repeated
 multipart numeric and boolean fields are converted to their declared element
-types, and invalid values are rejected. Supported open scalar object fields
+types, and invalid values are rejected. Scalar arrays require the explicit
+PHP-style bracketed multipart opt-in described in
+[client generation](../client-generation.md); the upstream parser must provide
+the resulting list. Supported open scalar object fields
 are parsed as JSON with either compatible presence mode; Symfony constraints
 cannot be combined with sentinel presence. Closed scalar object fields require
-native validation and sentinel presence. They are read from
+native validation and sentinel presence. Both shapes accept a
+single-reference `allOf` wrapper. They are read from
 `getParsedBody()`; per-part content-type headers are not available through
-that API. Repeated
+that API. Nullable scalar JSON parts are supported under the explicit
+conditions in [client generation](../client-generation.md), preserving null
+and enforcing required parts. Repeated
 query values are read from the URI query string; when it is empty, the router
 uses `getQueryParams()`. Supported optional `deepObject` string maps enforce
 their key, value and entry-count bounds using `ext-mbstring`; malformed or

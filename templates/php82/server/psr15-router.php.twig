@@ -40,10 +40,10 @@
 {% set unsetValueType = p.unsetValueType %}
 {% endif %}
 {% endfor %}
-{% set hasJsonBodies = hasJsonBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['json', 'json-multipart']) %}
+{% set hasJsonBodies = hasJsonBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['json', 'json-multipart', 'json-multipart-distinct']) %}
 {% set hasRawBodies = hasRawBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'raw') %}
-{% set hasMultipartBodies = hasMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['multipart', 'json-multipart']) %}
-{% set hasJsonMultipartBodies = hasJsonMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'json-multipart') %}
+{% set hasMultipartBodies = hasMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
+{% set hasJsonMultipartBodies = hasJsonMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
 {% set hasFormBodies = hasFormBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'form') %}
 {% set hasEnumBodies = hasEnumBodies or op.requestBodyIsEnum %}
 {% set hasTypedRawResponses = hasTypedRawResponses or (config.typedResponses and (op.serverRawSuccessContentType(config.typedResponses) is not null or op.serverRawErrorContentTypes() is not empty)) %}

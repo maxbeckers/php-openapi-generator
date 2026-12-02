@@ -29,6 +29,31 @@ final class Psr15ServerRuntimeTest extends TestCase
         yield 'symfony' => [ValidationStrategy::SymfonyConstraints];
     }
 
+    public static function composedOpenObjectValidationStrategies(): iterable
+    {
+        foreach (self::multipartObjectValidationStrategies() as $name => [$strategy]) {
+            yield 'composed-' . $name => [$strategy, 'openai-files-multipart-composed.yaml'];
+        }
+    }
+
+    public static function composedOpenObjectFixtures(): iterable
+    {
+        yield 'direct' => ['openai-files-multipart.yaml'];
+        yield 'composed' => ['openai-files-multipart-composed.yaml'];
+    }
+
+    public static function nullableMultipartScalarFixtures(): iterable
+    {
+        yield 'openapi-31' => ['multipart-nullable-json-scalars.yaml'];
+        yield 'openapi-30' => ['multipart-nullable-json-scalars-30.yaml'];
+    }
+
+    public static function openApiVersionSuffixes(): iterable
+    {
+        yield 'openapi-31' => [''];
+        yield 'openapi-30' => ['-30'];
+    }
+
     protected function setUp(): void
     {
         $this->initializeGeneratedCodeTestSupport();
@@ -1400,9 +1425,339 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(422, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => '{"anchor":"created_at","seconds":1}']))->getStatusCode());
     }
 
-    public function testOpenAiFileUploadJsonPartWithDefaultPresence(): void
+    #[DataProvider('nullableMultipartScalarFixtures')]
+    public function testNullableMultipartJsonScalarsPreserveNullAndOmission(string $fixture): void
     {
-        [$router, $files] = $this->router(ValidationStrategy::NativeMethod, fixture: 'openai-files-multipart.yaml', group: 'Files');
+        [$router, $values] = $this->router(ValidationStrategy::NativeMethod, fixture: $fixture, group: 'Values', sentinel: true);
+        $expected = [
+            ['marker' => 'present', 'text' => null, 'count' => null, 'amount' => null, 'enabled' => null],
+            ['marker' => 'present', 'text' => 'null', 'count' => 0, 'amount' => 1.5, 'enabled' => false],
+            ['marker' => 'present', 'text' => '', 'amount' => 1.0],
+            ['marker' => 'present'],
+        ];
+        $values->expects(self::exactly(4))->method('sendValues')->with(self::callback(
+            static function ($body) use (&$expected): bool {
+                return $body->toRequestArray() === array_shift($expected);
+            },
+        ));
+        $request = (new ServerRequest('POST', '/values', ['Content-Type' => 'multipart/form-data; boundary=test']));
+        foreach ([
+            ['text' => 'null', 'count' => 'null', 'amount' => 'null', 'enabled' => 'null'],
+            ['text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false'],
+            ['text' => '""', 'amount' => '1'],
+            [],
+        ] as $fields) {
+            self::assertSame(204, $router->handle($request->withParsedBody(['marker' => 'present', ...$fields]))->getStatusCode());
+        }
+        foreach ([
+            ['text', 'plain'], ['text', '[]'], ['text', ['value']], ['count', '"1"'],
+            ['count', '1.0'], ['amount', '1e500'], ['enabled', '1'], ['enabled', '"false"'],
+        ] as [$name, $value]) {
+            self::assertSame(400, $router->handle($request->withParsedBody(['marker' => 'present', $name => $value]))->getStatusCode());
+        }
+        self::assertSame([], $expected);
+    }
+
+    #[DataProvider('nullableMultipartScalarFixtures')]
+    public function testNullableJsonScalarsWithJsonMultipartSelection(string $fixture): void
+    {
+        [$router, $values] = $this->router(ValidationStrategy::NativeMethod, fixture: $fixture, group: 'Values', sentinel: true);
+        $values->expects(self::exactly(2))->method('sendEither')->with(self::callback(
+            static fn ($body): bool => $body->toRequestArray() === ['marker' => 'present', 'text' => null],
+        ));
+        $json = new ServerRequest('POST', '/both', ['Content-Type' => 'application/json'], '{"marker":"present","text":null}');
+        $multipart = (new ServerRequest('POST', '/both', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['marker' => 'present', 'text' => 'null']);
+        self::assertSame(204, $router->handle($json)->getStatusCode());
+        self::assertSame(204, $router->handle($multipart)->getStatusCode());
+    }
+
+    #[DataProvider('nullableMultipartScalarFixtures')]
+    public function testRequiredNullableMultipartJsonScalars(string $fixture): void
+    {
+        [$router, $values] = $this->router(ValidationStrategy::NativeMethod, fixture: $fixture, group: 'Values', sentinel: true);
+        $expected = [
+            ['text' => null, 'count' => null, 'amount' => null, 'enabled' => null],
+            ['text' => 'null', 'count' => 0, 'amount' => 1.5, 'enabled' => false],
+        ];
+        $values->expects(self::exactly(2))->method('sendRequired')->with(self::callback(
+            static function ($body) use (&$expected): bool {
+                return $body->toRequestArray() === array_shift($expected);
+            },
+        ));
+        $nulls = ['text' => 'null', 'count' => 'null', 'amount' => 'null', 'enabled' => 'null'];
+        $request = new ServerRequest('POST', '/required', ['Content-Type' => 'multipart/form-data; boundary=test']);
+        self::assertSame(204, $router->handle($request->withParsedBody($nulls))->getStatusCode());
+        self::assertSame(204, $router->handle($request->withParsedBody(['text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false']))->getStatusCode());
+        foreach (array_keys($nulls) as $name) {
+            $missing = $nulls;
+            unset($missing[$name]);
+            self::assertSame(400, $router->handle($request->withParsedBody($missing))->getStatusCode());
+        }
+        foreach (['text' => '[]', 'count' => '"1"', 'amount' => '1e500', 'enabled' => '1'] as $name => $invalid) {
+            self::assertSame(400, $router->handle($request->withParsedBody([...$nulls, $name => $invalid]))->getStatusCode());
+        }
+        self::assertSame([], $expected);
+    }
+
+    public function testDistinctJsonMultipartRequestSelection(): void
+    {
+        [$router, $videos] = $this->router(ValidationStrategy::NativeMethod, fixture: 'distinct-json-multipart.yaml', group: 'Videos', sentinel: true);
+        foreach (['createVideo', 'createRequired'] as $method) {
+            $videos->expects(self::exactly($method === 'createVideo' ? 3 : 2))->method($method)->with(self::callback(
+                function ($body): bool {
+                    if ($body === null) {
+                        return true;
+                    }
+                    return ($body::class === $this->namespace . '\\Model\\VideoReference' && $body->toRequestArray() === ['id' => 'video-1'])
+                        || ($body::class === $this->namespace . '\\Model\\VideoUpload' && $body->toRequestArray() === ['file' => "\x00\xFF", 'caption' => 'ok']);
+                },
+            ));
+        }
+        foreach (['/videos', '/required'] as $path) {
+            $json = new ServerRequest('POST', $path, ['Content-Type' => 'application/json'], '{"id":"video-1"}');
+            $multipart = (new ServerRequest('POST', $path, ['Content-Type' => 'multipart/form-data; boundary=test']))
+                ->withParsedBody(['caption' => 'ok'])->withUploadedFiles([
+                    'file' => new UploadedFile(Utils::streamFor("\x00\xFF"), 2, UPLOAD_ERR_OK),
+                ]);
+            self::assertSame(204, $router->handle($json)->getStatusCode());
+            self::assertSame(204, $router->handle($multipart)->getStatusCode());
+        }
+        self::assertSame(204, $router->handle(new ServerRequest('POST', '/videos'))->getStatusCode());
+        $emptyBodies = [];
+        foreach (['createEmpty', 'createEmptyRequired'] as $method) {
+            $videos->expects(self::exactly($method === 'createEmpty' ? 3 : 2))->method($method)->with(self::callback(
+                static function ($body) use (&$emptyBodies, $method): bool {
+                    $emptyBodies[$method][] = $body;
+                    return $body === null || $body->toRequestArray() === [];
+                },
+            ));
+        }
+        foreach (['/empty', '/empty-required'] as $path) {
+            self::assertSame(204, $router->handle(new ServerRequest('POST', $path, ['Content-Type' => 'application/json'], '{}'))->getStatusCode());
+            $emptyMultipart = (new ServerRequest('POST', $path, ['Content-Type' => 'multipart/form-data; boundary=test']))->withParsedBody([]);
+            self::assertSame(204, $router->handle($emptyMultipart)->getStatusCode());
+        }
+        self::assertSame(204, $router->handle(new ServerRequest('POST', '/empty'))->getStatusCode());
+        foreach (['createEmpty', 'createEmptyRequired'] as $method) {
+            self::assertSame($this->namespace . '\\Model\\EmptyReference', $emptyBodies[$method][0]::class);
+            self::assertSame($this->namespace . '\\Model\\EmptyUpload', $emptyBodies[$method][1]::class);
+        }
+        self::assertNull($emptyBodies['createEmpty'][2]);
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/required', ['Content-Type' => 'application/json'], '[]'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/required', ['Content-Type' => 'application/json'], '{}'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/required', ['Content-Type' => 'application/json'], '{"id":"video-1","unknown":{}}'))->getStatusCode());
+        self::assertSame(400, $router->handle((new ServerRequest('POST', '/required', ['Content-Type' => 'multipart/form-data; boundary=test']))->withParsedBody([]))->getStatusCode());
+        self::assertSame(400, $router->handle((new ServerRequest('POST', '/required', ['Content-Type' => 'multipart/form-data; boundary=test']))->withParsedBody(['unknown' => 'x']))->getStatusCode());
+        $unknown = (new ServerRequest('POST', '/required', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['unknown' => 'x'])->withUploadedFiles(['file' => new UploadedFile(Utils::streamFor('data'), 4, UPLOAD_ERR_OK)]);
+        self::assertSame(400, $router->handle($unknown)->getStatusCode());
+        $unknownFile = (new ServerRequest('POST', '/required', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withUploadedFiles([
+                'file' => new UploadedFile(Utils::streamFor('data'), 4, UPLOAD_ERR_OK),
+                'unknown' => new UploadedFile(Utils::streamFor('extra'), 5, UPLOAD_ERR_OK),
+            ]);
+        self::assertSame(400, $router->handle($unknownFile)->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/required', [], '{"id":"video-1"}'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/required', ['Content-Type' => 'text/plain'], 'data'))->getStatusCode());
+        self::assertSame(422, $router->handle(new ServerRequest('POST', '/required', ['Content-Type' => 'application/json'], '{"id":"x"}'))->getStatusCode());
+    }
+
+    public function testDiscriminatedMultipartUnionAndDistinctJsonRequestSelection(): void
+    {
+        [$router, $voices] = $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'discriminated-json-multipart.yaml',
+            group: 'Voices',
+            sentinel: true,
+        );
+        $received = [];
+        $voices->expects(self::exactly(3))->method('createVoice')->with(self::callback(
+            static function ($body) use (&$received): bool {
+                $received[] = $body;
+
+                return true;
+            },
+        ));
+
+        $json = new ServerRequest(
+            'POST',
+            '/voices',
+            ['Content-Type' => 'application/json'],
+            '{"type":"prompt","name":"Warm narrator","prompt":"A calm voice.","model":"auto"}',
+        );
+        self::assertSame(204, $router->handle($json)->getStatusCode());
+
+        $multipartPrompt = (new ServerRequest('POST', '/voices', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody([
+                'type' => 'prompt',
+                'name' => 'Warm narrator',
+                'prompt' => 'A calm voice.',
+                'model' => 'auto',
+            ]);
+        self::assertSame(204, $router->handle($multipartPrompt)->getStatusCode());
+
+        $multipartConsent = (new ServerRequest('POST', '/voices', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody([
+                'name' => 'Warm narrator',
+                'consent' => 'consent-1',
+            ])
+            ->withUploadedFiles([
+                'audio_sample' => new UploadedFile(Utils::streamFor("\x00\xFFaudio"), 7, UPLOAD_ERR_OK),
+            ]);
+        self::assertSame(204, $router->handle($multipartConsent)->getStatusCode());
+
+        self::assertSame($this->namespace . '\\Model\\VoicePrompt', $received[0]::class);
+        self::assertSame($this->namespace . '\\Model\\VoiceFromPrompt', $received[1]::class);
+        self::assertSame($this->namespace . '\\Model\\VoiceFromConsent', $received[2]::class);
+        self::assertSame('audio_sample', $received[2]->type);
+        self::assertSame("\x00\xFFaudio", $received[2]->toRequestArray()['audio_sample']);
+        self::assertSame(400, $router->handle(
+            (new ServerRequest('POST', '/voices', ['Content-Type' => 'multipart/form-data; boundary=test']))
+                ->withParsedBody(['type' => 'audio_sample', 'name' => 'Warm narrator']),
+        )->getStatusCode());
+    }
+
+    public function testSdpAndMultipartRequestSelection(): void
+    {
+        [$router, $calls] = $this->router(ValidationStrategy::NativeMethod, fixture: 'multipart-sdp-selection.yaml', group: 'Calls', sentinel: true);
+        foreach (['createCall', 'createReverse'] as $method) {
+            $calls->expects(self::exactly($method === 'createCall' ? 5 : 2))->method($method)->with(self::callback(
+                static function ($body): bool {
+                    if (is_string($body)) {
+                        return $body === "v=0\r\n" || $body === '';
+                    }
+                    $values = $body->toRequestArray();
+                    if (($values['sdp'] ?? null) === "v=0\r\n" && !array_key_exists('open', $values)) {
+                        return false;
+                    }
+                    if (array_key_exists('open', $values)) {
+                        if (json_encode($body->open->toRequestJsonValue(), JSON_THROW_ON_ERROR) !== '{"extra":{"nested":{}},"model":"gpt"}') {
+                            return false;
+                        }
+                        unset($values['open']);
+                    }
+                    return in_array($values, [
+                        ['sdp' => "v=0\r\n", 'session' => ['model' => 'gpt'], 'composed' => ['model' => 'gpt']],
+                        ['sdp' => 'offer', 'file' => "\x00\xFF"],
+                        ['sdp' => 'offer', 'composed' => []],
+                    ], true);
+                },
+            ));
+        }
+        foreach (['/calls', '/reverse'] as $path) {
+            self::assertSame(204, $router->handle(new ServerRequest('POST', $path, ['Content-Type' => 'application/sdp'], "v=0\r\n"))->getStatusCode());
+            $multipart = (new ServerRequest('POST', $path, ['Content-Type' => 'multipart/form-data; boundary=test']))
+                ->withParsedBody(['sdp' => "v=0\r\n", 'session' => '{"model":"gpt"}', 'composed' => '{"model":"gpt"}', 'open' => '{"model":"gpt","extra":{"nested":{}}}']);
+            self::assertSame(204, $router->handle($multipart)->getStatusCode());
+        }
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/calls', ['Content-Type' => 'text/plain'], 'offer'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/calls', [], 'offer'))->getStatusCode());
+        self::assertSame(204, $router->handle(new ServerRequest('POST', '/calls', ['Content-Type' => 'application/sdp'], ''))->getStatusCode());
+        $calls->expects(self::once())->method('createEmpty')->with(self::callback(
+            static fn ($body): bool => $body->toRequestArray() === [],
+        ));
+        self::assertSame(204, $router->handle((new ServerRequest('POST', '/empty', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody([]))->getStatusCode());
+        $multipart = new ServerRequest('POST', '/calls', ['Content-Type' => 'multipart/form-data; boundary=test']);
+        self::assertSame(204, $router->handle($multipart->withParsedBody(['sdp' => 'offer', 'composed' => '{}']))->getStatusCode());
+        $upload = $multipart->withParsedBody(['sdp' => 'offer'])->withUploadedFiles([
+            'file' => new UploadedFile(Utils::streamFor("\x00\xFF"), 2, UPLOAD_ERR_OK),
+        ]);
+        self::assertSame(204, $router->handle($upload)->getStatusCode());
+        self::assertSame(400, $router->handle($multipart->withParsedBody(['session' => '{"model":"gpt"}']))->getStatusCode());
+        self::assertSame(400, $router->handle($multipart->withParsedBody(['sdp' => 'offer', 'session' => '[]']))->getStatusCode());
+        foreach (['[]', 'null', '{"unknown":1}'] as $invalid) {
+            self::assertSame(400, $router->handle($multipart->withParsedBody(['sdp' => 'offer', 'composed' => $invalid]))->getStatusCode());
+        }
+        self::assertSame(400, $router->handle($multipart->withParsedBody(['sdp' => 'offer', 'open' => '{"extra":{}}']))->getStatusCode());
+        self::assertSame(422, $router->handle($multipart->withParsedBody(['sdp' => 'offer', 'session' => '{"model":"x"}']))->getStatusCode());
+        self::assertSame(422, $router->handle($multipart->withParsedBody(['sdp' => 'offer', 'composed' => '{"model":"x"}']))->getStatusCode());
+    }
+
+    #[DataProvider('openApiVersionSuffixes')]
+    public function testNullableMultipartJsonStringBounds(string $versionSuffix): void
+    {
+        [$router, $values] = $this->router(ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-string-bounds' . $versionSuffix . '.yaml', group: 'Values', sentinel: true);
+        $accent = "\u{00E9}";
+        $expected = [
+            ['label' => null, 'text' => null],
+            ['label' => null],
+            ['label' => 'ab', 'text' => 'x'],
+            ['label' => $accent . 'ab', 'text' => $accent . 'x'],
+            ['label' => '  '],
+        ];
+        $values->expects(self::exactly(count($expected)))->method('sendValues')->with(self::callback(
+            static function ($body) use (&$expected): bool {
+                return $body->toRequestArray() === array_shift($expected);
+            },
+        ));
+        $request = new ServerRequest('POST', '/values', ['Content-Type' => 'multipart/form-data; boundary=test']);
+        foreach ([
+            ['label' => 'null', 'text' => 'null'],
+            ['label' => 'null'],
+            ['label' => '"ab"', 'text' => '"x"'],
+            ['label' => '"\\u00e9ab"', 'text' => '"\\u00e9x"'],
+            ['label' => '"  "'],
+        ] as $fields) {
+            self::assertSame(204, $router->handle($request->withParsedBody($fields))->getStatusCode());
+        }
+        foreach ([['label' => '"a"'], ['label' => '"abcd"'], ['label' => '"ab"', 'text' => '""'], ['label' => '"ab"', 'text' => '"xyz"']] as $fields) {
+            self::assertSame(422, $router->handle($request->withParsedBody($fields))->getStatusCode());
+        }
+        foreach ([[], ['label' => '[]'], ['label' => '"ab"', 'text' => '1']] as $fields) {
+            self::assertSame(400, $router->handle($request->withParsedBody($fields))->getStatusCode());
+        }
+        self::assertSame([], $expected);
+        $values->expects(self::exactly(2))->method('sendEither')->with(self::callback(
+            static fn ($body): bool => $body->toRequestArray() === ['label' => null, 'text' => $accent],
+        ));
+        $json = new ServerRequest('POST', '/both', ['Content-Type' => 'application/json'], '{"label":null,"text":"\\u00e9"}');
+        $multipart = (new ServerRequest('POST', '/both', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['label' => 'null', 'text' => '"\\u00e9"']);
+        self::assertSame(204, $router->handle($json)->getStatusCode());
+        self::assertSame(204, $router->handle($multipart)->getStatusCode());
+        self::assertSame(422, $router->handle(new ServerRequest('POST', '/both', ['Content-Type' => 'application/json'], '{"label":"x"}'))->getStatusCode());
+    }
+
+    #[DataProvider('openApiVersionSuffixes')]
+    public function testNullableMultipartJsonNumericBounds(string $versionSuffix): void
+    {
+        [$router, $values] = $this->router(ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-bounds' . $versionSuffix . '.yaml', group: 'Values', sentinel: true);
+        $expected = [
+            ['marker' => 'present', 'count' => null, 'amount' => null],
+            ['marker' => 'present', 'count' => 0, 'amount' => -1.0],
+            ['marker' => 'present', 'count' => 2, 'amount' => 1.0],
+            ['marker' => 'present', 'count' => 1],
+        ];
+        $values->expects(self::exactly(4))->method('sendValues')->with(self::callback(
+            static function ($body) use (&$expected): bool {
+                return $body->toRequestArray() === array_shift($expected);
+            },
+        ));
+        $request = new ServerRequest('POST', '/values', ['Content-Type' => 'multipart/form-data; boundary=test']);
+        foreach ([['count' => 'null', 'amount' => 'null'], ['count' => '0', 'amount' => '-1'], ['count' => '2', 'amount' => '1'], ['count' => '1']] as $fields) {
+            self::assertSame(204, $router->handle($request->withParsedBody(['marker' => 'present', ...$fields]))->getStatusCode());
+        }
+        foreach ([['count' => '-1'], ['count' => '3'], ['count' => '1', 'amount' => '-1.1'], ['count' => '1', 'amount' => '1.1']] as $invalid) {
+            self::assertSame(422, $router->handle($request->withParsedBody(['marker' => 'present', ...$invalid]))->getStatusCode());
+        }
+        self::assertSame([], $expected);
+        $values->expects(self::exactly(2))->method('sendEither')->with(self::callback(
+            static fn ($body): bool => $body->toRequestArray() === ['marker' => 'present', 'count' => 2, 'amount' => null],
+        ));
+        $json = new ServerRequest('POST', '/both', ['Content-Type' => 'application/json'], '{"marker":"present","count":2,"amount":null}');
+        $multipart = (new ServerRequest('POST', '/both', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['marker' => 'present', 'count' => '2', 'amount' => 'null']);
+        self::assertSame(204, $router->handle($json)->getStatusCode());
+        self::assertSame(204, $router->handle($multipart)->getStatusCode());
+        self::assertSame(422, $router->handle(new ServerRequest('POST', '/both', ['Content-Type' => 'application/json'], '{"marker":"present","count":3}'))->getStatusCode());
+    }
+
+    #[DataProvider('composedOpenObjectFixtures')]
+    public function testOpenAiFileUploadJsonPartWithDefaultPresence(string $fixture): void
+    {
+        [$router, $files] = $this->router(ValidationStrategy::NativeMethod, fixture: $fixture, group: 'Files');
         $files->expects(self::exactly(2))->method('createFile')->with(self::callback(
             static fn ($body): bool => $body->file === "\x00\xFFfile"
                 && ($body->expiresAfter === null
@@ -1420,9 +1775,10 @@ final class Psr15ServerRuntimeTest extends TestCase
     }
 
     #[DataProvider('multipartObjectValidationStrategies')]
-    public function testMultipartOpenJsonObjectWithoutNativeValidation(ValidationStrategy $strategy): void
+    #[DataProvider('composedOpenObjectValidationStrategies')]
+    public function testMultipartOpenJsonObjectWithoutNativeValidation(ValidationStrategy $strategy, string $fixture = 'openai-files-multipart.yaml'): void
     {
-        [$router, $files] = $this->router($strategy, fixture: 'openai-files-multipart.yaml', group: 'Files');
+        [$router, $files] = $this->router($strategy, fixture: $fixture, group: 'Files');
         $files->expects(self::once())->method('createFile')->with(self::callback(
             static fn ($body): bool => $body->file === "\x00\xFFfile"
                 && json_encode($body->expiresAfter->toRequestJsonValue(), JSON_THROW_ON_ERROR) === '{"extra":{"nested":{}},"values":[null,2],"anchor":"created_at","seconds":3600}',
@@ -1457,7 +1813,9 @@ final class Psr15ServerRuntimeTest extends TestCase
         foreach (['temperature' => 'not-a-number', 'count' => '1.5', 'enabled' => 'maybe', 'weights' => ['1.5', 'bad']] as $name => $value) {
             self::assertSame(400, $router->handle($request->withParsedBody(['model' => 'whisper-1', $name => $value]))->getStatusCode());
         }
-
+        foreach (['1.5', [], ['first' => '1.5']] as $invalidWeights) {
+            self::assertSame(400, $router->handle($request->withParsedBody(['model' => 'whisper-1', 'weights' => $invalidWeights]))->getStatusCode());
+        }
     }
 
     public function testJsonAndMultipartRequestsSelectParser(): void

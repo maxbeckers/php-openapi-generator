@@ -311,6 +311,12 @@
         $this->assertContentType($request, 'multipart/form-data');
 
         foreach ($metadata as $name => $field) {
+            if ($field['array'] && !in_array($field['type'], ['binary-array', 'binary-choice'], true)
+                && array_key_exists($name, $data)
+                && (!is_array($data[$name]) || !array_is_list($data[$name]) || $data[$name] === [])
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart field "%s" must be a non-empty list.', $name));
+            }
             if ($field['type'] === 'binary-choice' && array_key_exists($name, $data)) {
                 $files = is_array($data[$name]) ? $data[$name] : [$data[$name]];
                 if (is_array($data[$name]) && !array_is_list($data[$name])) {
@@ -337,6 +343,28 @@
         }
         $data = $this->normalizeUploads($data);
         foreach ($metadata as $name => $field) {
+            if (str_starts_with($field['type'], 'json-') && $field['type'] !== 'json-object' && array_key_exists($name, $data)) {
+                if (!is_string($data[$name])) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name));
+                }
+                try {
+                    $value = json_decode($data[$name], false, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $exception) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name), previous: $exception);
+                }
+                $valid = $value === null || match ($field['type']) {
+                    'json-string' => is_string($value),
+                    'json-int' => is_int($value),
+                    'json-float' => is_int($value) || (is_float($value) && is_finite($value)),
+                    'json-bool' => is_bool($value),
+                    default => false,
+                };
+                if (!$valid) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name));
+                }
+                $data[$name] = $value;
+                continue;
+            }
             if ($field['type'] === 'json-object' && array_key_exists($name, $data)) {
                 if (!is_string($data[$name])) {
                     throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be an object.', $name));

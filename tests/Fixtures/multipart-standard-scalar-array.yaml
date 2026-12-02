@@ -1,0 +1,28 @@
+openapi: 3.1.0
+info:
+  title: Standard multipart scalar array
+  version: 1.0.0
+paths:
+  /values:
+    post:
+      operationId: sendValues
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Values'
+      responses:
+        '204':
+          description: Request received
+components:
+  schemas:
+    Values:
+      type: object
+      required: [values]
+      properties:
+        values:
+          type: array
+          items:
+            type: string

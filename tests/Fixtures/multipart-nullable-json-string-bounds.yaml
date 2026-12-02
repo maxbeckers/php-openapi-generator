@@ -1,0 +1,55 @@
+openapi: 3.1.0
+info:
+  title: Bounded nullable JSON multipart strings
+  version: 1.0.0
+paths:
+  /values:
+    post:
+      operationId: sendValues
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Values'
+            encoding:
+              label: {contentType: application/json}
+              text: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+  /both:
+    post:
+      operationId: sendEither
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Values'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Values'
+            encoding:
+              label: {contentType: application/json}
+              text: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+components:
+  schemas:
+    Values:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label:
+          type: [string, "null"]
+          minLength: 2
+          maxLength: 3
+        text:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 2

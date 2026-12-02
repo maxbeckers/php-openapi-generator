@@ -147,12 +147,12 @@
 {{ indent }}}
 {% endif %}
 {% if isStringType and prop.schema.minLength is not null and prop.schema.minLength > 0 %}
-{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}mb_strlen($this->{{ prop.phpName }}) < {{ prop.schema.minLength }}) {
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}mb_strlen($this->{{ prop.phpName }}, 'UTF-8') < {{ prop.schema.minLength }}) {
 {{ indent }}    $errors[] = '{{ prop.phpName }} must have length >= {{ prop.schema.minLength }}.';
 {{ indent }}}
 {% endif %}
 {% if isStringType and prop.schema.maxLength is not null %}
-{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}mb_strlen($this->{{ prop.phpName }}) > {{ prop.schema.maxLength }}) {
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.phpName }} !== null && {% endif %}mb_strlen($this->{{ prop.phpName }}, 'UTF-8') > {{ prop.schema.maxLength }}) {
 {{ indent }}    $errors[] = '{{ prop.phpName }} must have length <= {{ prop.schema.maxLength }}.';
 {{ indent }}}
 {% endif %}

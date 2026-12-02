@@ -130,5 +130,7 @@ components:
           type: string
         labels:
           type: array
+          minItems: 1
+          x-php-multipart-array: bracketed
           items:
             type: string

@@ -1,0 +1,59 @@
+openapi: 3.0.3
+info:
+  title: Bounded nullable JSON multipart numbers in OpenAPI 3.0
+  version: 1.0.0
+paths:
+  /values:
+    post:
+      operationId: sendValues
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Values'
+            encoding:
+              count: {contentType: application/json}
+              amount: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+  /both:
+    post:
+      operationId: sendEither
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Values'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Values'
+            encoding:
+              count: {contentType: application/json}
+              amount: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+components:
+  schemas:
+    Values:
+      type: object
+      additionalProperties: false
+      required: [marker, count]
+      properties:
+        marker:
+          type: string
+        count:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 2
+        amount:
+          type: number
+          nullable: true
+          minimum: -1
+          maximum: 1

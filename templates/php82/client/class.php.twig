@@ -3,7 +3,7 @@
 {% import 'shared/generation-meta-macros.php.twig' as generation %}
 {% set hasParameterValues = group.operations|filter(op => op.allParams() is not empty)|length > 0 %}
 {% set hasRequestBodies = group.operations|filter(op => op.requestBodyType is not null)|length > 0 %}
-{% set hasEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['multipart', 'json-multipart'] and op.requestBodyType is not null)|length > 0 %}
+{% set hasEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'] and op.requestBodyType is not null)|length > 0 %}
 {% set hasFormEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'form')|length > 0 %}
 {% set hasMultipleRequestMediaTypes = group.operations|filter(op => op.requestBodyContentTypes|length > 1)|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.returnType != 'void')|length > 0 %}
@@ -59,9 +59,9 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     /**
      * Encodes multipart fields as bytes so every HTTP adapter sends identical content.
      *
-     * @param array<array-key, mixed>                                                                                      $fields
-     * @param array<string, array{binary: bool, contentType: string|null, array?: bool, binaryChoice?: bool, json?: bool}> $metadata
-     * @param array<array-key, mixed>                                                                                      $files
+     * @param array<array-key, mixed>                                                                                                                             $fields
+     * @param array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, binaryChoice?: bool, json?: bool, jsonScalar?: bool}> $metadata
+     * @param array<array-key, mixed>                                                                                                                             $files
      *
      * @return array{body: string, contentType: string}
      */
@@ -105,12 +105,12 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
         $boundary = '--------------------------' . bin2hex(random_bytes(12));
         $parts = [];
         foreach ($fields as $name => $value) {
-            if ($value === null) {
+            $fieldName = (string) $name;
+            $fieldMetadata = $metadata[$fieldName] ?? ['binary' => false, 'contentType' => null];
+            if ($value === null && !($fieldMetadata['jsonScalar'] ?? false)) {
                 continue;
             }
 
-            $fieldName = (string) $name;
-            $fieldMetadata = $metadata[$fieldName] ?? ['binary' => false, 'contentType' => null];
             $isArray = ($fieldMetadata['array'] ?? false)
                 || (($fieldMetadata['binaryChoice'] ?? false) && is_array($value));
             if (($fieldMetadata['binaryChoice'] ?? false) && $isArray && !array_is_list($value)) {
@@ -118,6 +118,9 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             }
             if (($fieldMetadata['array'] ?? false) && (!is_array($value) || !array_is_list($value) || $value === [])) {
                 throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $fieldName));
+            }
+            if (($fieldMetadata['scalarArray'] ?? false) && (!is_array($value) || !array_is_list($value) || $value === [])) {
+                throw new \InvalidArgumentException(sprintf('Multipart field "%s" must be a non-empty list.', $fieldName));
             }
             $values = is_array($value) && (!$fieldMetadata['binary'] || ($fieldMetadata['array'] ?? false)
                 || ($fieldMetadata['binaryChoice'] ?? false)) && !($fieldMetadata['json'] ?? false) ? $value : [$value];
@@ -128,6 +131,15 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                         throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be supplied as a byte string.', $fieldName));
                     }
                     $contents = $item;
+                } elseif ($fieldMetadata['jsonScalar'] ?? false) {
+                    if ($item !== null && !is_scalar($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be a scalar or null.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode($item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
                 } elseif ($fieldMetadata['json'] ?? false) {
                     if (!is_array($item)) {
                         throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be an object.', $fieldName));
@@ -154,7 +166,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                     $contents = (string) $item;
                 }
 
-                $partName = $fieldName . ($isArray ? '[]' : '');
+                $partName = $fieldName . ($isArray || ($fieldMetadata['scalarArray'] ?? false) ? '[]' : '');
                 $safeName = str_replace(['\\', '"', "\r", "\n"], ['\\\\', '\\"', '', ''], $partName);
                 $part = '--' . $boundary . "\r\n";
                 $part .= 'Content-Disposition: form-data; name="' . $safeName . '"';

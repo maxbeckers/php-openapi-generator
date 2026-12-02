@@ -70,12 +70,43 @@ final class GeneratedClientRuntimeTest extends TestCase
         }
     }
 
+    public static function nullableMultipartScalarAdapters(): iterable
+    {
+        foreach (self::adapters() as $name => [$adapter]) {
+            foreach (['multipart-nullable-json-scalars.yaml', 'multipart-nullable-json-scalars-30.yaml'] as $fixture) {
+                yield $name . '-' . $fixture => [$adapter, $fixture];
+            }
+        }
+    }
+
+    public static function openApiVersionAdapters(): iterable
+    {
+        foreach (self::adapters() as $name => [$adapter]) {
+            yield $name . '-31' => [$adapter, ''];
+            yield $name . '-30' => [$adapter, '-30'];
+        }
+    }
+
     public static function multipartOpenObjectAdapters(): iterable
     {
         foreach (HttpClientAdapter::cases() as $adapter) {
             foreach ([ValidationStrategy::None, ValidationStrategy::SymfonyConstraints] as $strategy) {
                 yield $adapter->value . '-' . $strategy->value => [$adapter, $strategy];
             }
+        }
+    }
+
+    public static function composedOpenObjectAdapters(): iterable
+    {
+        foreach (self::adapters() as $name => [$adapter]) {
+            yield 'composed-' . $name => [$adapter, 'openai-files-multipart-composed.yaml'];
+        }
+    }
+
+    public static function composedOpenObjectAdapterStrategies(): iterable
+    {
+        foreach (self::multipartOpenObjectAdapters() as $name => [$adapter, $strategy]) {
+            yield 'composed-' . $name => [$adapter, $strategy, 'openai-files-multipart-composed.yaml'];
         }
     }
 
@@ -1365,7 +1396,7 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertStringContainsString("Content-Type: application/pdf\r\n\r\n" . $wire['file'] . "\r\n", $request['body']);
         self::assertStringContainsString("name=\"purpose\"\r\nContent-Type: text/plain\r\n\r\nevidence\r\n", $request['body']);
         foreach ($wire['labels'] as $label) {
-            self::assertStringContainsString("name=\"labels\"\r\nContent-Type: text/plain\r\n\r\n" . $label . "\r\n", $request['body']);
+            self::assertStringContainsString("name=\"labels[]\"\r\nContent-Type: text/plain\r\n\r\n" . $label . "\r\n", $request['body']);
         }
         self::assertStringEndsWith('--' . explode('=', $request['headers']['content-type'])[1] . "--\r\n", $request['body']);
     }
@@ -1434,10 +1465,396 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertCount(2, $this->requests);
     }
 
-    #[DataProvider('adapters')]
-    public function testOpenAiFileUploadJsonPartWithDefaultPresence(HttpClientAdapter $adapter): void
+    #[DataProvider('nullableMultipartScalarAdapters')]
+    public function testNullableMultipartJsonScalarsPreserveNullAndOmission(HttpClientAdapter $adapter, string $fixture): void
     {
-        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'openai-files-multipart.yaml');
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: $fixture, sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Values');
+        $class = $this->model('Values');
+
+        $this->queueResponse(204, [], '');
+        $client->sendValues($class::fromRequestArray([
+            'marker' => 'present',
+            'text' => null,
+            'count' => null,
+            'amount' => null,
+            'enabled' => null,
+        ]));
+        foreach (['text', 'count', 'amount', 'enabled'] as $name) {
+            self::assertStringContainsString("name=\"{$name}\"\r\nContent-Type: application/json\r\n\r\nnull\r\n", $this->requests[0]['body']);
+        }
+
+        $this->queueResponse(204, [], '');
+        $client->sendValues($class::fromRequestArray([
+            'marker' => 'present',
+            'text' => 'null',
+            'count' => 0,
+            'amount' => 1.5,
+            'enabled' => false,
+        ]));
+        foreach (['text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false'] as $name => $value) {
+            self::assertStringContainsString("name=\"{$name}\"\r\nContent-Type: application/json\r\n\r\n{$value}\r\n", $this->requests[1]['body']);
+        }
+
+        $this->queueResponse(204, [], '');
+        $client->sendValues($class::fromRequestArray(['marker' => 'present']));
+        foreach (['text', 'count', 'amount', 'enabled'] as $name) {
+            self::assertStringNotContainsString('name="' . $name . '"', $this->requests[2]['body']);
+        }
+        $parsed = $this->parseMultipartWithPhp($this->requests);
+        self::assertSame(['marker' => 'present', 'text' => 'null', 'count' => 'null', 'amount' => 'null', 'enabled' => 'null'], $parsed[0]);
+        self::assertSame(['marker' => 'present', 'text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false'], $parsed[1]);
+        self::assertSame(['marker' => 'present'], $parsed[2]);
+        try {
+            $client->sendValues($class::fromRequestArray(['marker' => 'present', 'text' => "\xFF"]));
+            self::fail('Invalid UTF-8 in a JSON part must fail before sending.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('text', $exception->getMessage());
+        }
+        self::assertCount(3, $this->requests);
+    }
+
+    #[DataProvider('nullableMultipartScalarAdapters')]
+    public function testNullableJsonScalarsWithJsonMultipartSelection(HttpClientAdapter $adapter, string $fixture): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: $fixture, sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Values');
+        $class = $this->model('Values');
+        $body = $class::fromRequestArray(['marker' => 'present', 'text' => null]);
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $client->sendEither('application/json', $body);
+        $client->sendEither('multipart/form-data', $body);
+        self::assertSame(['marker' => 'present', 'text' => null], json_decode($this->requests[0]['body'], true, 512, JSON_THROW_ON_ERROR));
+        self::assertStringContainsString("name=\"text\"\r\nContent-Type: application/json\r\n\r\nnull\r\n", $this->requests[1]['body']);
+    }
+
+    #[DataProvider('nullableMultipartScalarAdapters')]
+    public function testRequiredNullableMultipartJsonScalars(HttpClientAdapter $adapter, string $fixture): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: $fixture, sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Values');
+        $class = $this->model('RequiredValues');
+        $nulls = ['text' => null, 'count' => null, 'amount' => null, 'enabled' => null];
+        $values = ['text' => 'null', 'count' => 0, 'amount' => 1.5, 'enabled' => false];
+
+        foreach ([$nulls, $values] as $body) {
+            $this->queueResponse(204, [], '');
+            $client->sendRequired($class::fromRequestArray($body));
+        }
+        $parsed = $this->parseMultipartWithPhp($this->requests);
+        self::assertSame(['text' => 'null', 'count' => 'null', 'amount' => 'null', 'enabled' => 'null'], $parsed[0]);
+        self::assertSame(['text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false'], $parsed[1]);
+        foreach (array_keys($nulls) as $name) {
+            $missing = $nulls;
+            unset($missing[$name]);
+            try {
+                $class::fromRequestArray($missing);
+                self::fail('A required field was omitted: ' . $name);
+            } catch (\InvalidArgumentException $exception) {
+                self::assertStringContainsString($name, $exception->getMessage());
+            }
+        }
+        self::assertCount(2, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testDistinctJsonMultipartRequestSelection(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'distinct-json-multipart.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Videos');
+        $referenceClass = $this->model('VideoReference');
+        $uploadClass = $this->model('VideoUpload');
+        $reference = $referenceClass::fromRequestArray(['id' => 'video-1']);
+        $upload = $uploadClass::fromRequestArray(['file' => "\x00\xFF", 'caption' => 'ok']);
+        foreach (['createVideo', 'createRequired'] as $method) {
+            $this->queueResponse(204, [], '');
+            $this->queueResponse(204, [], '');
+            $client->$method('application/json', $reference);
+            $client->$method('multipart/form-data', $upload, ['file' => ['filename' => 'video.bin']]);
+        }
+        foreach ([0, 2] as $index) {
+            self::assertSame(['id' => 'video-1'], json_decode($this->requests[$index]['body'], true, 512, JSON_THROW_ON_ERROR));
+            self::assertStringContainsString("filename=\"video.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\xFF\r\n", $this->requests[$index + 1]['body']);
+        }
+        $parsed = $this->parseMultipartWithPhp([$this->requests[1], $this->requests[3]]);
+        self::assertSame(['caption' => 'ok'], $parsed[0]);
+        self::assertSame($parsed[0], $parsed[1]);
+        foreach ([['application/json', $upload], ['multipart/form-data', $reference], ['text/plain', $reference], ['', $reference]] as [$media, $body]) {
+            try {
+                $client->createVideo($media, $body);
+                self::fail('Mismatched media and body accepted.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        try {
+            $client->createVideo('application/json', $reference, ['file' => ['filename' => 'x']]);
+            self::fail('File metadata accepted for JSON.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertNotSame('', $exception->getMessage());
+        }
+        foreach ([$referenceClass::fromRequestArray(['id' => 'x']), $uploadClass::fromRequestArray(['file' => 'data', 'caption' => 'x'])] as $body) {
+            try {
+                $client->createVideo($body instanceof $referenceClass ? 'application/json' : 'multipart/form-data', $body);
+                self::fail('Invalid request accepted.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        self::assertCount(4, $this->requests);
+        $this->queueResponse(204, [], '');
+        $client->createVideo('application/json', null);
+        self::assertSame('', $this->requests[4]['body']);
+        self::assertArrayNotHasKey('content-type', $this->requests[4]['headers']);
+        $emptyReferenceClass = $this->model('EmptyReference');
+        $emptyUploadClass = $this->model('EmptyUpload');
+        foreach (['createEmpty', 'createEmptyRequired'] as $method) {
+            $this->queueResponse(204, [], '');
+            $client->$method('application/json', $emptyReferenceClass::fromRequestArray([]));
+            self::assertSame('{}', $this->requests[array_key_last($this->requests)]['body']);
+            $this->queueResponse(204, [], '');
+            $client->$method('multipart/form-data', $emptyUploadClass::fromRequestArray([]));
+            $sent = $this->requests[array_key_last($this->requests)];
+            self::assertStringStartsWith('multipart/form-data; boundary=', $sent['headers']['content-type']);
+            self::assertMatchesRegularExpression('/^--[^\r\n]+--\r\n$/', $sent['body']);
+        }
+    }
+
+    #[DataProvider('adapters')]
+    public function testDiscriminatedMultipartUnionAndDistinctJsonRequestSelection(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'discriminated-json-multipart.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Voices');
+        $jsonBody = $this->model('VoicePrompt')::fromRequestArray([
+            'type' => 'prompt',
+            'name' => 'Warm narrator',
+            'prompt' => 'A calm voice.',
+            'model' => 'auto',
+        ]);
+        $multipartModel = $this->model('VoiceRequest');
+        $multipartPrompt = $multipartModel::fromRequestArray([
+            'type' => 'prompt',
+            'name' => 'Warm narrator',
+            'prompt' => 'A calm voice.',
+            'model' => 'auto',
+        ]);
+        $multipartConsent = $multipartModel::fromRequestArray([
+            'type' => 'audio_sample',
+            'name' => 'Warm narrator',
+            'audio_sample' => "\x00\xFFaudio",
+            'consent' => 'consent-1',
+        ]);
+
+        $this->queueResponse(204, [], '');
+        $client->createVoice('application/json', $jsonBody);
+        self::assertSame(
+            ['type' => 'prompt', 'name' => 'Warm narrator', 'prompt' => 'A calm voice.', 'model' => 'auto'],
+            json_decode($this->requests[0]['body'], true, 512, JSON_THROW_ON_ERROR),
+        );
+
+        $this->queueResponse(204, [], '');
+        $client->createVoice('multipart/form-data', $multipartPrompt);
+        self::assertStringContainsString('name="prompt"', $this->requests[1]['body']);
+        self::assertStringNotContainsString('filename=', $this->requests[1]['body']);
+
+        $this->queueResponse(204, [], '');
+        $client->createVoice(
+            'multipart/form-data',
+            $multipartConsent,
+            ['audio_sample' => ['filename' => 'sample.wav', 'contentType' => 'audio/wav']],
+        );
+        self::assertStringContainsString('name="consent"', $this->requests[2]['body']);
+        self::assertStringContainsString(
+            "name=\"audio_sample\"; filename=\"sample.wav\"\r\nContent-Type: audio/wav\r\n\r\n\x00\xFFaudio\r\n",
+            $this->requests[2]['body'],
+        );
+        self::assertCount(3, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testSdpAndMultipartRequestSelection(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'multipart-sdp-selection.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Calls');
+        $class = $this->model('Call');
+        $body = $class::fromRequestArray([
+            'sdp' => "v=0\r\n", 'session' => ['model' => 'gpt'],
+            'composed' => ['model' => 'gpt'], 'file' => "\x00\xFF",
+            'open' => ['model' => 'gpt', 'extra' => (object) ['nested' => (object) []]],
+        ]);
+        foreach (['createCall', 'createReverse'] as $method) {
+            $this->queueResponse(204, [], '');
+            $this->queueResponse(204, [], '');
+            $client->$method('application/sdp', "v=0\r\n");
+            $client->$method('multipart/form-data', $body, ['file' => ['filename' => 'input.bin']]);
+        }
+        foreach ([0, 2] as $index) {
+            self::assertSame('application/sdp', $this->requests[$index]['headers']['content-type']);
+            self::assertSame("v=0\r\n", $this->requests[$index]['body']);
+            self::assertStringContainsString("name=\"sdp\"\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n", $this->requests[$index + 1]['body']);
+            self::assertStringContainsString("name=\"session\"\r\nContent-Type: application/json\r\n\r\n{\"model\":\"gpt\"}\r\n", $this->requests[$index + 1]['body']);
+            self::assertStringContainsString("name=\"composed\"\r\nContent-Type: application/json\r\n\r\n{\"model\":\"gpt\"}\r\n", $this->requests[$index + 1]['body']);
+            self::assertStringContainsString("name=\"open\"\r\nContent-Type: application/json\r\n\r\n{\"extra\":{\"nested\":{}},\"model\":\"gpt\"}\r\n", $this->requests[$index + 1]['body']);
+            self::assertStringContainsString("filename=\"input.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\xFF\r\n", $this->requests[$index + 1]['body']);
+        }
+        $parsed = $this->parseMultipartWithPhp([$this->requests[1], $this->requests[3]]);
+        self::assertSame(['sdp' => "v=0\r\n", 'session' => '{"model":"gpt"}', 'composed' => '{"model":"gpt"}', 'open' => '{"extra":{"nested":{}},"model":"gpt"}'], $parsed[0]);
+        self::assertSame($parsed[0], $parsed[1]);
+        foreach ([
+            ['application/sdp', $body, []],
+            ['application/sdp', 'bytes', ['file' => ['filename' => 'x']]],
+            ['multipart/form-data', 'bytes', []],
+            ['application/json', 'bytes', []],
+        ] as [$media, $value, $files]) {
+            try {
+                $client->createCall($media, $value, $files);
+                self::fail('Invalid media and body combination was accepted.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        $this->queueResponse(204, [], '');
+        $client->createCall('application/sdp', '');
+        self::assertSame('', $this->requests[4]['body']);
+        try {
+            $client->createCall('multipart/form-data', $class::fromRequestArray(['sdp' => 'offer', 'session' => ['model' => 'x']]));
+            self::fail('Invalid session was accepted.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertNotSame('', $exception->getMessage());
+        }
+        try {
+            $client->createCall('multipart/form-data', $class::fromRequestArray(['sdp' => 'offer', 'composed' => ['model' => 'x']]));
+            self::fail('An invalid composed session was accepted.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertNotSame('', $exception->getMessage());
+        }
+        self::assertCount(5, $this->requests);
+        $emptyClass = $this->model('EmptyCall');
+        $this->queueResponse(204, [], '');
+        $client->createEmpty('multipart/form-data', $emptyClass::fromRequestArray([]));
+        self::assertSame([], $this->parseMultipartWithPhp([$this->requests[5]])[0]);
+        $this->queueResponse(204, [], '');
+        $client->createCall('multipart/form-data', $class::fromRequestArray(['sdp' => 'offer', 'composed' => []]));
+        self::assertSame(['sdp' => 'offer', 'composed' => '{}'], $this->parseMultipartWithPhp([$this->requests[6]])[0]);
+    }
+
+    #[DataProvider('openApiVersionAdapters')]
+    public function testNullableMultipartJsonStringBounds(HttpClientAdapter $adapter, string $versionSuffix): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-string-bounds' . $versionSuffix . '.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Values');
+        $class = $this->model('Values');
+        $accent = "\u{00E9}";
+        $valid = [
+            ['label' => null, 'text' => null],
+            ['label' => null],
+            ['label' => 'ab', 'text' => 'x'],
+            ['label' => $accent . 'ab', 'text' => $accent . 'x'],
+            ['label' => '  '],
+        ];
+        $encoding = mb_internal_encoding();
+        try {
+            mb_internal_encoding('ISO-8859-1');
+            foreach ($valid as $body) {
+                $this->queueResponse(204, [], '');
+                $client->sendValues($class::fromRequestArray($body));
+            }
+        } finally {
+            mb_internal_encoding($encoding);
+        }
+        $parsed = $this->parseMultipartWithPhp($this->requests);
+        foreach ($valid as $index => $body) {
+            $expected = [];
+            foreach ($body as $name => $value) {
+                $expected[$name] = json_encode($value, JSON_THROW_ON_ERROR);
+            }
+            self::assertSame($expected, $parsed[$index]);
+        }
+        foreach ([['label' => 'a'], ['label' => 'abcd'], ['label' => 'ab', 'text' => ''], ['label' => 'ab', 'text' => 'xyz']] as $invalid) {
+            try {
+                $client->sendValues($class::fromRequestArray($invalid));
+                self::fail('An out-of-range string was sent.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        try {
+            $class::fromRequestArray([]);
+            self::fail('A required field was omitted.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('label', $exception->getMessage());
+        }
+        self::assertCount(count($valid), $this->requests);
+        foreach (['application/json', 'multipart/form-data'] as $mediaType) {
+            $this->queueResponse(204, [], '');
+            $client->sendEither($mediaType, $class::fromRequestArray(['label' => null, 'text' => $accent]));
+        }
+        self::assertSame(['label' => null, 'text' => $accent], json_decode($this->requests[5]['body'], true, 512, JSON_THROW_ON_ERROR));
+        self::assertSame(['label' => 'null', 'text' => '"\\u00e9"'], $this->parseMultipartWithPhp([$this->requests[6]])[0]);
+        foreach (['application/json', 'multipart/form-data'] as $mediaType) {
+            try {
+                $client->sendEither($mediaType, $class::fromRequestArray(['label' => 'x']));
+                self::fail('An out-of-range string was sent.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        self::assertCount(7, $this->requests);
+    }
+
+    #[DataProvider('openApiVersionAdapters')]
+    public function testNullableMultipartJsonNumericBounds(HttpClientAdapter $adapter, string $versionSuffix): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-bounds' . $versionSuffix . '.yaml', sentinel: true);
+        $client = $this->instantiateClient($adapter, api: 'Values');
+        $class = $this->model('Values');
+        foreach ([
+            ['marker' => 'present', 'count' => null, 'amount' => null],
+            ['marker' => 'present', 'count' => 0, 'amount' => -1.0],
+            ['marker' => 'present', 'count' => 2, 'amount' => 1.0],
+            ['marker' => 'present', 'count' => 1],
+        ] as $body) {
+            $this->queueResponse(204, [], '');
+            $client->sendValues($class::fromRequestArray($body));
+        }
+        $parsed = $this->parseMultipartWithPhp($this->requests);
+        self::assertSame(['marker' => 'present', 'count' => 'null', 'amount' => 'null'], $parsed[0]);
+        self::assertSame(['marker' => 'present', 'count' => '0', 'amount' => '-1'], $parsed[1]);
+        self::assertSame(['marker' => 'present', 'count' => '2', 'amount' => '1'], $parsed[2]);
+        self::assertSame(['marker' => 'present', 'count' => '1'], $parsed[3]);
+        foreach ([['count' => -1], ['count' => 3], ['count' => 1, 'amount' => -1.1], ['count' => 1, 'amount' => 1.1]] as $invalid) {
+            try {
+                $client->sendValues($class::fromRequestArray(['marker' => 'present', ...$invalid]));
+                self::fail('An out-of-range value was sent.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        self::assertCount(4, $this->requests);
+        $this->queueResponse(204, [], '');
+        $this->queueResponse(204, [], '');
+        $body = $class::fromRequestArray(['marker' => 'present', 'count' => 2, 'amount' => null]);
+        $client->sendEither('application/json', $body);
+        $client->sendEither('multipart/form-data', $body);
+        self::assertSame(['marker' => 'present', 'count' => 2, 'amount' => null], json_decode($this->requests[4]['body'], true, 512, JSON_THROW_ON_ERROR));
+        self::assertSame(['marker' => 'present', 'count' => '2', 'amount' => 'null'], $this->parseMultipartWithPhp([$this->requests[5]])[0]);
+        foreach (['application/json', 'multipart/form-data'] as $mediaType) {
+            try {
+                $client->sendEither($mediaType, $class::fromRequestArray(['marker' => 'present', 'count' => 3]));
+                self::fail('An out-of-range value was sent.');
+            } catch (\InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        self::assertCount(6, $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    #[DataProvider('composedOpenObjectAdapters')]
+    public function testOpenAiFileUploadJsonPartWithDefaultPresence(HttpClientAdapter $adapter, string $fixture = 'openai-files-multipart.yaml'): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: $fixture);
         $client = $this->instantiateClient($adapter, api: 'Files');
         $class = $this->model('CreateFileRequest');
         $this->queueResponse(204, [], '');
@@ -1473,9 +1890,10 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     #[DataProvider('multipartOpenObjectAdapters')]
-    public function testMultipartOpenJsonObjectWithoutNativeValidation(HttpClientAdapter $adapter, ValidationStrategy $strategy): void
+    #[DataProvider('composedOpenObjectAdapterStrategies')]
+    public function testMultipartOpenJsonObjectWithoutNativeValidation(HttpClientAdapter $adapter, ValidationStrategy $strategy, string $fixture = 'openai-files-multipart.yaml'): void
     {
-        $this->generateClient($adapter, $strategy, fixture: 'openai-files-multipart.yaml');
+        $this->generateClient($adapter, $strategy, fixture: $fixture);
         $client = $this->instantiateClient($adapter, api: 'Files');
         $class = $this->model('CreateFileRequest');
         $this->queueResponse(204, [], '');
@@ -1525,9 +1943,10 @@ final class GeneratedClientRuntimeTest extends TestCase
         $request = $this->requests[0];
         self::assertMatchesRegularExpression('/^multipart\/form-data; boundary=([-A-Za-z0-9]+)$/', $request['headers']['content-type'] ?? '');
         self::assertStringContainsString("Content-Type: application/octet-stream\r\n\r\n\x00\xFFaudio\r\n", $request['body']);
-        foreach (['model' => 'custom-whisper', 'prompt' => 'hello', 'response_format' => 'text', 'temperature' => '0.5', 'count' => '7', 'enabled' => 'false', 'weights' => '1.5'] as $name => $value) {
+        foreach (['model' => 'custom-whisper', 'prompt' => 'hello', 'response_format' => 'text', 'temperature' => '0.5', 'count' => '7', 'enabled' => 'false', 'weights[]' => '1.5'] as $name => $value) {
             self::assertStringContainsString("name=\"{$name}\"\r\nContent-Type: text/plain\r\n\r\n{$value}\r\n", $request['body']);
         }
+        self::assertStringContainsString("name=\"weights[]\"\r\nContent-Type: text/plain\r\n\r\n2.5\r\n", $request['body']);
         $this->queueResponse(204, [], '');
         $client->createTranslation($class::fromArray(['file' => 'audio', 'model' => 'whisper-1']));
         self::assertStringContainsString("name=\"model\"\r\nContent-Type: text/plain\r\n\r\nwhisper-1\r\n", $this->requests[1]['body']);
@@ -1566,6 +1985,54 @@ final class GeneratedClientRuntimeTest extends TestCase
         $this->queueResponse(204, [], '');
         $client->createTranslation($class::fromArray(['file' => 'audio', 'model' => '']));
         self::assertStringContainsString("name=\"model\"\r\nContent-Type: text/plain\r\n\r\n\r\n", $this->requests[3]['body']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testBracketedMultipartScalarArraysRejectEmptyListsWithoutValidation(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'multipart-scalar-fields.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Audio');
+        $class = $this->model('CreateTranslationRequest');
+
+        try {
+            $client->createTranslation($class::fromArray(['file' => 'audio', 'model' => 'whisper-1', 'weights' => []]));
+            self::fail('An empty multipart scalar array must not be sent as an omitted field.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('non-empty list', $exception->getMessage());
+        }
+        self::assertSame([], $this->requests);
+    }
+
+    #[DataProvider('adapters')]
+    public function testStandardMultipartScalarArraysUseRepeatedFieldNames(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::None, fixture: 'multipart-standard-scalar-array.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Values');
+        $class = $this->model('Values');
+        $this->queueResponse(204, [], '');
+        $client->sendValues($class::fromArray(['values' => ['first', 'second']]));
+
+        self::assertStringContainsString("name=\"values\"\r\nContent-Type: text/plain\r\n\r\nfirst\r\n", $this->requests[0]['body']);
+        self::assertStringContainsString("name=\"values\"\r\nContent-Type: text/plain\r\n\r\nsecond\r\n", $this->requests[0]['body']);
+        self::assertStringNotContainsString('name="values[]"', $this->requests[0]['body']);
+    }
+
+    #[DataProvider('adapters')]
+    public function testBracketedMultipartScalarArraysSurvivePhpFormParsing(HttpClientAdapter $adapter): void
+    {
+        $this->generateClient($adapter, ValidationStrategy::NativeMethod, fixture: 'multipart-scalar-fields.yaml');
+        $client = $this->instantiateClient($adapter, api: 'Audio');
+        $class = $this->model('CreateTranslationRequest');
+        $this->queueResponse(204, [], '');
+        $client->createTranslation($class::fromArray([
+            'file' => 'audio',
+            'model' => 'whisper-1',
+            'weights' => [1.5, 2.5],
+        ]));
+
+        $parsed = $this->parseMultipartWithPhp($this->requests);
+        self::assertSame(['1.5', '2.5'], $parsed[0]['weights']);
+        self::assertSame('whisper-1', $parsed[0]['model']);
     }
 
     #[DataProvider('adapters')]
@@ -1706,8 +2173,8 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertStringContainsString('Content-Disposition: form-data; name="file"; filename="file"', $request['body']);
         self::assertStringContainsString("Content-Type: application/pdf\r\n\r\n" . $binary . "\r\n", $request['body']);
         self::assertStringContainsString("Content-Disposition: form-data; name=\"purpose\"\r\nContent-Type: text/plain\r\n\r\nfine-tune\r\n", $request['body']);
-        self::assertStringContainsString("Content-Disposition: form-data; name=\"labels\"\r\nContent-Type: text/plain\r\n\r\ntraining\r\n", $request['body']);
-        self::assertStringContainsString("Content-Disposition: form-data; name=\"labels\"\r\nContent-Type: text/plain\r\n\r\nprivate\r\n", $request['body']);
+        self::assertStringContainsString("Content-Disposition: form-data; name=\"labels[]\"\r\nContent-Type: text/plain\r\n\r\ntraining\r\n", $request['body']);
+        self::assertStringContainsString("Content-Disposition: form-data; name=\"labels[]\"\r\nContent-Type: text/plain\r\n\r\nprivate\r\n", $request['body']);
         self::assertStringNotContainsString('name="note"', $request['body']);
         self::assertStringEndsWith('--' . explode('=', $request['headers']['content-type'])[1] . "--\r\n", $request['body']);
     }
@@ -2680,6 +3147,64 @@ final class GeneratedClientRuntimeTest extends TestCase
         $class = $this->model($name);
 
         return $class::from($value);
+    }
+
+    /**
+     * @param list<array{method: string, url: string, headers: array<string, string>, body: string}> $requests
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function parseMultipartWithPhp(array $requests): array
+    {
+        $listener = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
+        self::assertIsResource($listener, $errorMessage);
+        $address = stream_socket_get_name($listener, false);
+        self::assertIsString($address);
+        fclose($listener);
+
+        $output = tmpfile();
+        self::assertIsResource($output);
+        $server = proc_open(
+            [PHP_BINARY, '-S', $address, self::FIXTURES_DIR . '/multipart-echo.php'],
+            [0 => ['pipe', 'r'], 1 => $output, 2 => $output],
+            $pipes,
+        );
+        self::assertIsResource($server);
+        fclose($pipes[0]);
+        try {
+            $ready = false;
+            for ($attempt = 0; $attempt < 50; ++$attempt) {
+                $connection = @stream_socket_client('tcp://' . $address, $errorCode, $errorMessage, 0.1);
+                if ($connection !== false) {
+                    fclose($connection);
+                    $ready = true;
+                    break;
+                }
+                usleep(100000);
+            }
+            self::assertTrue($ready, 'PHP test server failed to start.');
+
+            $parsed = [];
+            foreach ($requests as $request) {
+                $context = stream_context_create(['http' => [
+                    'method' => 'POST',
+                    'header' => 'Content-Type: ' . $request['headers']['content-type'],
+                    'content' => $request['body'],
+                    'timeout' => 5,
+                ]]);
+                $response = file_get_contents('http://' . $address . '/', false, $context);
+                self::assertIsString($response);
+                $data = json_decode($response, true, 512, JSON_THROW_ON_ERROR);
+                self::assertIsArray($data);
+                $parsed[] = $data;
+            }
+
+            return $parsed;
+        } finally {
+            proc_terminate($server);
+            proc_close($server);
+            fclose($output);
+        }
     }
 
     private function generateClient(

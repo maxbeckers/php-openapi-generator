@@ -200,10 +200,10 @@ readonly class Money
         if (trim($this->currency) === '') {
             $errors[] = 'currency must not be blank.';
         }
-        if (mb_strlen($this->currency) < 3) {
+        if (mb_strlen($this->currency, 'UTF-8') < 3) {
             $errors[] = 'currency must have length >= 3.';
         }
-        if (mb_strlen($this->currency) > 3) {
+        if (mb_strlen($this->currency, 'UTF-8') > 3) {
             $errors[] = 'currency must have length <= 3.';
         }
 
@@ -219,10 +219,10 @@ readonly class Money
         if (trim($this->currency) === '') {
             $errors[] = 'currency must not be blank.';
         }
-        if (mb_strlen($this->currency) < 3) {
+        if (mb_strlen($this->currency, 'UTF-8') < 3) {
             $errors[] = 'currency must have length >= 3.';
         }
-        if (mb_strlen($this->currency) > 3) {
+        if (mb_strlen($this->currency, 'UTF-8') > 3) {
             $errors[] = 'currency must have length <= 3.';
         }
 
@@ -238,10 +238,10 @@ readonly class Money
         if (trim($this->currency) === '') {
             $errors[] = 'currency must not be blank.';
         }
-        if (mb_strlen($this->currency) < 3) {
+        if (mb_strlen($this->currency, 'UTF-8') < 3) {
             $errors[] = 'currency must have length >= 3.';
         }
-        if (mb_strlen($this->currency) > 3) {
+        if (mb_strlen($this->currency, 'UTF-8') > 3) {
             $errors[] = 'currency must have length <= 3.';
         }
 

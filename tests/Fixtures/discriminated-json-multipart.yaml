@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: Discriminated JSON and multipart requests
+  version: 1.0.0
+paths:
+  /voices:
+    post:
+      operationId: createVoice
+      tags: [Voices]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoicePrompt'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VoiceRequest'
+      responses:
+        '204':
+          description: Accepted
+components:
+  schemas:
+    VoiceRequest:
+      oneOf:
+        - $ref: '#/components/schemas/VoiceFromConsent'
+        - $ref: '#/components/schemas/VoiceFromPrompt'
+      x-oai-default-discriminator-value: audio_sample
+      discriminator:
+        propertyName: type
+        mapping:
+          audio_sample: '#/components/schemas/VoiceFromConsent'
+          prompt: '#/components/schemas/VoiceFromPrompt'
+    VoiceFromConsent:
+      type: object
+      additionalProperties: false
+      required: [name, audio_sample, consent]
+      properties:
+        type:
+          type: string
+          enum: [audio_sample]
+          default: audio_sample
+        name:
+          type: string
+        audio_sample:
+          type: string
+          format: binary
+        consent:
+          type: string
+    VoiceFromPrompt:
+      type: object
+      additionalProperties: false
+      required: [type, name, prompt]
+      properties:
+        type:
+          type: string
+          enum: [prompt]
+        name:
+          type: string
+        prompt:
+          type: string
+        model:
+          anyOf:
+            - type: string
+            - type: string
+              enum: [auto, voice-v1]
+      description: Also usable with application/json.
+    VoicePrompt:
+      type: object
+      additionalProperties: false
+      required: [type, name, prompt]
+      properties:
+        type:
+          type: string
+          enum: [prompt]
+        name:
+          type: string
+        prompt:
+          type: string
+        model:
+          anyOf:
+            - type: string
+            - type: string
+              enum: [auto, voice-v1]
+      description: JSON request shape.

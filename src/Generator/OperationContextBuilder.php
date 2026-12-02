@@ -299,7 +299,7 @@ readonly class OperationContextBuilder
             }
         }
 
-        [$requestBodyType, $requestBodyRequired, $requestBodyContentType, $requestBodyContentTypes, $requestBodyEncoding, $requestBodyMultipartFields, $requestBodyFormFields] = $this->resolveRequestBody(
+        [$requestBodyType, $requestBodyRequired, $requestBodyContentType, $requestBodyContentTypes, $requestBodyEncoding, $requestBodyMultipartFields, $requestBodyFormFields, $requestBodyJsonFields] = $this->resolveRequestBody(
             $operation,
             $components,
         );
@@ -427,6 +427,7 @@ readonly class OperationContextBuilder
             requestBodyMultipartFields: $requestBodyMultipartFields,
             requestBodyIsEnum: $requestBodyType !== null && $this->isEnumType(str_ends_with($requestBodyType, '[]') ? substr($requestBodyType, 0, -2) : $requestBodyType, $components),
             requestBodyFormFields: $requestBodyFormFields,
+            requestBodyJsonFields: $requestBodyJsonFields,
             multipartFilesParameterName: $multipartFilesParameterName,
             successMediaResponses: $successMediaResponses,
             serverMediaAlternatives: $serverMediaAlternatives,
@@ -713,19 +714,19 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null, array?: bool, json?: bool}>, array<string, array{type: string, array: bool, required?: bool}>}
+     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, binaryChoice?: bool, json?: bool, jsonScalar?: bool}>, array<string, array{type: string, array: bool, required?: bool}>, list<string>}
      */
     private function resolveRequestBody(Operation $operation, Components $components): array
     {
         if ($operation->requestBody === null) {
-            return [null, false, null, [], 'json', [], []];
+            return [null, false, null, [], 'json', [], [], []];
         }
 
         $contentTypes = array_values(array_map('strval', array_keys($operation->requestBody->content)));
         $contentType = (string) array_key_first($operation->requestBody->content);
         $mediaType = $operation->requestBody->content[$contentType] ?? null;
         if ($mediaType === null) {
-            return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, $contentTypes, 'json', [], []];
+            return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, $contentTypes, 'json', [], [], []];
         }
 
         $normalizedContentType = strtolower(trim(explode(';', $contentType, 2)[0]));
@@ -737,7 +738,7 @@ readonly class OperationContextBuilder
         };
 
         if ($mediaType->schema === null) {
-            return [$encoding === 'raw' ? 'string' : 'array', $operation->requestBody->required, $contentType, $contentTypes, $encoding, [], []];
+            return [$encoding === 'raw' ? 'string' : 'array', $operation->requestBody->required, $contentType, $contentTypes, $encoding, [], [], []];
         }
 
         if (count($contentTypes) === 2) {
@@ -747,25 +748,45 @@ readonly class OperationContextBuilder
             if ($jsonIndex !== false && $multipartIndex !== false
                 && $operation->requestBody->content[$contentTypes[$multipartIndex]]->schema !== null
             ) {
-                $encoding = 'json-multipart';
+                $jsonSchema = $operation->requestBody->content[$contentTypes[$jsonIndex]]->schema;
+                $mediaType = $operation->requestBody->content[$contentTypes[$multipartIndex]];
+                $encoding = $jsonSchema?->ref !== $mediaType->schema->ref ? 'json-multipart-distinct' : 'json-multipart';
+            } elseif (($sdpIndex = array_search('application/sdp', $normalized, true)) !== false
+                && $multipartIndex !== false
+                && $operation->requestBody->content[$contentTypes[$multipartIndex]]->schema !== null
+            ) {
+                $encoding = 'raw-multipart';
                 $mediaType = $operation->requestBody->content[$contentTypes[$multipartIndex]];
             }
         }
 
         $type = $this->schemaToPhpType($mediaType->schema, $components);
+        if ($encoding === 'raw-multipart') {
+            $type .= '|string';
+        } elseif ($encoding === 'json-multipart-distinct' && isset($jsonSchema)) {
+            $type .= '|' . $this->schemaToPhpType($jsonSchema, $components);
+        }
         $multipartFields = [];
         $formFields = [];
-        if (in_array($encoding, ['multipart', 'json-multipart'], true)) {
-            $schema = $mediaType->schema;
-            while ($schema->ref !== null) {
-                $refName = $this->extractRefName($schema->ref);
-                $target = $components->schemas[$refName] ?? null;
-                if ($target === null) {
-                    break;
+        $jsonFields = [];
+        $multipartSchemas = [];
+        $multipartUnion = false;
+        $multipartProperties = [];
+        if ($encoding === 'json-multipart-distinct' && isset($jsonSchema) && $jsonSchema->ref !== null) {
+            $jsonTarget = $components->schemas[$this->extractRefName($jsonSchema->ref)] ?? null;
+            $jsonFields = $jsonTarget !== null ? array_keys($jsonTarget->properties) : [];
+        }
+        if (in_array($encoding, ['form', 'multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
+            $multipartSchemas = $this->multipartObjectSchemas($mediaType->schema, $components);
+            $multipartUnion = count($multipartSchemas) > 1;
+            foreach ($multipartSchemas as $multipartSchema) {
+                foreach ($multipartSchema->properties as $name => $property) {
+                    $multipartProperties[$name] ??= $property;
                 }
-                $schema = $target;
             }
-            foreach ($schema->properties as $name => $property) {
+        }
+        if (in_array($encoding, ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
+            foreach ($multipartProperties as $name => $property) {
                 $isBinaryChoice = $this->isBinaryFileChoice($property);
                 $isBinaryArray = $property->type === 'array' && $property->items !== null
                     && $this->isBinaryRequestSchema($property->items, $components);
@@ -777,8 +798,19 @@ readonly class OperationContextBuilder
                         ? $fieldContentType
                         : null,
                 ];
+                if (is_string($fieldContentType) && strtolower(trim($fieldContentType)) === 'application/json'
+                    && $property->nullable
+                    && in_array($property->type, ['string', 'integer', 'number', 'boolean'], true)
+                ) {
+                    $multipartFields[$name]['jsonScalar'] = true;
+                }
                 if ($isBinaryArray) {
                     $multipartFields[$name]['array'] = true;
+                }
+                if (!$isBinaryArray && $property->type === 'array'
+                    && ($property->extensions['x-php-multipart-array'] ?? null) === 'bracketed'
+                ) {
+                    $multipartFields[$name]['scalarArray'] = true;
                 }
                 if ($isBinaryChoice) {
                     $multipartFields[$name]['binaryChoice'] = true;
@@ -791,17 +823,8 @@ readonly class OperationContextBuilder
                 }
             }
         }
-        if (in_array($encoding, ['form', 'multipart', 'json-multipart'], true)) {
-            $schema = $mediaType->schema;
-            while ($schema->ref !== null) {
-                $refName = $this->extractRefName($schema->ref);
-                $target = $components->schemas[$refName] ?? null;
-                if ($target === null) {
-                    break;
-                }
-                $schema = $target;
-            }
-            foreach ($schema->properties as $name => $property) {
+        if (in_array($encoding, ['form', 'multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
+            foreach ($multipartProperties as $name => $property) {
                 $isArray = $property->type === 'array';
                 $valueSchema = $isArray ? $property->items : $property;
                 $valueType = $valueSchema?->type ?? 'string';
@@ -827,16 +850,19 @@ readonly class OperationContextBuilder
                     },
                     'array' => $isArray,
                 ];
-                if (in_array($encoding, ['multipart', 'json-multipart'], true)) {
+                if (in_array($encoding, ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
                     $referencedProperty = $property->ref !== null
                         ? ($components->schemas[$this->extractRefName($property->ref)] ?? null)
                         : null;
-                    $formFields[$name]['required'] = in_array($name, $schema->required, true)
+                    $isRequired = !$multipartUnion && in_array($name, $multipartSchemas[0]->required, true);
+                    $formFields[$name]['required'] = $isRequired
                         && !$property->readOnly && ($referencedProperty === null || !$referencedProperty->readOnly);
                     if ($this->isBinaryFileChoice($property)) {
                         $formFields[$name]['type'] = 'binary-choice';
                     } elseif ($valueType === 'object') {
                         $formFields[$name]['type'] = 'json-object';
+                    } elseif (($multipartFields[$name]['jsonScalar'] ?? false) === true) {
+                        $formFields[$name]['type'] = 'json-' . $formFields[$name]['type'];
                     } elseif ($isArray && $valueSchema !== null && $this->isBinaryRequestSchema($valueSchema, $components)) {
                         $formFields[$name]['type'] = 'binary-array';
                     }
@@ -844,7 +870,39 @@ readonly class OperationContextBuilder
             }
         }
 
-        return [$type, $operation->requestBody->required, $contentType, $contentTypes, $encoding, $multipartFields, $formFields];
+        return [$type, $operation->requestBody->required, $contentType, $contentTypes, $encoding, $multipartFields, $formFields, $jsonFields];
+    }
+
+    /**
+     * @return list<Schema>
+     */
+    private function multipartObjectSchemas(Schema $schema, Components $components): array
+    {
+        while ($schema->ref !== null) {
+            $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+            if ($target === null) {
+                return [];
+            }
+            $schema = $target;
+        }
+
+        if ($schema->oneOf === []) {
+            return [$schema];
+        }
+
+        $schemas = [];
+        foreach ($schema->oneOf as $branch) {
+            if ($branch->ref === null) {
+                return [];
+            }
+            $target = $components->schemas[$this->extractRefName($branch->ref)] ?? null;
+            if ($target === null) {
+                return [];
+            }
+            $schemas[] = $target;
+        }
+
+        return $schemas;
     }
 
     /** @param array<string, true> $seen */

@@ -533,6 +533,317 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
     }
 
+    public function testNullableMultipartScalarsRequireExplicitJsonPartsAndSentinelPresence(): void
+    {
+        $this->config->specFile = 'multipart-nullable-json-scalars.yaml';
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+            $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->propertyPresenceMode = PropertyPresenceMode::Null;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $this->config->validationStrategy = ValidationStrategy::None;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        }
+
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/multipart-nullable-json-scalars.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $encoding = &$spec['paths']['/values']['post']['requestBody']['content']['multipart/form-data']['encoding']['text'];
+        $property = &$spec['components']['schemas']['Values']['properties']['text'];
+        foreach ([
+            ['encoding' => [], 'property' => ['type' => ['string', 'null']]],
+            ['encoding' => ['contentType' => 'text/plain'], 'property' => ['type' => ['string', 'null']]],
+            ['encoding' => ['contentType' => 'application/json'], 'property' => ['type' => ['string', 'null'], 'enum' => ['a', null]]],
+            ['encoding' => ['contentType' => 'application/json'], 'property' => ['type' => 'string']],
+            ['encoding' => ['contentType' => 'application/json; charset=utf-8'], 'property' => ['type' => 'string']],
+            ['encoding' => ['contentType' => 'application/problem+json'], 'property' => ['type' => 'string']],
+            ['encoding' => ['contentType' => 'application/json'], 'property' => ['type' => 'array', 'minItems' => 1, 'x-php-multipart-array' => 'bracketed', 'items' => ['type' => 'string']]],
+            ['encoding' => [], 'property' => ['type' => 'string', 'nullable' => true]],
+            ['encoding' => ['contentType' => 'application/json', 'style' => 'form'], 'property' => ['type' => ['string', 'null']]],
+            ['encoding' => ['contentType' => 'application/json'], 'property' => ['type' => ['integer', 'null'], 'minimum' => 0]],
+        ] as $invalid) {
+            $encoding = $invalid['encoding'];
+            $property = $invalid['property'];
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+        $encoding = ['contentType' => 'application/json'];
+        $property = ['type' => ['string', 'null']];
+        $spec['components']['schemas']['Values']['required'][] = 'text';
+        $this->writeSpec($spec);
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        array_pop($spec['components']['schemas']['Values']['required']);
+        $spec['components']['schemas']['Values']['properties']['bad.name'] = $property;
+        $spec['paths']['/values']['post']['requestBody']['content']['multipart/form-data']['encoding']['bad.name'] = $encoding;
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['components']['schemas']['Values']['properties']['bad.name'], $spec['paths']['/values']['post']['requestBody']['content']['multipart/form-data']['encoding']['bad.name']);
+        foreach (['generateFromArray', 'generateToArray'] as $setting) {
+            $this->config->$setting = false;
+            $this->writeSpec($spec);
+            self::assertTrue($this->service->validate($this->config, $this->directory)->hasErrors());
+            $this->config->$setting = true;
+        }
+    }
+
+    public function testOpenApi30NullableMultipartJsonScalarRequiresExplicitNullableType(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-nullable-json-scalars-30.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->propertyPresenceMode = PropertyPresenceMode::Null;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $this->config->validationStrategy = ValidationStrategy::None;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        }
+        $original = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/multipart-nullable-json-scalars-30.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        foreach ([
+            ['openapi' => '3.1.0', 'property' => ['type' => 'string', 'nullable' => true]],
+            ['openapi' => '3.0.3', 'property' => ['type' => 'string', 'nullable' => false]],
+            ['openapi' => '3.0.3', 'property' => ['nullable' => true]],
+            ['openapi' => '3.0.3', 'property' => ['type' => 'string', 'nullable' => true, 'enum' => ['x', null]]],
+            ['openapi' => '3.0.3', 'property' => ['type' => 'string', 'nullable' => true, 'format' => 'binary']],
+            ['openapi' => '3.0.3', 'property' => ['type' => 'string', 'nullable' => true, 'pattern' => '^x']],
+        ] as $case) {
+            $spec = $original;
+            $spec['openapi'] = $case['openapi'];
+            if ($case['openapi'] === '3.1.0') {
+                foreach ($spec['components']['schemas'] as &$schema) {
+                    foreach ($schema['properties'] as &$property) {
+                        if (($property['nullable'] ?? false) === true) {
+                            $property['type'] = [$property['type'], 'null'];
+                            unset($property['nullable']);
+                        }
+                    }
+                    unset($property);
+                }
+                unset($schema);
+            }
+            $spec['components']['schemas']['Values']['properties']['text'] = $case['property'];
+            $this->writeSpec($spec);
+            foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+                $this->config->generationTarget = $target;
+                self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            }
+        }
+        foreach (['multipart-nullable-json-bounds-30.yaml', 'multipart-nullable-json-string-bounds-30.yaml'] as $fixture) {
+            $this->config->specFile = $fixture;
+            foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+                $this->config->generationTarget = $target;
+                $setting = $target === GenerationTarget::Client ? 'validateClientRequest' : 'validateServerRequest';
+                $this->config->$setting = false;
+                self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+                $this->config->$setting = true;
+                self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+                $this->config->$setting = false;
+            }
+        }
+    }
+
+    public function testDistinctJsonMultipartRequestSelectionRequiresSupportedModels(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'distinct-json-multipart.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        }
+        $original = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/distinct-json-multipart.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        foreach (['inline', 'nested', 'open', 'open-multipart', 'nullable', 'alias', 'json-encoding', 'unsupported-multipart', 'extra-media', 'json-assertion', 'multipart-assertion', 'multipart-readonly', 'multipart-ref-readonly'] as $case) {
+            $spec = $original;
+            $content = &$spec['paths']['/videos']['post']['requestBody']['content'];
+            if ($case === 'inline') {
+                $content['application/json']['schema'] = $spec['components']['schemas']['VideoReference'];
+            } elseif ($case === 'nested') {
+                $spec['components']['schemas']['VideoReference']['properties']['id'] = ['type' => 'object'];
+            } elseif ($case === 'open') {
+                unset($spec['components']['schemas']['VideoReference']['additionalProperties']);
+            } elseif ($case === 'open-multipart') {
+                unset($spec['components']['schemas']['VideoUpload']['additionalProperties']);
+            } elseif ($case === 'nullable') {
+                $spec['components']['schemas']['VideoReference']['type'] = ['object', 'null'];
+            } elseif ($case === 'alias') {
+                $spec['components']['schemas']['Alias'] = ['$ref' => '#/components/schemas/VideoReference'];
+                $content['application/json']['schema']['$ref'] = '#/components/schemas/Alias';
+            } elseif ($case === 'json-encoding') {
+                $content['application/json']['encoding'] = ['id' => ['contentType' => 'application/json']];
+            } elseif ($case === 'unsupported-multipart') {
+                $spec['components']['schemas']['VideoUpload']['properties']['file'] = ['oneOf' => [['type' => 'string', 'format' => 'binary'], ['$ref' => '#/components/schemas/VideoReference']]];
+            } elseif ($case === 'json-assertion') {
+                $spec['components']['schemas']['VideoReference']['minProperties'] = 1;
+            } elseif ($case === 'multipart-assertion') {
+                $spec['components']['schemas']['VideoUpload']['maxProperties'] = 1;
+            } elseif ($case === 'multipart-readonly') {
+                $spec['components']['schemas']['VideoUpload']['properties']['caption']['readOnly'] = true;
+            } elseif ($case === 'multipart-ref-readonly') {
+                $spec['components']['schemas']['ReadOnlyCaption'] = ['type' => 'string', 'readOnly' => true];
+                $spec['components']['schemas']['VideoUpload']['properties']['caption'] = ['$ref' => '#/components/schemas/ReadOnlyCaption'];
+            } else {
+                $content['text/plain'] = ['schema' => ['type' => 'string']];
+            }
+            $this->writeSpec($spec);
+            foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+                $this->config->generationTarget = $target;
+                self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'), $case);
+            }
+            unset($content);
+        }
+        $this->config->specFile = 'distinct-json-multipart.yaml';
+        foreach (['generateFromArray', 'generateToArray'] as $setting) {
+            $this->config->$setting = false;
+            self::assertTrue($this->service->validate($this->config, $fixtures)->hasErrors());
+            $this->config->$setting = true;
+        }
+    }
+
+    public function testDiscriminatedMultipartUnionCanBeSelectedBesideDistinctJsonModel(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'discriminated-json-multipart.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $diagnostics = $this->service->validate($this->config, $fixtures);
+            self::assertNotContains(
+                'representation.request',
+                array_column($diagnostics->all(), 'code'),
+                implode("\n", array_map('strval', $diagnostics->all())),
+            );
+        }
+    }
+
+    public function testSdpAndMultipartRequestSelectionRequiresSupportedRepresentations(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-sdp-selection.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        }
+        $original = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/multipart-sdp-selection.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        foreach (['optional', 'constrained-sdp', 'inline-multipart', 'unsupported-part', 'extra-media',
+            'composed-nullable', 'composed-assertion', 'composed-multiple', 'composed-nested', 'composed-non-json',
+            'composed-alias', 'composed-inferred-object', 'composed-open-subclass', 'composed-readonly',
+        ] as $case) {
+            $spec = $original;
+            $body = &$spec['paths']['/calls']['post']['requestBody'];
+            if ($case === 'optional') {
+                $body['required'] = false;
+            } elseif ($case === 'constrained-sdp') {
+                $body['content']['application/sdp']['schema']['minLength'] = 1;
+            } elseif ($case === 'inline-multipart') {
+                $body['content']['multipart/form-data']['schema'] = $spec['components']['schemas']['Call'];
+            } elseif ($case === 'unsupported-part') {
+                $spec['components']['schemas']['Call']['properties']['sdp']['type'] = ['string', 'null'];
+            } elseif ($case === 'extra-media') {
+                $body['content']['text/plain'] = ['schema' => ['type' => 'string']];
+            } elseif ($case === 'composed-nullable') {
+                $spec['components']['schemas']['Call']['properties']['composed']['nullable'] = true;
+            } elseif ($case === 'composed-assertion') {
+                $spec['components']['schemas']['Call']['properties']['composed']['minProperties'] = 1;
+            } elseif ($case === 'composed-multiple') {
+                $spec['components']['schemas']['Call']['properties']['composed']['allOf'][] = ['type' => 'object'];
+            } elseif ($case === 'composed-nested') {
+                $spec['components']['schemas']['ComposedSession']['properties']['model'] = ['type' => 'object'];
+            } elseif ($case === 'composed-alias') {
+                $spec['components']['schemas']['Alias'] = ['$ref' => '#/components/schemas/ComposedSession'];
+                $spec['components']['schemas']['Call']['properties']['composed']['allOf'][0]['$ref'] = '#/components/schemas/Alias';
+            } elseif ($case === 'composed-inferred-object') {
+                unset($spec['components']['schemas']['ComposedSession']['type']);
+            } elseif ($case === 'composed-open-subclass') {
+                $spec['components']['schemas']['Child'] = ['allOf' => [['$ref' => '#/components/schemas/OpenSession']]];
+            } elseif ($case === 'composed-readonly') {
+                $spec['components']['schemas']['Call']['properties']['composed']['readOnly'] = true;
+            } else {
+                $body['content']['multipart/form-data']['encoding']['composed']['contentType'] = 'text/plain';
+            }
+            $this->writeSpec($spec);
+            foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+                $this->config->generationTarget = $target;
+                self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'), $case);
+            }
+            unset($body);
+        }
+    }
+
+    public function testNullableMultipartJsonNumericBoundsRequireRequestValidation(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-nullable-json-bounds.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $setting = $target === GenerationTarget::Client ? 'validateClientRequest' : 'validateServerRequest';
+            $this->config->$setting = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = true;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = false;
+        }
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/multipart-nullable-json-bounds.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $this->config->validateServerRequest = true;
+        $count = &$spec['components']['schemas']['Values']['properties']['count'];
+        foreach ([
+            ['type' => ['integer', 'null'], 'exclusiveMinimum' => 0],
+            ['type' => ['integer', 'null'], 'multipleOf' => 2],
+            ['type' => ['string', 'null'], 'pattern' => '^a'],
+            ['type' => ['integer', 'null'], 'minLength' => 1],
+            ['type' => ['boolean', 'null'], 'minimum' => 0],
+        ] as $unsupported) {
+            $count = $unsupported;
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+    }
+
+    public function testNullableMultipartJsonStringBoundsRequireRequestValidation(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-nullable-json-string-bounds.yaml';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $setting = $target === GenerationTarget::Client ? 'validateClientRequest' : 'validateServerRequest';
+            $this->config->$setting = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = true;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = false;
+        }
+    }
+
     public function testMultipartOpenObjectWithSubclassRemainsUnsupported(): void
     {
         $spec = $this->spec();
@@ -605,6 +916,43 @@ final class PreflightValidationTest extends TestCase
             $this->writeSpec($spec);
             self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
             unset($schema['items']['nullable']);
+        }
+    }
+
+    public function testMultipartScalarArraysRequireBracketedEncodingForServers(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['requestBody'] = [
+            'content' => ['multipart/form-data' => [
+                'schema' => ['type' => 'object', 'properties' => [
+                    'values' => ['type' => 'array', 'minItems' => 1, 'items' => ['type' => 'integer']],
+                ]],
+            ]],
+        ];
+        $schema = &$spec['paths']['/pets']['get']['requestBody']['content']['multipart/form-data']['schema']['properties']['values'];
+        $this->writeSpec($spec);
+        $this->config->generationTarget = GenerationTarget::Client;
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->generationTarget = GenerationTarget::Server;
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+
+        $schema['x-php-multipart-array'] = 'bracketed';
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $this->writeSpec($spec);
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            $schema['minItems'] = 0;
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            $schema['minItems'] = 1;
+            $schema['items']['nullable'] = true;
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            unset($schema['items']['nullable']);
+            $schema['x-php-multipart-array'] = 'other';
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+            $schema['x-php-multipart-array'] = 'bracketed';
         }
     }
 

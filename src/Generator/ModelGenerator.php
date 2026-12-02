@@ -378,6 +378,7 @@ class ModelGenerator implements GeneratorInterface
             isUnionWrapper: $isUnionWrapper,
             hasScalarUnionBranch: $hasScalarUnionBranch,
             closedObjectProperties: $this->closedObjectProperties($schema, $components),
+            requestDefaultDiscriminatorValue: $this->requestDefaultDiscriminatorValue($schema, $components),
         );
 
         foreach ($this->schemaPlugins as $plugin) {
@@ -1022,6 +1023,41 @@ class ModelGenerator implements GeneratorInterface
         }
 
         return array_values(array_unique($names));
+    }
+
+    private function requestDefaultDiscriminatorValue(Schema $schema, Components $components): ?string
+    {
+        $discriminator = $schema->discriminator;
+        $value = $schema->extensions['x-oai-default-discriminator-value'] ?? null;
+        if ($discriminator === null || !is_string($value)) {
+            return null;
+        }
+
+        $target = $discriminator->mapping[$value] ?? null;
+        if (!is_string($target)) {
+            return null;
+        }
+
+        $targetName = $this->normalizeDiscriminatorTargetName($target);
+        $branch = $components->schemas[$targetName] ?? null;
+        $propertyName = $discriminator->propertyName;
+        $property = $branch?->properties[$propertyName] ?? null;
+        if ($branch === null
+            || in_array($propertyName, $branch->required, true)
+            || $property === null
+            || !$property->hasDefault
+            || $property->default !== $value
+        ) {
+            return null;
+        }
+
+        foreach (array_merge($schema->oneOf, $schema->anyOf) as $member) {
+            if ($member->ref !== null && $this->extractRefName($member->ref) === $targetName) {
+                return $value;
+            }
+        }
+
+        return null;
     }
 
     private function normalizeDiscriminatorTargetName(string $target): string

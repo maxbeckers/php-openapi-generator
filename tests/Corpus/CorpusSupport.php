@@ -304,7 +304,12 @@ final class CorpusSupport
         }
     }
 
-    public static function checkGeneratedCorpus(string $directory, string $projectRoot, ?GeneratorConfig $config = null): void
+    public static function checkGeneratedCorpus(
+        string $directory,
+        string $projectRoot,
+        ?GeneratorConfig $config = null,
+        string $analysisMemoryLimit = '2G',
+    ): void
     {
         $files = 0;
         $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
@@ -330,7 +335,7 @@ final class CorpusSupport
             self::run([
                 PHP_BINARY, $projectRoot . '/vendor/phpstan/phpstan/phpstan.phar',
                 'analyse', '--configuration=' . __DIR__ . '/phpstan.neon',
-                '--memory-limit=2G', '--no-progress', $directory,
+                '--memory-limit=' . $analysisMemoryLimit, '--no-progress', $directory,
             ], 'PHPStan level 8: ' . $directory);
         } catch (\RuntimeException $exception) {
             throw new \RuntimeException(

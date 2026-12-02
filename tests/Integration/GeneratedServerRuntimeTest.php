@@ -63,6 +63,23 @@ final class GeneratedServerRuntimeTest extends TestCase
         yield 'laravel' => [FrameworkTarget::Laravel];
     }
 
+    public static function nullableMultipartScalarFrameworks(): iterable
+    {
+        foreach (self::frameworks() as $name => [$framework]) {
+            foreach (['multipart-nullable-json-scalars.yaml', 'multipart-nullable-json-scalars-30.yaml'] as $fixture) {
+                yield $name . '-' . $fixture => [$framework, $fixture];
+            }
+        }
+    }
+
+    public static function openApiVersionFrameworks(): iterable
+    {
+        foreach (self::frameworks() as $name => [$framework]) {
+            yield $name . '-31' => [$framework, ''];
+            yield $name . '-30' => [$framework, '-30'];
+        }
+    }
+
     public static function multipartOpenObjectFrameworks(): iterable
     {
         foreach (self::frameworks() as $name => [$framework]) {
@@ -71,6 +88,20 @@ final class GeneratedServerRuntimeTest extends TestCase
             }
         }
         yield 'laravel-laravel_validation' => [FrameworkTarget::Laravel, ValidationStrategy::LaravelValidation];
+    }
+
+    public static function composedOpenObjectFrameworks(): iterable
+    {
+        foreach (self::frameworks() as $name => [$framework]) {
+            yield 'composed-' . $name => [$framework, 'openai-files-multipart-composed.yaml'];
+        }
+    }
+
+    public static function composedOpenObjectFrameworkStrategies(): iterable
+    {
+        foreach (self::multipartOpenObjectFrameworks() as $name => [$framework, $strategy]) {
+            yield 'composed-' . $name => [$framework, $strategy, 'openai-files-multipart-composed.yaml'];
+        }
     }
 
     /** @return iterable<string, array{FrameworkTarget, bool}> */
@@ -701,10 +732,414 @@ final class GeneratedServerRuntimeTest extends TestCase
         }
     }
 
-    #[DataProvider('frameworks')]
-    public function testOpenAiFileUploadJsonPartWithDefaultPresence(FrameworkTarget $framework): void
+    #[DataProvider('nullableMultipartScalarFrameworks')]
+    public function testNullableMultipartJsonScalarsPreserveNullAndOmission(FrameworkTarget $framework, string $fixture): void
     {
-        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'openai-files-multipart.yaml', api: 'Files');
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: $fixture, api: 'Values', sentinel: true);
+        $request = static fn (array $fields): Request => Request::create(
+            '/values', 'POST', ['marker' => 'present', ...$fields], [], [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+        );
+        self::assertSame(204, $this->call($controller, 'sendValues', '/values', $request([
+            'text' => 'null', 'count' => 'null', 'amount' => 'null', 'enabled' => 'null',
+        ]))->getStatusCode());
+        self::assertSame(['marker' => 'present', 'text' => null, 'count' => null, 'amount' => null, 'enabled' => null], $controller->calls['sendValues'][0]->toRequestArray());
+        self::assertSame(204, $this->call($controller, 'sendValues', '/values', $request([
+            'text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false',
+        ]))->getStatusCode());
+        self::assertSame(['marker' => 'present', 'text' => 'null', 'count' => 0, 'amount' => 1.5, 'enabled' => false], $controller->calls['sendValues'][0]->toRequestArray());
+        self::assertSame(204, $this->call($controller, 'sendValues', '/values', $request(['text' => '""', 'amount' => '1']))->getStatusCode());
+        self::assertSame(['marker' => 'present', 'text' => '', 'amount' => 1.0], $controller->calls['sendValues'][0]->toRequestArray());
+        self::assertSame(204, $this->call($controller, 'sendValues', '/values', $request([]))->getStatusCode());
+        self::assertSame(['marker' => 'present'], $controller->calls['sendValues'][0]->toRequestArray());
+        foreach ([
+            ['text', 'plain'], ['text', '[]'], ['text', ['value']], ['count', '"1"'],
+            ['count', '1.0'], ['amount', '1e500'], ['enabled', '1'], ['enabled', '"false"'],
+        ] as [$name, $value]) {
+            try {
+                $this->call($controller, 'sendValues', '/values', $request([$name => $value]));
+                self::fail('Invalid JSON scalar was accepted: ' . $name);
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString($name, $exception->getMessage());
+            }
+        }
+    }
+
+    #[DataProvider('nullableMultipartScalarFrameworks')]
+    public function testNullableJsonScalarsWithJsonMultipartSelection(FrameworkTarget $framework, string $fixture): void
+    {
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: $fixture, api: 'Values', sentinel: true);
+        $json = $this->jsonRequest('/both', 'POST', '{"marker":"present","text":null}');
+        $multipart = Request::create(
+            '/both', 'POST', ['marker' => 'present', 'text' => 'null'], [], [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+        );
+        foreach ([$json, $multipart] as $request) {
+            self::assertSame(204, $this->call($controller, 'sendEither', '/both', $request)->getStatusCode());
+            self::assertSame(['marker' => 'present', 'text' => null], $controller->calls['sendEither'][0]->toRequestArray());
+        }
+    }
+
+    #[DataProvider('nullableMultipartScalarFrameworks')]
+    public function testRequiredNullableMultipartJsonScalars(FrameworkTarget $framework, string $fixture): void
+    {
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: $fixture, api: 'Values', sentinel: true);
+        $nulls = ['text' => 'null', 'count' => 'null', 'amount' => 'null', 'enabled' => 'null'];
+        $values = ['text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false'];
+        $request = static fn (array $fields): Request => Request::create(
+            '/required', 'POST', $fields, [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+        );
+        foreach ([
+            [$nulls, ['text' => null, 'count' => null, 'amount' => null, 'enabled' => null]],
+            [$values, ['text' => 'null', 'count' => 0, 'amount' => 1.5, 'enabled' => false]],
+        ] as [$fields, $expected]) {
+            self::assertSame(204, $this->call($controller, 'sendRequired', '/required', $request($fields))->getStatusCode());
+            self::assertSame($expected, $controller->calls['sendRequired'][0]->toRequestArray());
+        }
+        foreach (array_keys($nulls) as $name) {
+            $missing = $nulls;
+            unset($missing[$name]);
+            try {
+                $this->call($controller, 'sendRequired', '/required', $request($missing));
+                self::fail('A required multipart field was omitted: ' . $name);
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString($name, $exception->getMessage());
+            }
+        }
+        foreach (['text' => '[]', 'count' => '"1"', 'amount' => '1e500', 'enabled' => '1'] as $name => $invalid) {
+            try {
+                $this->call($controller, 'sendRequired', '/required', $request([...$nulls, $name => $invalid]));
+                self::fail('An invalid multipart field was accepted: ' . $name);
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString($name, $exception->getMessage());
+            }
+        }
+    }
+
+    #[DataProvider('frameworks')]
+    public function testDistinctJsonMultipartRequestSelection(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'distinct-json-multipart.yaml', api: 'Videos', sentinel: true);
+        $file = tempnam(sys_get_temp_dir(), 'distinct-upload-');
+        self::assertNotFalse($file);
+        file_put_contents($file, "\x00\xFF");
+        try {
+            foreach (['/videos' => 'createVideo', '/required' => 'createRequired'] as $path => $method) {
+                $json = $this->jsonRequest($path, 'POST', '{"id":"video-1"}');
+                self::assertSame(204, $this->call($controller, $method, $path, $json)->getStatusCode());
+                self::assertSame($this->namespace . '\\Model\\VideoReference', $controller->calls[$method][0]::class);
+                self::assertSame(['id' => 'video-1'], $controller->calls[$method][0]->toRequestArray());
+                $multipart = Request::create($path, 'POST', ['caption' => 'ok'], [],
+                    ['file' => new UploadedFile($file, 'video.bin', 'application/octet-stream', null, true)],
+                    ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+                );
+                self::assertSame(204, $this->call($controller, $method, $path, $multipart)->getStatusCode());
+                self::assertSame($this->namespace . '\\Model\\VideoUpload', $controller->calls[$method][0]::class);
+                self::assertSame(['file' => "\x00\xFF", 'caption' => 'ok'], $controller->calls[$method][0]->toRequestArray());
+            }
+            $unknown = Request::create('/required', 'POST', ['unknown' => 'x'], [],
+                ['file' => new UploadedFile($file, 'video.bin', 'application/octet-stream', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            try {
+                $this->call($controller, 'createRequired', '/required', $unknown);
+                self::fail('An unknown multipart field was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+            $unknownFile = Request::create('/required', 'POST', [], [], [
+                'file' => new UploadedFile($file, 'video.bin', 'application/octet-stream', null, true),
+                'unknown' => new UploadedFile($file, 'extra.bin', 'application/octet-stream', null, true),
+            ], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+            try {
+                $this->call($controller, 'createRequired', '/required', $unknownFile);
+                self::fail('An unknown multipart upload was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        } finally {
+            unlink($file);
+        }
+        $empty = Request::create('/videos', 'POST');
+        $empty->headers->remove('Content-Type');
+        self::assertSame(204, $this->call($controller, 'createVideo', '/videos', $empty)->getStatusCode());
+        self::assertNull($controller->calls['createVideo'][0]);
+        foreach (['/empty' => 'createEmpty', '/empty-required' => 'createEmptyRequired'] as $path => $method) {
+            self::assertSame(204, $this->call($controller, $method, $path, $this->jsonRequest($path, 'POST', '{}'))->getStatusCode());
+            self::assertSame($this->namespace . '\\Model\\EmptyReference', $controller->calls[$method][0]::class);
+            self::assertSame([], $controller->calls[$method][0]->toRequestArray());
+            $multipart = Request::create($path, 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+            self::assertSame(204, $this->call($controller, $method, $path, $multipart)->getStatusCode());
+            self::assertSame($this->namespace . '\\Model\\EmptyUpload', $controller->calls[$method][0]::class);
+            self::assertSame([], $controller->calls[$method][0]->toRequestArray());
+        }
+        $emptyRequest = Request::create('/empty', 'POST');
+        $emptyRequest->headers->remove('Content-Type');
+        self::assertSame(204, $this->call($controller, 'createEmpty', '/empty', $emptyRequest)->getStatusCode());
+        self::assertNull($controller->calls['createEmpty'][0]);
+        $missingType = Request::create('/required', 'POST', [], [], [], [], '{"id":"video-1"}');
+        $missingType->headers->remove('Content-Type');
+        foreach ([
+            $missingType,
+            $this->jsonRequest('/required', 'POST', '[]'),
+            $this->jsonRequest('/required', 'POST', '{}'),
+            $this->jsonRequest('/required', 'POST', '{"id":"video-1","unknown":{}}'),
+            Request::create('/required', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+            Request::create('/required', 'POST', ['unknown' => 'x'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+            Request::create('/required', 'POST', [], [], [], ['CONTENT_TYPE' => 'text/plain'], 'data'),
+        ] as $invalid) {
+            try {
+                $this->call($controller, 'createRequired', '/required', $invalid);
+                self::fail('Malformed request accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        try {
+            $this->call($controller, 'createRequired', '/required', $this->jsonRequest('/required', 'POST', '{"id":"x"}'));
+            self::fail('Invalid JSON model accepted.');
+        } catch (UnprocessableEntityHttpException $exception) {
+            self::assertSame(422, $exception->getStatusCode());
+        }
+    }
+
+    #[DataProvider('frameworks')]
+    public function testDiscriminatedMultipartUnionAndDistinctJsonRequestSelection(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            ValidationStrategy::NativeMethod,
+            fixture: 'discriminated-json-multipart.yaml',
+            api: 'Voices',
+            sentinel: true,
+        );
+        $json = $this->jsonRequest(
+            '/voices',
+            'POST',
+            '{"type":"prompt","name":"Warm narrator","prompt":"A calm voice.","model":"auto"}',
+        );
+        self::assertSame(204, $this->call($controller, 'createVoice', '/voices', $json)->getStatusCode());
+        self::assertSame($this->namespace . '\\Model\\VoicePrompt', $controller->calls['createVoice'][0]::class);
+        self::assertSame('auto', $controller->calls['createVoice'][0]->model);
+
+        $multipartPrompt = Request::create('/voices', 'POST', [
+            'type' => 'prompt',
+            'name' => 'Warm narrator',
+            'prompt' => 'A calm voice.',
+            'model' => 'auto',
+        ], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+        self::assertSame(204, $this->call($controller, 'createVoice', '/voices', $multipartPrompt)->getStatusCode());
+        self::assertSame($this->namespace . '\\Model\\VoiceFromPrompt', $controller->calls['createVoice'][0]::class);
+        self::assertSame('prompt', $controller->calls['createVoice'][0]->type);
+
+        $file = tempnam(sys_get_temp_dir(), 'voice-sample-');
+        self::assertNotFalse($file);
+        file_put_contents($file, "\x00\xFFaudio");
+        try {
+            $multipartConsent = Request::create('/voices', 'POST', [
+                'name' => 'Warm narrator',
+                'consent' => 'consent-1',
+            ], [], [
+                'audio_sample' => new UploadedFile($file, 'sample.wav', 'audio/wav', null, true),
+            ], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+            self::assertSame(204, $this->call($controller, 'createVoice', '/voices', $multipartConsent)->getStatusCode());
+            self::assertSame($this->namespace . '\\Model\\VoiceFromConsent', $controller->calls['createVoice'][0]::class);
+            self::assertSame('audio_sample', $controller->calls['createVoice'][0]->type);
+            self::assertSame("\x00\xFFaudio", $controller->calls['createVoice'][0]->toRequestArray()['audio_sample']);
+            self::assertSame('consent-1', $controller->calls['createVoice'][0]->toRequestArray()['consent']);
+        } finally {
+            unlink($file);
+        }
+
+        $invalid = Request::create('/voices', 'POST', [
+            'type' => 'audio_sample',
+            'name' => 'Warm narrator',
+        ], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+        try {
+            $this->call($controller, 'createVoice', '/voices', $invalid);
+            self::fail('A multipart body missing required branch fields was accepted.');
+        } catch (BadRequestHttpException $exception) {
+            self::assertNotSame('', $exception->getMessage());
+        }
+    }
+
+    #[DataProvider('frameworks')]
+    public function testSdpAndMultipartRequestSelection(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'multipart-sdp-selection.yaml', api: 'Calls', sentinel: true);
+        foreach (['/calls' => 'createCall', '/reverse' => 'createReverse'] as $path => $method) {
+            $raw = Request::create($path, 'POST', [], [], [], ['CONTENT_TYPE' => 'application/sdp'], "v=0\r\n");
+            self::assertSame(204, $this->call($controller, $method, $path, $raw)->getStatusCode());
+            self::assertSame("v=0\r\n", $controller->calls[$method][0]);
+            $multipart = Request::create($path, 'POST', [
+                'sdp' => "v=0\r\n", 'session' => '{"model":"gpt"}', 'composed' => '{"model":"gpt"}',
+                'open' => '{"model":"gpt","extra":{"nested":{}}}',
+            ], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+            self::assertSame(204, $this->call($controller, $method, $path, $multipart)->getStatusCode());
+            $request = $controller->calls[$method][0];
+            self::assertSame('{"extra":{"nested":{}},"model":"gpt"}', json_encode($request->open->toRequestJsonValue(), JSON_THROW_ON_ERROR));
+            $values = $request->toRequestArray();
+            unset($values['open']);
+            self::assertSame(['sdp' => "v=0\r\n", 'session' => ['model' => 'gpt'], 'composed' => ['model' => 'gpt']], $values);
+        }
+        $file = tempnam(sys_get_temp_dir(), 'sdp-upload-');
+        self::assertNotFalse($file);
+        file_put_contents($file, "\x00\xFF");
+        try {
+            $upload = Request::create('/calls', 'POST', ['sdp' => 'offer'], [],
+                ['file' => new UploadedFile($file, 'input.bin', 'application/octet-stream', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            self::assertSame(204, $this->call($controller, 'createCall', '/calls', $upload)->getStatusCode());
+            self::assertSame(['sdp' => 'offer', 'file' => "\x00\xFF"], $controller->calls['createCall'][0]->toRequestArray());
+        } finally {
+            unlink($file);
+        }
+        self::assertSame(204, $this->call($controller, 'createCall', '/calls', Request::create(
+            '/calls', 'POST', ['sdp' => 'offer', 'composed' => '{}'], [], [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+        ))->getStatusCode());
+        self::assertSame(['sdp' => 'offer', 'composed' => []], $controller->calls['createCall'][0]->toRequestArray());
+        $missingType = Request::create('/calls', 'POST', [], [], [], [], 'offer');
+        $missingType->headers->remove('Content-Type');
+        foreach ([
+            $missingType,
+            Request::create('/calls', 'POST', [], [], [], ['CONTENT_TYPE' => 'text/plain'], 'offer'),
+            Request::create('/calls', 'POST', ['session' => '{"model":"gpt"}'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+            Request::create('/calls', 'POST', ['sdp' => 'offer', 'session' => '[]'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+            Request::create('/calls', 'POST', ['sdp' => 'offer', 'composed' => '[]'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+            Request::create('/calls', 'POST', ['sdp' => 'offer', 'composed' => 'null'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+            Request::create('/calls', 'POST', ['sdp' => 'offer', 'composed' => '{"unknown":1}'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+            Request::create('/calls', 'POST', ['sdp' => 'offer', 'open' => '{"extra":{}}'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']),
+        ] as $invalid) {
+            try {
+                $this->call($controller, 'createCall', '/calls', $invalid);
+                self::fail('Invalid request was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+            self::assertSame(204, $this->call($controller, 'createCall', '/calls', Request::create(
+                '/calls', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/sdp'], '',
+            ))->getStatusCode());
+            self::assertSame('', $controller->calls['createCall'][0]);
+            self::assertSame(204, $this->call($controller, 'createEmpty', '/empty', Request::create(
+                '/empty', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            ))->getStatusCode());
+            self::assertSame([], $controller->calls['createEmpty'][0]->toRequestArray());
+        }
+        try {
+            $this->call($controller, 'createCall', '/calls', Request::create(
+                '/calls', 'POST', ['sdp' => 'offer', 'session' => '{"model":"x"}'], [], [],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            ));
+            self::fail('Invalid session was accepted.');
+        } catch (UnprocessableEntityHttpException $exception) {
+            self::assertSame(422, $exception->getStatusCode());
+        }
+        try {
+            $this->call($controller, 'createCall', '/calls', Request::create(
+                '/calls', 'POST', ['sdp' => 'offer', 'composed' => '{"model":"x"}'], [], [],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            ));
+            self::fail('An invalid composed session was accepted.');
+        } catch (UnprocessableEntityHttpException $exception) {
+            self::assertSame(422, $exception->getStatusCode());
+        }
+    }
+
+    #[DataProvider('openApiVersionFrameworks')]
+    public function testNullableMultipartJsonStringBounds(FrameworkTarget $framework, string $versionSuffix): void
+    {
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-string-bounds' . $versionSuffix . '.yaml', api: 'Values', sentinel: true);
+        $request = static fn (array $fields): Request => Request::create(
+            '/values', 'POST', $fields, [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+        );
+        $accent = "\u{00E9}";
+        foreach ([
+            [['label' => 'null', 'text' => 'null'], ['label' => null, 'text' => null]],
+            [['label' => 'null'], ['label' => null]],
+            [['label' => '"ab"', 'text' => '"x"'], ['label' => 'ab', 'text' => 'x']],
+            [['label' => '"\\u00e9ab"', 'text' => '"\\u00e9x"'], ['label' => $accent . 'ab', 'text' => $accent . 'x']],
+            [['label' => '"  "'], ['label' => '  ']],
+        ] as [$fields, $expected]) {
+            self::assertSame(204, $this->call($controller, 'sendValues', '/values', $request($fields))->getStatusCode());
+            self::assertSame($expected, $controller->calls['sendValues'][0]->toRequestArray());
+        }
+        foreach ([['label' => '"a"'], ['label' => '"abcd"'], ['label' => '"ab"', 'text' => '""'], ['label' => '"ab"', 'text' => '"xyz"']] as $fields) {
+            try {
+                $this->call($controller, 'sendValues', '/values', $request($fields));
+                self::fail('An out-of-range string was accepted.');
+            } catch (UnprocessableEntityHttpException $exception) {
+                self::assertSame(422, $exception->getStatusCode());
+            }
+        }
+        foreach ([[], ['label' => '[]'], ['label' => '"ab"', 'text' => '1']] as $fields) {
+            try {
+                $this->call($controller, 'sendValues', '/values', $request($fields));
+                self::fail('A malformed request was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+        $json = $this->jsonRequest('/both', 'POST', '{"label":null,"text":"\\u00e9"}');
+        $multipart = Request::create('/both', 'POST', ['label' => 'null', 'text' => '"\\u00e9"'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+        foreach ([$json, $multipart] as $selectedRequest) {
+            self::assertSame(204, $this->call($controller, 'sendEither', '/both', $selectedRequest)->getStatusCode());
+            self::assertSame(['label' => null, 'text' => $accent], $controller->calls['sendEither'][0]->toRequestArray());
+        }
+        try {
+            $this->call($controller, 'sendEither', '/both', $this->jsonRequest('/both', 'POST', '{"label":"x"}'));
+            self::fail('An out-of-range JSON request was accepted.');
+        } catch (UnprocessableEntityHttpException $exception) {
+            self::assertSame(422, $exception->getStatusCode());
+        }
+    }
+
+    #[DataProvider('openApiVersionFrameworks')]
+    public function testNullableMultipartJsonNumericBounds(FrameworkTarget $framework, string $versionSuffix): void
+    {
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-bounds' . $versionSuffix . '.yaml', api: 'Values', sentinel: true);
+        $request = static fn (array $fields): Request => Request::create(
+            '/values', 'POST', ['marker' => 'present', ...$fields], [], [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+        );
+        foreach ([
+            [['count' => 'null', 'amount' => 'null'], ['marker' => 'present', 'count' => null, 'amount' => null]],
+            [['count' => '0', 'amount' => '-1'], ['marker' => 'present', 'count' => 0, 'amount' => -1.0]],
+            [['count' => '2', 'amount' => '1'], ['marker' => 'present', 'count' => 2, 'amount' => 1.0]],
+            [['count' => '1'], ['marker' => 'present', 'count' => 1]],
+        ] as [$fields, $expected]) {
+            self::assertSame(204, $this->call($controller, 'sendValues', '/values', $request($fields))->getStatusCode());
+            self::assertSame($expected, $controller->calls['sendValues'][0]->toRequestArray());
+        }
+        foreach ([['count' => '-1'], ['count' => '3'], ['count' => '1', 'amount' => '-1.1'], ['count' => '1', 'amount' => '1.1']] as $invalid) {
+            try {
+                $this->call($controller, 'sendValues', '/values', $request($invalid));
+                self::fail('An out-of-range value was accepted.');
+            } catch (UnprocessableEntityHttpException $exception) {
+                self::assertSame(422, $exception->getStatusCode());
+            }
+        }
+        $json = $this->jsonRequest('/both', 'POST', '{"marker":"present","count":2,"amount":null}');
+        $multipart = Request::create('/both', 'POST', ['marker' => 'present', 'count' => '2', 'amount' => 'null'], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test']);
+        foreach ([$json, $multipart] as $selectedRequest) {
+            self::assertSame(204, $this->call($controller, 'sendEither', '/both', $selectedRequest)->getStatusCode());
+            self::assertSame(['marker' => 'present', 'count' => 2, 'amount' => null], $controller->calls['sendEither'][0]->toRequestArray());
+        }
+        try {
+            $this->call($controller, 'sendEither', '/both', $this->jsonRequest('/both', 'POST', '{"marker":"present","count":3}'));
+            self::fail('An out-of-range JSON request was accepted.');
+        } catch (UnprocessableEntityHttpException $exception) {
+            self::assertSame(422, $exception->getStatusCode());
+        }
+    }
+
+    #[DataProvider('frameworks')]
+    #[DataProvider('composedOpenObjectFrameworks')]
+    public function testOpenAiFileUploadJsonPartWithDefaultPresence(FrameworkTarget $framework, string $fixture = 'openai-files-multipart.yaml'): void
+    {
+        $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: $fixture, api: 'Files');
         $file = tempnam(sys_get_temp_dir(), 'openapi-file-');
         self::assertNotFalse($file);
         file_put_contents($file, "\x00\xFFfile");
@@ -741,9 +1176,10 @@ final class GeneratedServerRuntimeTest extends TestCase
     }
 
     #[DataProvider('multipartOpenObjectFrameworks')]
-    public function testMultipartOpenJsonObjectWithoutNativeValidation(FrameworkTarget $framework, ValidationStrategy $strategy): void
+    #[DataProvider('composedOpenObjectFrameworkStrategies')]
+    public function testMultipartOpenJsonObjectWithoutNativeValidation(FrameworkTarget $framework, ValidationStrategy $strategy, string $fixture = 'openai-files-multipart.yaml'): void
     {
-        $controller = $this->createController($framework, [], $strategy, fixture: 'openai-files-multipart.yaml', api: 'Files');
+        $controller = $this->createController($framework, [], $strategy, fixture: $fixture, api: 'Files');
         $file = tempnam(sys_get_temp_dir(), 'openapi-file-');
         self::assertNotFalse($file);
         file_put_contents($file, "\x00\xFFfile");
@@ -853,6 +1289,17 @@ final class GeneratedServerRuntimeTest extends TestCase
                 self::assertStringContainsString($name, $exception->getMessage());
             }
         }
+        foreach (['1.5', [], ['first' => '1.5']] as $invalidWeights) {
+            try {
+                $this->call($controller, 'createTranslation', '/audio/translations', Request::create(
+                    '/audio/translations', 'POST', ['model' => 'whisper-1', 'weights' => $invalidWeights],
+                    [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+                ));
+                self::fail('Invalid multipart scalar array was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString('weights', $exception->getMessage());
+            }
+        }
     }
 
     #[DataProvider('frameworks')]
@@ -874,6 +1321,19 @@ final class GeneratedServerRuntimeTest extends TestCase
         $optionalRequest->headers->remove('Content-Type');
         self::assertSame(204, $this->call($controller, 'optionalUpload', '/optional', $optionalRequest)->getStatusCode());
         self::assertNull($controller->calls['optionalUpload'][0]);
+        foreach ([
+            ['createContainerFile', '/containers/{container_id}/files', $path],
+            ['optionalUpload', '/optional', '/optional'],
+        ] as [$operation, $route, $requestPath]) {
+            $missingContentType = Request::create($requestPath, 'POST', [], [], [], [], '{"file_id":"file-1"}');
+            $missingContentType->headers->remove('Content-Type');
+            try {
+                $this->call($controller, $operation, $route, $missingContentType);
+                self::fail('Expected a non-empty request without Content-Type to be rejected.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString('Content-Type', $exception->getMessage());
+            }
+        }
         self::assertSame(204, $this->call($controller, 'optionalUpload', '/optional', Request::create(
             '/optional', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         ))->getStatusCode());

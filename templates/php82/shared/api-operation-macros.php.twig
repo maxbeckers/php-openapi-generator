@@ -61,6 +61,13 @@
 {% set returnDocType = op.responseArrayDocType() ~ (op.returnsNullable ? '|null' : '') %}
 {% endif %}
 {% set maxDocTypeLength = returnDocType is not null ? returnDocType|length : 0 %}
+{% set maxParamNameLength = bodyDocType is not null ? 5 : 0 %}
+{% if requestMediaType and op.requestMediaTypeParameterName|length + 1 > maxParamNameLength %}
+{% set maxParamNameLength = op.requestMediaTypeParameterName|length + 1 %}
+{% endif %}
+{% if multipartFiles and op.multipartFilesParameterName|length + 1 > maxParamNameLength %}
+{% set maxParamNameLength = op.multipartFilesParameterName|length + 1 %}
+{% endif %}
 {% if bodyDocType is not null and bodyDocType|length > maxDocTypeLength %}
 {% set maxDocTypeLength = bodyDocType|length %}
 {% endif %}
@@ -72,21 +79,24 @@
 {% endif %}
 {% for p in documentedParams %}
 {% set paramDocType = p.docType ?? p.signatureType() %}
+{% if p.name|length + 1 > maxParamNameLength %}
+{% set maxParamNameLength = p.name|length + 1 %}
+{% endif %}
 {% if paramDocType|length > maxDocTypeLength %}
 {% set maxDocTypeLength = paramDocType|length %}
 {% endif %}
 {% endfor %}
 {% for p in documentedParams %}
 {% set paramDocType = p.docType ?? p.signatureType() %}
-{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(paramDocType)|raw }} ${{ p.name }}{% if p.deprecated %} (deprecated: "{{ p.wireName }}"){% endif %}{{ "\n" }}{% endfor %}
+{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(paramDocType)|raw }} {% if p.deprecated %}{{ ('%-' ~ maxParamNameLength ~ 's')|format('$' ~ p.name) }} (deprecated: "{{ p.wireName }}"){% else %}${{ p.name }}{% endif %}{{ "\n" }}{% endfor %}
 {% if requestMediaType %}
-{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format('string')|raw }} ${{ op.requestMediaTypeParameterName }} One of: {{ op.requestBodyContentTypes|join(', ')|php_doc|raw }}.
+{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format('string')|raw }} {{ ('%-' ~ maxParamNameLength ~ 's')|format('$' ~ op.requestMediaTypeParameterName) }} One of: {{ op.requestBodyContentTypes|join(', ')|php_doc|raw }}.
 {% endif %}
 {% if bodyDocType is not null %}
 {{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(bodyDocType)|raw }} $body
 {% endif %}
 {% if multipartFiles %}
-{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(multipartFilesDocType)|raw }} ${{ op.multipartFilesParameterName }} Metadata keyed by multipart file field name
+{{ indent }} * @param {% if returnDocType is not null %} {% endif %}{{ ('%-' ~ maxDocTypeLength ~ 's')|format(multipartFilesDocType)|raw }} {{ ('%-' ~ maxParamNameLength ~ 's')|format('$' ~ op.multipartFilesParameterName) }} Metadata keyed by multipart file field name
 {% endif %}
 {% if returnDocType is not null %}
 {{ indent }} * @return {{ returnDocType|raw }}

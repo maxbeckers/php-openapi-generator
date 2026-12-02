@@ -94,6 +94,7 @@ Shared behavior:
   form fields, scalar arrays as repeated fields, and `format: binary` strings
   as file parts. With native validation and sentinel presence, a non-nullable
   closed object part with scalar properties is sent as `application/json`.
+  Supported object parts may also use a single-reference `allOf` wrapper.
   Open objects whose declared properties are all
   required non-nullable scalars are supported with either compatible presence mode when
   they have no composition, subclasses or additional-property schema, and
@@ -107,8 +108,18 @@ Shared behavior:
   required/non-null properties require a compatible request validation strategy.
   Symfony constraints cannot be combined with sentinel presence.
   File names default to the property name; per-part `contentType`
-  metadata is honored. Null/omitted properties are skipped. Methods with file
-  parts accept an optional final `$multipartFiles` argument keyed by wire field
+  metadata is honored. Omitted properties are skipped. Nullable scalar parts
+  are supported only for inline string, integer, number or boolean fields in
+  a directly referenced request model, with a PHP-safe name and explicit
+  `encoding: {field: {contentType: application/json}}`, when native validation
+  and sentinel presence are enabled. They encode explicit null as JSON `null`;
+  both OpenAPI 3.0 `nullable: true` and 3.1 nullable type arrays are supported.
+  a string containing `null` remains distinct. Required parts cannot be omitted.
+  Numeric `minimum` and `maximum`, and string `minLength` and `maxLength`,
+  are supported when request validation is
+  enabled; other constraints on these nullable scalar parts are not supported.
+  Other nullable multipart fields remain unsupported. Methods with file parts
+  accept an optional final `$multipartFiles` argument keyed by wire field
   name, for example `['file' => ['filename' => 'audio.wav', 'contentType' => 'audio/wav']]`.
   An explicitly declared multipart encoding content type cannot be overridden.
   Existing calls remain valid; custom implementations of generated client
@@ -121,6 +132,13 @@ Shared behavior:
   cannot be represented. For per-file metadata, pass a list in the same order,
   for example `['files' => [['filename' => 'a.bin'], ['filename' => 'b.bin']]]`.
   Enable request validation to enforce additional schema constraints.
+- Scalar arrays use standard repeated field names by default in clients. For
+  PHP server interoperability, inline non-nullable scalar arrays can instead
+  opt in to `x-php-multipart-array: bracketed`, with a PHP-safe field name and
+  `minItems` of at least one. This emits repeated `field[]` parts and rejects
+  empty lists; use it only if the peer expects bracketed field names. Generated
+  servers reject scalar arrays without this opt-in because PHP's form parser
+  cannot preserve repeated unbracketed fields.
 - multipart encoding uses in-memory byte strings and a generated boundary, so
   the generated client does not take ownership of caller streams or resources
 - `application/json` and media types with the `+json` structured suffix are
@@ -165,7 +183,13 @@ Shared behavior:
   their schemas and encodings are compatible. In particular, matching
   `application/json` and `multipart/form-data` representations of the same
   referenced object select the JSON or multipart encoder respectively.
-  Multipart file metadata is invalid for JSON requests. Unsupported
+  Distinct referenced models are also supported when the JSON model is a
+  closed scalar object and the multipart model is closed, otherwise supported,
+  and has no read-only fields. Pass the DTO matching the selected media type.
+  A required request can also select between an unconstrained
+  `application/sdp` string and a supported referenced multipart object;
+  pass the string or DTO matching the selected media type. Empty SDP strings
+  are preserved. Multipart file metadata is invalid for non-multipart requests. Unsupported
   combinations and encoding options are rejected by preflight.
 - other nested multipart objects and non-`form` multipart styles are not currently generated
 - array responses are mapped item by item
