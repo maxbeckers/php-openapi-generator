@@ -19,6 +19,9 @@ use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionResult;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 
 /**
  * Integration tests covering generated code features:
@@ -587,9 +590,9 @@ class GeneratorFeaturesTest extends TestCase
         if (!is_dir($dir)) {
             return;
         }
-        $files = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
+        $files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($files as $file) {
             $file->isDir() ? rmdir($file->getRealPath()) : unlink($file->getRealPath());

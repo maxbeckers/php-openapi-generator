@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
@@ -137,7 +138,7 @@ class OperationFilter
     private function collectRefs(Schema $schema, Components $components, array &$reachable): void
     {
         if ($schema->ref !== null) {
-            $name = (string) (array_reverse(explode('/', $schema->ref))[0] ?? '');
+            $name = SchemaReference::lastSegment($schema->ref);
             if ($name !== '' && !isset($reachable[$name])) {
                 $reachable[$name] = true;
                 if (isset($components->schemas[$name])) {
@@ -162,7 +163,7 @@ class OperationFilter
 
         if ($schema->discriminator !== null) {
             foreach ($schema->discriminator->mapping as $target) {
-                $name = (string) (array_reverse(explode('/', $target))[0] ?? $target);
+                $name = SchemaReference::lastSegment($target);
                 if ($name === '' || isset($reachable[$name]) || !isset($components->schemas[$name])) {
                     continue;
                 }

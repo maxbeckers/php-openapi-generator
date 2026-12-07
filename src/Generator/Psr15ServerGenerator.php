@@ -34,8 +34,10 @@ readonly class Psr15ServerGenerator
                     $offset = $position + strlen($placeholder);
                 }
                 $pattern .= preg_quote(substr($operation->path, $offset), '~');
+                $template = preg_replace('/\{[^{}]+\}/', '{}', $operation->path);
                 $routes[] = [
                     'path' => $operation->path,
+                    'template' => $template ?? $operation->path,
                     'pattern' => '~^' . $pattern . '$~D',
                     'names' => $names,
                     'method' => strtoupper($operation->httpMethod),
@@ -48,6 +50,7 @@ readonly class Psr15ServerGenerator
         usort($routes, static fn (array $a, array $b): int => $b['literalLength'] <=> $a['literalLength']);
         $routeData = array_map(static fn (array $route): array => [
             'path' => $route['path'],
+            'template' => $route['template'],
             'pattern' => $route['pattern'],
             'names' => $route['names'],
             'method' => $route['method'],

@@ -22,6 +22,11 @@ use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use FilesystemIterator;
+use InvalidArgumentException;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
 
 final class CommandPluginFileWritingTest extends TestCase
 {
@@ -143,14 +148,14 @@ final class CommandPluginFileWritingTest extends TestCase
 
         $invalidConfig = $this->tempDir . DIRECTORY_SEPARATOR . 'invalid.php';
         file_put_contents($invalidConfig, '<?php return [];');
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('must return an instance');
         $loader->load($invalidConfig);
     }
 
     public function testConfigFileLoaderReportsMissingFile(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Config file not found');
         (new ConfigFileLoader())->load($this->tempDir . DIRECTORY_SEPARATOR . 'absent.php');
     }
@@ -182,7 +187,7 @@ final class CommandPluginFileWritingTest extends TestCase
         try {
             $writer->writeAll($outputDir, ['other.php' => 'other', 'model.php' => 'generated']);
             self::fail('Unowned collision should fail.');
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             self::assertStringContainsString('unowned file', $e->getMessage());
         }
         self::assertSame('user data', file_get_contents($path));
@@ -211,7 +216,7 @@ final class CommandPluginFileWritingTest extends TestCase
             try {
                 $action();
                 self::fail('Modified generated file should be protected.');
-            } catch (\RuntimeException $e) {
+            } catch (RuntimeException $e) {
                 self::assertStringContainsString('modified generated file', $e->getMessage());
             }
             self::assertSame('modified', file_get_contents($path));
@@ -293,7 +298,7 @@ final class CommandPluginFileWritingTest extends TestCase
             try {
                 $action();
                 self::fail('Invalid ownership manifest should fail.');
-            } catch (\RuntimeException $e) {
+            } catch (RuntimeException $e) {
                 self::assertStringContainsString('Invalid ownership manifest', $e->getMessage());
             }
         }
@@ -340,7 +345,7 @@ final class CommandPluginFileWritingTest extends TestCase
             {
                 ++$this->calls;
                 if ($this->fail) {
-                    throw new \RuntimeException('Plugin failed deliberately.');
+                    throw new RuntimeException('Plugin failed deliberately.');
                 }
 
                 return null;
@@ -361,7 +366,7 @@ final class CommandPluginFileWritingTest extends TestCase
         try {
             $service->check($config, $this->tempDir);
             self::fail('Plugin failures must propagate from checks.');
-        } catch (\RuntimeException $exception) {
+        } catch (RuntimeException $exception) {
             self::assertSame('Plugin failed deliberately.', $exception->getMessage());
         }
         self::assertDirectoryDoesNotExist($this->tempDir . DIRECTORY_SEPARATOR . 'generated');
@@ -391,7 +396,7 @@ final class CommandPluginFileWritingTest extends TestCase
         try {
             (new FileWriter())->writeAll($outputDir, ['link/file.php' => 'generated']);
             self::fail('Symlink should be rejected.');
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             self::assertStringContainsString('Symlinks are not allowed', $e->getMessage());
         } finally {
             unlink($outputDir . DIRECTORY_SEPARATOR . 'link');
@@ -414,7 +419,7 @@ final class CommandPluginFileWritingTest extends TestCase
                 try {
                     $action();
                     self::fail('Symlinked owned file must be rejected.');
-                } catch (\RuntimeException $exception) {
+                } catch (RuntimeException $exception) {
                     self::assertStringContainsString('Symlinks are not allowed', $exception->getMessage());
                 }
                 self::assertSame('protected', file_get_contents($outsideFile));
@@ -438,7 +443,7 @@ final class CommandPluginFileWritingTest extends TestCase
         try {
             (new FileWriter())->writeAll($outputDir, ['linked.php' => 'generated'], true);
             self::fail('Hard link should be rejected.');
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             self::assertStringContainsString('Hard-linked', $e->getMessage());
         }
         self::assertSame('user data', file_get_contents($outside));
@@ -452,14 +457,14 @@ final class CommandPluginFileWritingTest extends TestCase
         try {
             $writer->writeAll($this->tempDir . DIRECTORY_SEPARATOR . 'output', ['../outside.php' => 'unsafe']);
             self::fail('Parent traversal should have been rejected.');
-        } catch (\InvalidArgumentException $e) {
+        } catch (InvalidArgumentException $e) {
             self::assertStringContainsString('must stay within the output directory', $e->getMessage());
         }
         self::assertFileDoesNotExist($outsideFile);
 
         $directoryPath = $this->tempDir . DIRECTORY_SEPARATOR . 'existing-directory';
         self::assertTrue(mkdir($directoryPath));
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Unable to write file');
         $writer->write($directoryPath, 'content');
     }
@@ -578,9 +583,9 @@ PHP,
             return;
         }
 
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($iterator as $item) {
             if ($item->isDir()) {

@@ -1,0 +1,104 @@
+openapi: 3.1.0
+info:
+  title: Optional JSON request bodies
+  version: 1.0.0
+paths:
+  /object:
+    post:
+      operationId: optionalObject
+      tags: [Bodies]
+      requestBody:
+        content:
+          application/json: {}
+      responses:
+        '204':
+          description: No content
+  /string:
+    post:
+      operationId: optionalString
+      tags: [Bodies]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: string
+      responses:
+        '204':
+          description: No content
+  /nullable:
+    post:
+      operationId: optionalNullable
+      tags: [Bodies]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: [string, 'null']
+      responses:
+        '204':
+          description: No content
+  /any:
+    post:
+      operationId: optionalAny
+      tags: [Bodies]
+      requestBody:
+        content:
+          application/json:
+            schema: {}
+      responses:
+        '204':
+          description: No content
+  /list:
+    post:
+      operationId: optionalList
+      tags: [Bodies]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: string
+      responses:
+        '204':
+          description: No content
+  /integers:
+    post:
+      operationId: integerList
+      tags: [Bodies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {type: integer}
+      responses:
+        '204':
+          description: No content
+  /numbers:
+    post:
+      operationId: numberList
+      tags: [Bodies]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {type: number}
+      responses:
+        '204':
+          description: No content
+  /booleans:
+    post:
+      operationId: booleanList
+      tags: [Bodies]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {type: boolean}
+      responses:
+        '204':
+          description: No content

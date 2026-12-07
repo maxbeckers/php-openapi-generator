@@ -132,6 +132,8 @@
         return $values;
     }
 
+{% endif %}
+{% if hasObjectParams %}
 {% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\InvalidArgumentException'} %}
 {% endif %}
 {% if hasScalarParams %}
@@ -300,7 +302,11 @@
         if ($parsed !== null && !is_array($parsed)) {
             throw new \InvalidArgumentException('Multipart request body must be an array.');
         }
-        $data = array_replace_recursive($parsed ?? [], $request->getUploadedFiles());
+        $files = $request->getUploadedFiles();
+        foreach (array_intersect_key($metadata, $parsed ?? [], $files) as $name => $_field) {
+            throw new \InvalidArgumentException(sprintf('Multipart field "%s" cannot be both a form field and an uploaded file.', $name));
+        }
+        $data = array_replace_recursive($parsed ?? [], $files);
         if ($data === []{% if hasJsonMultipartBodies %} && !$allowEmpty{% endif %}) {
             if ($required) {
                 throw new \InvalidArgumentException('Request body is required.');
@@ -343,6 +349,11 @@
         }
         $data = $this->normalizeUploads($data);
         foreach ($metadata as $name => $field) {
+            if ($field['type'] === 'bracketed-object' && array_key_exists($name, $data)
+                && $data[$name] !== null && !is_array($data[$name])
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart field "%s" must be a parsed object.', $name));
+            }
             if (str_starts_with($field['type'], 'json-') && $field['type'] !== 'json-object' && array_key_exists($name, $data)) {
                 if (!is_string($data[$name])) {
                     throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name));
@@ -351,6 +362,13 @@
                     $value = json_decode($data[$name], false, 512, JSON_THROW_ON_ERROR);
                 } catch (\JsonException $exception) {
                     throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name), previous: $exception);
+                }
+                if ($field['type'] === 'json-string-object') {
+                    if ($value !== null && !is_string($value) && !$value instanceof \stdClass) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be a string, object or null.', $name));
+                    }
+                    $data[$name] = $value instanceof \stdClass ? get_object_vars($value) : $value;
+                    continue;
                 }
                 $valid = $value === null || match ($field['type']) {
                     'json-string' => is_string($value),

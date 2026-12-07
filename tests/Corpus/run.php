@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
@@ -28,11 +29,11 @@ $retain = in_array('--retain-output', $arguments, true);
 $positionals = array_values(array_filter($arguments, static fn (string $arg): bool => $arg !== '--retain-output'));
 $mode = $positionals[0] ?? 'check';
 $selected = $positionals[1] ?? 'all';
-if (!in_array($mode, ['download', 'check', 'check-webhooks', 'record-diagnostics', 'upstream', 'apis-guru', 'apis-guru-all', 'apis-guru-full'], true)
+if (!in_array($mode, ['download', 'check', 'check-webhooks', 'upstream', 'apis-guru', 'apis-guru-all', 'apis-guru-full'], true)
     || count($positionals) > 2 || count($arguments) - count($positionals) > 1
-    || ($retain && !in_array($mode, ['check', 'check-webhooks', 'record-diagnostics', 'apis-guru-full'], true))
+    || ($retain && !in_array($mode, ['check', 'check-webhooks', 'apis-guru-full'], true))
 ) {
-    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|check-webhooks|record-diagnostics|upstream|apis-guru|apis-guru-all|apis-guru-full] [github|openai|adyen|all|count|0,3,5] [--retain-output]\n");
+    fwrite(STDERR, "Usage: php tests/Corpus/run.php [download|check|check-webhooks|upstream|apis-guru|apis-guru-all|apis-guru-full] [github|openai|adyen|all|count|0,3,5] [--retain-output]\n");
     exit(1);
 }
 
@@ -114,12 +115,36 @@ foreach ($manifest as $id => $entry) {
         }
     };
     $service = new OpenApiService(new OpenApiLoader($resolver), new FileWriter());
-    $cases = ['server-contracts' => null];
-    foreach (HttpClientAdapter::cases() as $adapter) {
-        $cases['client-' . $adapter->value] = $adapter;
+    $cases = [];
+    if ($entry['support'] === 'configured') {
+        foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel, FrameworkTarget::Psr15] as $framework) {
+            $cases['server-' . $framework->value . '-compatible'] = [
+                'adapter' => null,
+                'framework' => $framework,
+                'compatibility' => true,
+            ];
+        }
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            $cases['client-' . $adapter->value . '-compatible'] = [
+                'adapter' => $adapter,
+                'framework' => null,
+                'compatibility' => true,
+            ];
+        }
+    } elseif ($entry['support'] === 'supported') {
+        $cases['server-contracts'] = ['adapter' => null, 'framework' => null, 'compatibility' => false];
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            $cases['client-' . $adapter->value] = [
+                'adapter' => $adapter,
+                'framework' => null,
+                'compatibility' => false,
+            ];
+        }
+    } else {
+        throw new RuntimeException('Unknown corpus support status: ' . $entry['support']);
     }
-    $recorded = [];
-    foreach ($cases as $case => $adapter) {
+    foreach ($cases as $case => $caseConfig) {
+        $adapter = $caseConfig['adapter'];
         $context = $label . ' / ' . $case;
         fwrite(STDOUT, "\n{$context}\n");
         // A unique directory prevents stale generated files from passing checks.
@@ -136,10 +161,20 @@ foreach ($manifest as $id => $entry) {
         $config->apiNamespace = $namespace . '\\Api';
         $config->apiOutputDir = 'Api';
         $config->generationTarget = $adapter === null ? GenerationTarget::Server : GenerationTarget::Client;
+        if ($caseConfig['framework'] !== null) {
+            $config->frameworkTarget = $caseConfig['framework'];
+        }
         if ($adapter !== null) {
             $config->httpClient = $adapter;
         }
-        $expectedFile = __DIR__ . '/expected/' . $id . '.json';
+        if ($caseConfig['compatibility']) {
+            $config->allowNullableObjectIntersection = true;
+            if ($config->generationTarget === GenerationTarget::Client) {
+                $config->autoEnableClientCompatibility = true;
+            } else {
+                $config->autoEnableServerCompatibility = true;
+            }
+        }
         try {
             try {
                 $diagnostics = CorpusSupport::generate($service, $config, $projectRoot);
@@ -156,33 +191,15 @@ foreach ($manifest as $id => $entry) {
                 ],
             );
 
-            if ($entry['support'] === 'unsupported') {
-                if (!$diagnostics->hasErrors() || is_dir($directory)) {
-                    throw new RuntimeException('Expected an explicit preflight rejection without output. Review the support status.');
-                }
-                if ($mode === 'record-diagnostics') {
-                    $recorded[$case] = $actual;
-                    CorpusSupport::writeJson($expectedFile, $recorded);
-                    fwrite(STDOUT, 'Recorded ' . count($actual) . " diagnostics; review the baseline diff.\n");
-                    continue;
-                }
-                if (!is_file($expectedFile)) {
-                    throw new RuntimeException('Missing diagnostic expectations: ' . $expectedFile);
-                }
-                $expected = json_decode(CorpusSupport::readFile($expectedFile), true, 512, JSON_THROW_ON_ERROR);
-                $expectedSnapshot = array_is_list($expected)
-                    ? $expected
-                    : ($expected[$case] ?? throw new RuntimeException('Missing diagnostic expectations for case: ' . $case));
-                CorpusSupport::assertSnapshot($expectedSnapshot, $actual);
-                fwrite(STDOUT, 'EXPECTED UNSUPPORTED: matched ' . count($actual) . " exact diagnostics; no code generated.\n");
-                continue;
-            }
-            if ($entry['support'] !== 'supported') {
-                throw new RuntimeException('Unknown corpus support status: ' . $entry['support']);
-            }
             CorpusSupport::assertSnapshot([], $actual);
-            CorpusSupport::checkGeneratedCorpus($directory, $projectRoot, $config);
-            CorpusSupport::checkGeneratedAutoload($config, $projectRoot, $context);
+            CorpusSupport::checkGeneratedCorpus($directory, $projectRoot, $config, '4G');
+            CorpusSupport::checkGeneratedAutoload(
+                $config,
+                $projectRoot,
+                $context,
+                $caseConfig['compatibility'] ? '2G' : null,
+            );
+            fwrite(STDOUT, "GENERATED: no diagnostics.\n");
         } catch (Throwable $exception) {
             fwrite(STDERR, "[generator/check failure] {$context}: {$exception}\n");
             exit(1);

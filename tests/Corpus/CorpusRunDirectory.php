@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Tests\Corpus;
 
+use FilesystemIterator;
+use InvalidArgumentException;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
+
 final class CorpusRunDirectory
 {
     private ?string $directory = null;
@@ -17,21 +23,21 @@ final class CorpusRunDirectory
     public function newCasePath(string $label): string
     {
         if (!preg_match('/^[a-zA-Z0-9_-]+$/D', $label)) {
-            throw new \InvalidArgumentException('Invalid corpus run label: ' . $label);
+            throw new InvalidArgumentException('Invalid corpus run label: ' . $label);
         }
         if ($this->directory === null) {
             CorpusSupport::makeDirectory($this->runsDirectory);
             $parent = realpath($this->runsDirectory);
             if ($parent === false) {
-                throw new \RuntimeException('Unable to resolve corpus runs directory: ' . $this->runsDirectory);
+                throw new RuntimeException('Unable to resolve corpus runs directory: ' . $this->runsDirectory);
             }
             $directory = $parent . DIRECTORY_SEPARATOR . 'run-' . bin2hex(random_bytes(12));
             if (!mkdir($directory, 0700)) {
-                throw new \RuntimeException('Unable to create exclusive corpus run directory: ' . $directory);
+                throw new RuntimeException('Unable to create exclusive corpus run directory: ' . $directory);
             }
             $identity = lstat($directory);
             if ($identity === false) {
-                throw new \RuntimeException('Unable to inspect created corpus run directory: ' . $directory);
+                throw new RuntimeException('Unable to inspect created corpus run directory: ' . $directory);
             }
             $this->directory = $directory;
             $this->identity = ['dev' => $identity['dev'], 'ino' => $identity['ino']];
@@ -53,24 +59,24 @@ final class CorpusRunDirectory
         if ($identity === false || is_link($this->directory) || !is_dir($this->directory)
             || $identity['dev'] !== $this->identity['dev'] || $identity['ino'] !== $this->identity['ino']
         ) {
-            throw new \RuntimeException('Refusing to clean a missing or replaced corpus run directory: ' . $this->directory);
+            throw new RuntimeException('Refusing to clean a missing or replaced corpus run directory: ' . $this->directory);
         }
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->directory, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($this->directory, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($iterator as $item) {
             $path = $item->getPathname();
             if ($item->isLink() || !$item->isDir()) {
                 if (!unlink($path)) {
-                    throw new \RuntimeException('Unable to remove corpus run file: ' . $path);
+                    throw new RuntimeException('Unable to remove corpus run file: ' . $path);
                 }
             } elseif (!rmdir($path)) {
-                throw new \RuntimeException('Unable to remove corpus run directory: ' . $path);
+                throw new RuntimeException('Unable to remove corpus run directory: ' . $path);
             }
         }
         if (!rmdir($this->directory)) {
-            throw new \RuntimeException('Unable to remove corpus run directory: ' . $this->directory);
+            throw new RuntimeException('Unable to remove corpus run directory: ' . $this->directory);
         }
         $this->directory = null;
         $this->identity = null;

@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
-use MaxBeckers\OpenApiGenerator\Spec\Schema;
-
 final class RedundantStringUnion
 {
     /** @param array<string, mixed> $schema
@@ -15,7 +13,7 @@ final class RedundantStringUnion
     {
         $branches = $schema['anyOf'] ?? null;
         if (!is_array($branches) || !array_is_list($branches) || count($branches) < 2
-            || !self::hasOnlyKeywords($schema, ['anyOf'])
+            || !SchemaKeywords::hasOnly($schema, ['anyOf'])
         ) {
             return $schema;
         }
@@ -31,7 +29,7 @@ final class RedundantStringUnion
                 continue;
             }
             if (!is_array($branch) || ($branch['type'] ?? null) !== 'string'
-                || !self::hasOnlyKeywords($branch, ['type', 'minLength', 'enum', 'const'])
+                || !SchemaKeywords::hasOnly($branch, ['type', 'minLength', 'enum', 'const'])
                 || (array_key_exists('description', $branch) && !is_string($branch['description']))
                 || (array_key_exists('deprecated', $branch) && !is_bool($branch['deprecated']))
                 || (array_key_exists('readOnly', $branch) && !is_bool($branch['readOnly']))
@@ -92,19 +90,4 @@ final class RedundantStringUnion
         return $schema;
     }
 
-    /** @param array<string, mixed> $schema
-     *  @param list<string> $keywords
-     */
-    private static function hasOnlyKeywords(array $schema, array $keywords): bool
-    {
-        foreach (array_keys($schema) as $keyword) {
-            if (!in_array($keyword, [...$keywords, ...Schema::REFERENCE_ANNOTATIONS], true)
-                && !str_starts_with((string) $keyword, 'x-')
-            ) {
-                return false;
-            }
-        }
-
-        return true;
-    }
 }

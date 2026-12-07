@@ -23,6 +23,8 @@
 {% set hasJsonSuccessContentTypes = false %}
 {% set hasSingleJsonSuccessModels = false %}
 {% set hasTypedBodylessResponses = false %}
+{% set hasDirectServerSentEvents = false %}
+{% set hasWildcardRawResponses = false %}
 {% set hasPathParams = routes|filter(route => route.names is not empty)|length > 0 %}
 {% for group in groups %}
 {% for op in group.operations %}
@@ -50,9 +52,11 @@
 {% set hasErrorMediaAlternatives = hasErrorMediaAlternatives or (config.typedResponses and (op.serverErrorMediaAlternatives() is not empty or op.serverMediaAlternatives() is not empty)) %}
 {% set hasRawErrorContentTypes = hasRawErrorContentTypes or (config.typedResponses and op.serverRawErrorContentTypes() is not empty) %}
 {% set hasSingleSuccessMediaTypes = hasSingleSuccessMediaTypes or (config.typedResponses and op.serverSingleSuccessMediaTypes() is not empty) %}
-{% set hasJsonSuccessContentTypes = hasJsonSuccessContentTypes or (op.returnType != 'void' and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null) %}
+{% set hasJsonSuccessContentTypes = hasJsonSuccessContentTypes or ((op.returnType != 'void' or config.typedResponses) and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null) %}
 {% set hasSingleJsonSuccessModels = hasSingleJsonSuccessModels or (config.typedResponses and op.serverSingleJsonSuccessModels is not empty) %}
 {% set hasTypedBodylessResponses = hasTypedBodylessResponses or (config.typedResponses and (op.serverBodylessErrorCodes() is not empty or op.hasEmptyNotModifiedResponse() or op.emptySuccessCodes() is not empty)) %}
+{% set hasDirectServerSentEvents = hasDirectServerSentEvents or (config.typedResponses and op.serverSentEventSuccessStatuses()|filter(status => status not in op.serverSentEventMediaSelectionStatuses()) is not empty) %}
+{% set hasWildcardRawResponses = hasWildcardRawResponses or (config.typedResponses and op.serverRawSuccessContentType(config.typedResponses) is not null and '*' in op.serverRawSuccessContentType(config.typedResponses)) %}
 {% endfor %}
 {% endfor %}
 {% set nativeRequest = config.validationStrategy.name == 'NativeMethod' and config.validateServerRequest and hasRequestBodies %}
@@ -83,6 +87,9 @@ final class Psr15Router implements RequestHandlerInterface
 {
     private const ROUTES = {{ routes|php_export_array }};
 
+{% if hasDirectServerSentEvents or hasWildcardRawResponses %}
+{% include 'server/response-content-type.php.twig' %}
+{% endif %}
 {% if hasTypedBodylessResponses %}
     private static function hasResponseBody(mixed $body): bool
     {
@@ -155,12 +162,18 @@ final class Psr15Router implements RequestHandlerInterface
         $path = $request->getUri()->getPath();
         $method = strtoupper($request->getMethod());
         $matchedPath = null;
+        $matchedTemplate = null;
         $allowed = [];
         foreach (self::ROUTES as $route) {
-            if ({% if hasMultiplePaths %}($matchedPath !== null && $matchedPath !== $route['path']) || {% endif %}preg_match($route['pattern'], $path, $matches) !== 1) {
+            if (preg_match($route['pattern'], $path, $matches) !== 1
+{% if hasMultiplePaths %}
+                || ($matchedTemplate !== null && $matchedTemplate !== $route['template'])
+{% endif %}
+            ) {
                 continue;
             }
             $matchedPath = $route['path'];
+            $matchedTemplate ??= $route['template'];
             $allowed[] = $route['method'];
             if ($method === $route['method']) {
                 $parameters = [];
@@ -182,6 +195,7 @@ final class Psr15Router implements RequestHandlerInterface
                     '{{ groupIndex }}_{{ loop.index0 }}' => $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $parameters),
 {% endfor %}
 {% endfor %}
+                    default => throw new \LogicException('Unknown route identifier.'),
                 };
             }
         }
@@ -255,6 +269,37 @@ final class Psr15Router implements RequestHandlerInterface
             }
 
             return $response;
+        }
+{% endif %}
+{% set directStreamStatuses = op.serverSentEventSuccessStatuses()|filter(status => status not in op.serverSentEventMediaSelectionStatuses()) %}
+{% if directStreamStatuses is not empty %}
+        if (in_array($result->statusCode, {{ directStreamStatuses|php_export_inline|raw }}, true)) {
+            if (!is_iterable($result->body)) {
+                throw new \UnexpectedValueException('Server-sent event response body must be iterable.');
+            }
+            $headers = $result->headers;
+            $contentType = null;
+            foreach ($headers as $name => $value) {
+                if (!is_string($name)) {
+                    throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid response header name.');
+                }
+                if (strtolower($name) === 'content-type') {
+                    if ($contentType !== null) {
+                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid Content-Type.');
+                    }
+                    $contentType = self::responseContentType($value, '{{ op.operationId }}');
+                    if ($contentType !== 'text/event-stream') {
+                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
+                    }
+                }
+            }
+            $headers['Content-Type'] ??= 'text/event-stream';
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            foreach ($headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+
+            return $response->withBody(new ServerSentEventBody($result->body));
         }
 {% endif %}
 {% if op.serverMediaAlternatives() is not empty %}
@@ -337,6 +382,13 @@ final class Psr15Router implements RequestHandlerInterface
             return $response;
         }
 {% endif %}
+{% if op.documentedSuccessStatusCodes() is empty and not op.hasDefaultSuccessResponse() %}
+        throw new \UnexpectedValueException(sprintf(
+            'Undocumented success status %d returned by operation "%s".',
+            $result->statusCode,
+            '{{ op.operationId }}',
+        ));
+{% else %}
         $allowedStatuses = [{{ op.documentedSuccessStatusCodes()|join(', ') }}];
         if ($result->statusCode < 200 || $result->statusCode >= 300
 {% if not op.hasDefaultSuccessResponse() %}
@@ -382,11 +434,11 @@ final class Psr15Router implements RequestHandlerInterface
         $hasContentType = false;
         foreach ($result->headers as $name => $value) {
             if (strtolower($name) === 'content-type') {
-                $values = is_array($value) ? $value : [$value];
 {% if '*' in rawSuccessType %}
-                $actualType = count($values) === 1 && isset($values[0]) && is_string($values[0]) ? strtolower(trim(explode(';', $values[0], 2)[0])) : '';
+                $actualType = self::responseContentType($value, '{{ op.operationId }}');
                 if ($hasContentType || preg_match('/^[a-z0-9!#$%&\x27+.^_`|~-]+\/[a-z0-9!#$%&\x27+.^_`|~-]+$/', $actualType) !== 1{% if rawSuccessType|split('/')|first != '*' %} || !str_starts_with($actualType, {{ (rawSuccessType|split('/')|first|lower ~ '/')|php_export|raw }}){% endif %}) {
 {% else %}
+                $values = is_array($value) ? $value : [$value];
                 if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== {{ rawSuccessType|split(';')|first|trim|lower|php_export|raw }}) {
 {% endif %}
                     throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
@@ -413,6 +465,7 @@ final class Psr15Router implements RequestHandlerInterface
 
 {% endif %}
         return $this->jsonResponse($result->body, $result->statusCode, {% if op.serverJsonSuccessContentTypes() is not empty %}$headers{% else %}$result->headers{% endif %});
+{% endif %}
 {% endif %}
 {% else %}
 {% if op.returnType == 'void' %}

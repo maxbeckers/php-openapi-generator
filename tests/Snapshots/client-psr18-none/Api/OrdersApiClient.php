@@ -96,7 +96,7 @@ final class OrdersApiClient implements OrdersApiClientInterface
             }
             $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
             $encoding = $mediaType === 'application/json'
-                || (str_starts_with($mediaType, 'application/') && str_ends_with($mediaType, '+json'))
+                || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'))
                 ? 'json'
                 : (str_starts_with($mediaType, 'text/') ? 'text' : 'binary');
         }
@@ -150,7 +150,7 @@ final class OrdersApiClient implements OrdersApiClientInterface
         if (!is_array($data) || !$jsonShape instanceof \stdClass) {
             throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
         }
-        $result = Order::fromResponseArray($data);
+        $result = Order::fromResponseArray($data, $jsonShape);
 
         return $result;
     }

@@ -1,0 +1,101 @@
+openapi: 3.1.0
+info:
+  title: Server-sent events
+  version: 1.0.0
+paths:
+  /events:
+    get:
+      operationId: streamEvents
+      tags: [Events]
+      responses:
+        '200':
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ResponseTextDeltaEvent'
+  /events-or-snapshot:
+    get:
+      operationId: streamEventsOrSnapshot
+      tags: [Events]
+      responses:
+        '200':
+          description: Event stream or snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+            text/event-stream:
+              schema:
+                type: string
+  /speech:
+    post:
+      operationId: streamSpeech
+      tags: [Events]
+      responses:
+        '200':
+          description: Audio or event stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/Response'
+components:
+  schemas:
+    Response:
+      allOf:
+        - $ref: '#/components/schemas/EventSnapshotBase'
+        - type: object
+          properties:
+            cursor:
+              type: string
+    EventSnapshotBase:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+    ResponseTextDeltaEvent:
+      type: object
+      required: [type, item_id, output_index, content_index, delta, sequence_number, logprobs]
+      properties:
+        type:
+          type: string
+          const: response.output_text.delta
+        item_id:
+          type: string
+        output_index:
+          type: integer
+        content_index:
+          type: integer
+        delta:
+          type: string
+        sequence_number:
+          type: integer
+        logprobs:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    EventUnion:
+      type: object
+      oneOf:
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              const: first
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              const: second

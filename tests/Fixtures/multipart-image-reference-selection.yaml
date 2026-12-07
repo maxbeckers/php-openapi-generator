@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: Image edit representations
+  version: 1.0.0
+paths:
+  /edits:
+    post:
+      operationId: editImages
+      tags: [Images]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImageEditJson'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImageEditUpload'
+      responses:
+        '204':
+          description: Accepted
+components:
+  schemas:
+    ImageEditJson:
+      type: object
+      required: [images, prompt]
+      properties:
+        images:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/ImageReference'
+        prompt:
+          type: string
+          minLength: 1
+        svg:
+          anyOf:
+            - $ref: '#/components/schemas/SvgParam'
+            - type: "null"
+        count:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 10
+            - type: "null"
+        size:
+          anyOf:
+            - type: string
+            - type: string
+              enum: [auto, small]
+            - type: "null"
+        safety_identifier:
+          type: [string, "null"]
+          maxLength: 128
+        partial_images:
+          $ref: '#/components/schemas/PartialImages'
+    PartialImages:
+      anyOf:
+        - type: integer
+          minimum: 0
+          maximum: 3
+          default: 0
+        - type: "null"
+    SvgParam:
+      type: object
+      properties:
+        model:
+          type: string
+          minLength: 1
+        reasoning:
+          anyOf:
+            - $ref: '#/components/schemas/SvgReasoning'
+            - type: "null"
+    SvgReasoning:
+      type: object
+      properties:
+        effort:
+          oneOf:
+            - $ref: '#/components/schemas/ReasoningEffort'
+    ReasoningEffort:
+      type: string
+      enum: [low, high]
+    ImageReference:
+      type: object
+      additionalProperties: false
+      properties:
+        image_url:
+          type: string
+          format: uri
+        file_id:
+          type: string
+      anyOf:
+        - required: [image_url]
+        - required: [file_id]
+      not:
+        required: [image_url, file_id]
+    ImageEditUpload:
+      type: object
+      required: [image, prompt]
+      properties:
+        image:
+          anyOf:
+            - type: string
+              format: binary
+            - type: array
+              maxItems: 16
+              items:
+                type: string
+                format: binary
+        prompt:
+          type: string
+          minLength: 1
+        svg:
+          anyOf:
+            - $ref: '#/components/schemas/SvgParam'
+            - type: "null"

@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Unit\Loader;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use PHPUnit\Framework\TestCase;
+use InvalidArgumentException;
 
 class OpenApiLoaderTest extends TestCase
 {
@@ -230,7 +231,7 @@ class OpenApiLoaderTest extends TestCase
 
     public function testNonExistentFileThrows(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->loader->loadFile('/does/not/exist.yaml');
     }
 

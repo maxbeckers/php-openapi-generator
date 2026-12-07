@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Assumed nullable JSON multipart enum
+  version: 1.0.0
+paths:
+  /images:
+    post:
+      operationId: createImage
+      tags: [Images]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImageRequest'
+      responses:
+        '204':
+          description: Request received
+components:
+  schemas:
+    ImageRequest:
+      type: object
+      additionalProperties: false
+      required: [image]
+      properties:
+        image:
+          type: string
+          format: binary
+        response_format:
+          type: [string, "null"]
+          enum: [url, b64_json, null]
+        n:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 10
+        model:
+          anyOf:
+            - type: string
+            - type: string
+              const: dall-e-2
+            - type: "null"
+          x-oaiTypeLabel: string
+        frame_count:
+          $ref: '#/components/schemas/FrameCount'
+        complexity:
+          $ref: '#/components/schemas/Complexity'
+        stream:
+          anyOf:
+            - type: boolean
+              default: false
+            - type: "null"
+        output_format:
+          anyOf:
+            - $ref: '#/components/schemas/OutputFormat'
+            - type: "null"
+        partial_images:
+          $ref: '#/components/schemas/PartialImages'
+        background:
+          anyOf:
+            - type: string
+              enum: [transparent, opaque, auto]
+            - type: "null"
+          default: auto
+        quality:
+          anyOf:
+            - type: string
+              enum: [low, high, auto]
+              x-openai-enum-deprecations:
+                low:
+                  message: Example deprecation.
+            - type: "null"
+          default: auto
+    FrameCount:
+      type: [integer, "null"]
+      minimum: 2
+      maximum: 16
+    Complexity:
+      type: [string, "null"]
+      enum: [low, high, null]
+    OutputFormat:
+      type: string
+      enum: [png, webp]
+    PartialImages:
+      anyOf:
+        - type: integer
+          minimum: 0
+          maximum: 3
+          default: 0
+        - type: "null"

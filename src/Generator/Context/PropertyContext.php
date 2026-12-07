@@ -28,33 +28,36 @@ class PropertyContext
      * @param bool $isInlineEnum Whether the property has an inline scalar enum constraint
      */
     public function __construct(
-        public readonly string  $wireName,
-        public readonly string  $phpName,
-        public readonly string  $phpType,
-        public readonly bool    $required,
-        public readonly bool    $nullable,
-        public readonly bool    $readOnly,
-        public readonly bool    $writeOnly,
-        public readonly mixed   $default,
-        public readonly bool    $hasDefault,
-        public readonly bool    $isCircular,
+        public readonly string $wireName,
+        public readonly string $phpName,
+        public readonly string $phpType,
+        public readonly bool $required,
+        public readonly bool $nullable,
+        public readonly bool $readOnly,
+        public readonly bool $writeOnly,
+        public readonly mixed $default,
+        public readonly bool $hasDefault,
+        public readonly bool $isCircular,
         public readonly ?string $description,
-        public readonly array   $extensions,
+        public readonly array $extensions,
         public readonly ?Schema $schema,
-        public readonly bool    $isEnum = false,
-        public readonly bool    $isArrayItemEnum = false,
-        public readonly bool    $isArrayItemNullable = false,
-        public readonly bool    $isInlineEnum = false,
+        public readonly bool $isEnum = false,
+        public readonly bool $isUnionWrapper = false,
+        public readonly bool $isArrayItemEnum = false,
+        public readonly bool $isArrayItemNullable = false,
+        public readonly bool $isInlineEnum = false,
         /** @var string[] Extra PHP attributes injected by plugins (e.g. '#[\SensitiveParameter]') */
-        public array            $extraAttributes = [],
+        public array $extraAttributes = [],
         /** Extra PHP code injected by plugins into the fromArray() body before this property's line */
-        public ?string          $extraCode = null,
+        public ?string $extraCode = null,
         /** @var array<string, string> discriminator value => resolved array item class name */
-        public readonly array   $itemDiscriminatorCases = [],
+        public readonly array $itemDiscriminatorCases = [],
         public readonly ?string $unionArrayItemType = null,
-        public readonly bool    $hasFactoryDefault = false,
-        public readonly mixed   $factoryDefault = null,
-    )
-    {
+        public readonly bool $hasFactoryDefault = false,
+        public readonly mixed $factoryDefault = null,
+        public readonly ?string $enumDefaultType = null,
+        public readonly ?string $enumDefaultCase = null,
+        public readonly ?string $objectDefaultType = null,
+    ) {
     }
 }

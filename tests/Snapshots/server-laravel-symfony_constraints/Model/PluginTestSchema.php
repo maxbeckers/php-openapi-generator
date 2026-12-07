@@ -16,13 +16,23 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 readonly class PluginTestSchema
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         #[Assert\NotNull(groups: ['Default', 'request', 'response'])]
         public string $name,
         #[Assert\NotNull(groups: ['Default', 'request', 'response'])]
         #[\SensitiveParameter]
         public string $password,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['name', 'password'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
@@ -32,9 +42,22 @@ readonly class PluginTestSchema
         if (isset($data['name']) && is_string($data['name'])) {
             $data['name'] = substr($data['name'], 0, 30);
         }
+        if (!array_key_exists('name', $data)) {
+            throw new \InvalidArgumentException('Missing required property name.');
+        }
+        if ($data['name'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for name.');
+        }
+        if (!array_key_exists('password', $data)) {
+            throw new \InvalidArgumentException('Missing required property password.');
+        }
+        if ($data['password'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for password.');
+        }
         $instance = new PluginTestSchema(
-            name: $data['name'] ?? '',
-            password: $data['password'] ?? '',
+            name: $data['name'],
+            password: $data['password'],
+            additionalProperties: array_diff_key($data, array_fill_keys(['name', 'password'], true)),
         );
 
         return $instance;
@@ -51,7 +74,7 @@ readonly class PluginTestSchema
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): PluginTestSchema
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): PluginTestSchema
     {
         return PluginTestSchema::fromArray($data);
     }
@@ -61,7 +84,7 @@ readonly class PluginTestSchema
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['name'] = $this->name;
         $data['password'] = $this->password;
 

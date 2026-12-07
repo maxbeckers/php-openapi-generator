@@ -65,6 +65,30 @@ readonly class ServerGenerator
             );
         }
 
+        if ($this->config->typedResponses && $this->config->frameworkTarget !== FrameworkTarget::None) {
+            foreach ($groups as $group) {
+                foreach ($group->operations as $operation) {
+                    if ($operation->hasServerSentEventSuccessResponse()) {
+                        $files[$this->outputPath('ServerSentEvent.php')] = $this->templateEngine->render(
+                            'client/ServerSentEvent.php.twig',
+                            ['namespace' => $groups[0]->namespace],
+                        );
+                        $files[$this->outputPath('ServerSentEventEncoder.php')] = $this->templateEngine->render(
+                            'server/ServerSentEventEncoder.php.twig',
+                            ['namespace' => $groups[0]->namespace],
+                        );
+                        if ($this->config->frameworkTarget === FrameworkTarget::Psr15) {
+                            $files[$this->outputPath('ServerSentEventBody.php')] = $this->templateEngine->render(
+                                'server/ServerSentEventBody.php.twig',
+                                ['namespace' => $groups[0]->namespace],
+                            );
+                        }
+                        break 2;
+                    }
+                }
+            }
+        }
+
         if ($this->config->frameworkTarget === FrameworkTarget::Psr15 && $groups !== []) {
             $files[$this->outputPath('Psr15Router.php')] = (new Psr15ServerGenerator($this->config, $this->templateEngine))->generate($groups);
         }

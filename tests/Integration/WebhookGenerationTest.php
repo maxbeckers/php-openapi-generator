@@ -18,6 +18,7 @@ use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\StructureValidator;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
 
 class WebhookGenerationTest extends TestCase
 {
@@ -158,7 +159,7 @@ class WebhookGenerationTest extends TestCase
         if (!is_dir($directory)) {
             return;
         }
-        $items = new \FilesystemIterator($directory);
+        $items = new FilesystemIterator($directory);
         foreach ($items as $item) {
             $item->isDir() ? $this->removeTree($item->getPathname()) : unlink($item->getPathname());
         }

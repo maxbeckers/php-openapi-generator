@@ -14,27 +14,54 @@ namespace Generated\Model;
 
 class Order
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public string $id,
         public OrderStatus $status,
         public Money $total,
         public ?Address $shippingAddress = null,
         public ?string $notes = null,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['id', 'status', 'total', 'shippingAddress', 'notes'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): Order
     {
+        if (!array_key_exists('id', $data)) {
+            throw new \InvalidArgumentException('Missing required property id.');
+        }
+        if ($data['id'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for id.');
+        }
+        if (!array_key_exists('status', $data)) {
+            throw new \InvalidArgumentException('Missing required property status.');
+        }
+        if ($data['status'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for status.');
+        }
+        if (!array_key_exists('total', $data)) {
+            throw new \InvalidArgumentException('Missing required property total.');
+        }
+        if ($data['total'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for total.');
+        }
         $instance = new Order(
-            id: $data['id'] ?? '',
-            status: isset($data['status'])
-                ? (OrderStatus::fromArray($data['status']) ?? throw new \InvalidArgumentException('Unknown value for status.'))
-                : throw new \InvalidArgumentException('Missing required property status.'),
-            total: isset($data['total']) ? Money::fromArray($data['total']) : Money::fromArray([]),
+            id: $data['id'],
+            status: OrderStatus::fromArray($data['status']) ?? throw new \InvalidArgumentException('Unknown value for status.'),
+            total: Money::fromArray($data['total']),
             shippingAddress: isset($data['shippingAddress']) ? Address::fromArray($data['shippingAddress']) : null,
             notes: $data['notes'] ?? null,
+            additionalProperties: array_diff_key($data, array_fill_keys(['id', 'status', 'total', 'shippingAddress', 'notes'], true)),
         );
 
         return $instance;
@@ -51,7 +78,7 @@ class Order
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): Order
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Order
     {
         return Order::fromArray($data);
     }
@@ -61,7 +88,7 @@ class Order
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['id'] = $this->id;
         $data['status'] = $this->status->toArray();
         $data['total'] = $this->total->toArray();

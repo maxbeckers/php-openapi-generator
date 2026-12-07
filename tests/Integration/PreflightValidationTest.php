@@ -6,9 +6,11 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Integration;
 
 use MaxBeckers\OpenApiGenerator\Command\GenerateCommand;
 use MaxBeckers\OpenApiGenerator\Command\ValidateCommand;
+use MaxBeckers\OpenApiGenerator\Config\EnumUnknownDefault;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
@@ -18,9 +20,12 @@ use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\PreflightValidator;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
+use MaxBeckers\YamlParser\YamlParser;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use AllowDynamicProperties;
+use FilesystemIterator;
 
 final class PreflightValidationTest extends TestCase
 {
@@ -126,17 +131,19 @@ final class PreflightValidationTest extends TestCase
         self::assertNotContains('feature.intersection', array_column($diagnostics->all(), 'code'));
     }
 
-    public function testInheritedNullableReferenceIntersectionsRequireCompatibilityForContradictions(): void
+    public function testInheritedNullableReferenceIntersectionsRequireExplicitCompatibility(): void
     {
         $this->config->specFile = 'nullable-reference-union.yaml';
         copy(dirname(__DIR__) . '/Fixtures/nullable-reference-union.yaml', $this->directory . DIRECTORY_SEPARATOR . $this->config->specFile);
+        $this->config->allowNullableObjectIntersection = false;
         $strict = $this->service->validate($this->config, $this->directory);
         self::assertContains('schema.intersection-unsatisfiable', array_column($strict->all(), 'code'));
 
         $this->config->allowNullableObjectIntersection = true;
         $compatible = $this->service->validate($this->config, $this->directory);
         self::assertFalse($compatible->hasErrors(), implode("\n", array_map('strval', $compatible->all())));
-        self::assertCount(3, array_filter($compatible->all(), static fn (Diagnostic $d): bool => $d->code === 'schema.nullable-object-compatibility'));
+        self::assertNotContains('schema.nullable-object-compatibility', array_column($compatible->all(), 'code'));
+        self::assertContains('feature.unsupported', array_column($compatible->all(), 'code'));
     }
 
     public function testArrayItemUnionIsPreservedInsideObjectPropertyIntersection(): void
@@ -453,7 +460,7 @@ final class PreflightValidationTest extends TestCase
             $spec = $this->spec();
             $spec['paths']['/pets']['get']['operationId'] = $name;
             $this->writeSpec($spec);
-            foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel] as $framework) {
+            foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel, FrameworkTarget::Psr15] as $framework) {
                 $this->config->frameworkTarget = $framework;
                 self::assertContains('name.reserved-method', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
             }
@@ -535,6 +542,7 @@ final class PreflightValidationTest extends TestCase
 
     public function testNullableMultipartScalarsRequireExplicitJsonPartsAndSentinelPresence(): void
     {
+        $this->config->autoEnableSymfonyCompatibility = false;
         $this->config->specFile = 'multipart-nullable-json-scalars.yaml';
         $fixtures = dirname(__DIR__) . '/Fixtures';
         foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
@@ -549,7 +557,7 @@ final class PreflightValidationTest extends TestCase
             self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
         }
 
-        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+        $spec = (new YamlParser())->parsePlainArray(
             (string) file_get_contents($fixtures . '/multipart-nullable-json-scalars.yaml'),
         );
         $this->config->specFile = 'spec.json';
@@ -559,7 +567,6 @@ final class PreflightValidationTest extends TestCase
         foreach ([
             ['encoding' => [], 'property' => ['type' => ['string', 'null']]],
             ['encoding' => ['contentType' => 'text/plain'], 'property' => ['type' => ['string', 'null']]],
-            ['encoding' => ['contentType' => 'application/json'], 'property' => ['type' => ['string', 'null'], 'enum' => ['a', null]]],
             ['encoding' => ['contentType' => 'application/json'], 'property' => ['type' => 'string']],
             ['encoding' => ['contentType' => 'application/json; charset=utf-8'], 'property' => ['type' => 'string']],
             ['encoding' => ['contentType' => 'application/problem+json'], 'property' => ['type' => 'string']],
@@ -592,8 +599,86 @@ final class PreflightValidationTest extends TestCase
         }
     }
 
+    public function testNullableMultipartJsonEnumRequiresRequestValidation(): void
+    {
+        $this->config->autoEnableSymfonyCompatibility = false;
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-nullable-json-enum.yaml';
+        $this->config->apiNamespace = 'Generated\\Api';
+        $this->config->apiOutputDir = 'Api';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $setting = $target === GenerationTarget::Client ? 'validateClientRequest' : 'validateServerRequest';
+            $this->config->$setting = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = true;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+        }
+
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/multipart-nullable-json-enum.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        foreach ([['url'], [null], ['url', null, 1]] as $values) {
+            $spec['components']['schemas']['ImageRequest']['properties']['response_format']['enum'] = $values;
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+    }
+
+    public function testAssumedNullableMultipartJsonRequiresOptInAndRespectsDeclaredEncoding(): void
+    {
+        $this->config->autoEnableSymfonyCompatibility = false;
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-assumed-json-enum.yaml';
+        $this->config->enumUnknownDefault = EnumUnknownDefault::Throw;
+        $this->config->apiNamespace = 'Generated\\Api';
+        $this->config->apiOutputDir = 'Api';
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $this->config->validateClientRequest = true;
+        $this->config->validateServerRequest = true;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $this->config->assumeJsonMultipartNullableScalars = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->assumeJsonMultipartNullableScalars = true;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->enumUnknownDefault = EnumUnknownDefault::Null;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->enumUnknownDefault = EnumUnknownDefault::Throw;
+            $this->config->propertyPresenceMode = PropertyPresenceMode::Null;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $setting = $target === GenerationTarget::Client ? 'validateClientRequest' : 'validateServerRequest';
+            $this->config->$setting = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = true;
+        }
+
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/multipart-assumed-json-enum.yaml'),
+        );
+        $spec['paths']['/images']['post']['requestBody']['content']['multipart/form-data']['encoding'] = [
+            'response_format' => ['contentType' => 'text/plain'],
+        ];
+        $this->config->specFile = 'spec.json';
+        $this->writeSpec($spec);
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        }
+        unset($spec['paths']['/images']['post']['requestBody']['content']['multipart/form-data']['encoding']);
+        $spec['components']['schemas']['ImageRequest']['properties']['output_format']['anyOf'][0]['minLength'] = 1;
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
     public function testOpenApi30NullableMultipartJsonScalarRequiresExplicitNullableType(): void
     {
+        $this->config->autoEnableSymfonyCompatibility = false;
         $fixtures = dirname(__DIR__) . '/Fixtures';
         $this->config->specFile = 'multipart-nullable-json-scalars-30.yaml';
         $this->config->validationStrategy = ValidationStrategy::NativeMethod;
@@ -704,7 +789,15 @@ final class PreflightValidationTest extends TestCase
             $this->writeSpec($spec);
             foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
                 $this->config->generationTarget = $target;
-                self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'), $case);
+                $diagnostics = array_column($this->service->validate($this->config, $this->directory)->all(), 'code');
+                if ($case === 'unsupported-multipart'
+                    && $target === GenerationTarget::Client
+                    && $this->config->httpClient === HttpClientAdapter::SymfonyHttpClient
+                ) {
+                    self::assertNotContains('representation.request', $diagnostics, $case);
+                } else {
+                    self::assertContains('representation.request', $diagnostics, $case);
+                }
             }
             unset($content);
         }
@@ -714,6 +807,169 @@ final class PreflightValidationTest extends TestCase
             self::assertTrue($this->service->validate($this->config, $fixtures)->hasErrors());
             $this->config->$setting = true;
         }
+    }
+
+    public function testImageReferenceSelectionSupportsAllClientsWithValidatedMultipartOptions(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-image-reference-selection.yaml';
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $this->config->httpClient = HttpClientAdapter::SymfonyHttpClient;
+        $this->config->symfonyRawMultipart = true;
+        $this->config->assumeBracketedMultipartObjects = true;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->enumUnknownDefault = EnumUnknownDefault::Throw;
+        $this->config->validateClientRequest = true;
+        $this->config->validateServerRequest = true;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $setting = $target === GenerationTarget::Client ? 'validateClientRequest' : 'validateServerRequest';
+            $this->config->$setting = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = true;
+            foreach (['raw', 'presence', 'validation', 'enum', 'object-opt-in'] as $setting) {
+                $config = clone $this->config;
+                if ($setting === 'raw') {
+                    $config->symfonyRawMultipart = false;
+                } elseif ($setting === 'presence') {
+                    $config->propertyPresenceMode = PropertyPresenceMode::Null;
+                } elseif ($setting === 'validation') {
+                    $config->validationStrategy = ValidationStrategy::None;
+                } elseif ($setting === 'enum') {
+                    $config->enumUnknownDefault = EnumUnknownDefault::Null;
+                } elseif ($setting === 'object-opt-in') {
+                    $config->assumeBracketedMultipartObjects = false;
+                } elseif ($target === GenerationTarget::Server) {
+                    $config->frameworkTarget = FrameworkTarget::Laravel;
+                }
+                self::assertContains('representation.request', array_column($this->service->validate($config, $fixtures)->all(), 'code'), $setting);
+            }
+            if ($target === GenerationTarget::Client) {
+                foreach ([HttpClientAdapter::Guzzle, HttpClientAdapter::Psr18] as $adapter) {
+                    $config = clone $this->config;
+                    $config->httpClient = $adapter;
+                    self::assertNotContains(
+                        'representation.request',
+                        array_column($this->service->validate($config, $fixtures)->all(), 'code'),
+                        $adapter->value,
+                    );
+                }
+            }
+        }
+        $original = (new YamlParser())->parsePlainArray((string) file_get_contents($fixtures . '/multipart-image-reference-selection.yaml'));
+        $this->config->specFile = 'spec.json';
+        foreach (['missing-not', 'extra-assertion', 'different-required', 'unknown-field', 'unsupported-union', 'union-assertion', 'unsupported-oneof', 'svg-extra', 'svg-required', 'svg-encoding', 'svg-unsafe'] as $case) {
+            $spec = $original;
+            $reference = &$spec['components']['schemas']['ImageReference'];
+            if ($case === 'missing-not') {
+                unset($reference['not']);
+            } elseif ($case === 'extra-assertion') {
+                $reference['anyOf'][0]['minProperties'] = 1;
+            } elseif ($case === 'different-required') {
+                $reference['not']['required'] = ['image_url', 'other'];
+            } elseif ($case === 'unknown-field') {
+                $reference['anyOf'][0]['required'] = ['other'];
+            } elseif ($case === 'unsupported-union') {
+                $spec['components']['schemas']['ImageEditJson']['properties']['size']['anyOf'][] = ['type' => 'integer'];
+            } elseif ($case === 'union-assertion') {
+                $spec['components']['schemas']['ImageEditJson']['properties']['count']['not'] = ['const' => 3];
+            } elseif ($case === 'unsupported-oneof') {
+                $spec['components']['schemas']['SvgReasoning']['properties']['effort']['oneOf'][] = ['type' => 'string'];
+            } elseif ($case === 'svg-extra') {
+                $spec['components']['schemas']['SvgParam']['properties']['extra'] = ['type' => 'string'];
+            } elseif ($case === 'svg-required') {
+                $spec['components']['schemas']['SvgParam']['required'] = ['model'];
+            } elseif ($case === 'svg-encoding') {
+                $content = &$spec['paths']['/edits']['post']['requestBody']['content']['multipart/form-data'];
+                $content['encoding'] = ['svg' => ['contentType' => 'application/json']];
+                unset($content);
+            } else {
+                $spec['components']['schemas']['ImageEditUpload']['properties']['unsafe-name'] = ['type' => 'string'];
+            }
+            $this->writeSpec($spec);
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'), $case);
+            unset($reference);
+        }
+        $onlySvg = $original;
+        unset($onlySvg['paths']['/edits']['post']['requestBody']['content']['application/json']);
+        $onlySvg['components']['schemas']['ImageEditUpload']['properties']['image'] = ['type' => 'string', 'format' => 'binary'];
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->writeSpec($onlySvg);
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $onlySvg['components']['schemas']['ImageEditUpload']['properties']['unsafe-name'] = ['type' => 'string'];
+        $this->writeSpec($onlySvg);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testMultipartBinaryObjectChoiceIsSupportedByAllClients(): void
+    {
+        $this->config->specFile = 'multipart-binary-object-choice.yaml';
+        $this->config->generationTarget = GenerationTarget::Client;
+
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            $this->config->httpClient = $adapter;
+            $diagnostics = array_column(
+                $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(),
+                'code',
+            );
+            self::assertNotContains('representation.request', $diagnostics, $adapter->value);
+        }
+
+        $this->config->generationTarget = GenerationTarget::Server;
+        foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel] as $framework) {
+            $this->config->frameworkTarget = $framework;
+            $diagnostics = array_column(
+                $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(),
+                'code',
+            );
+            self::assertNotContains('representation.request', $diagnostics, $framework->value);
+        }
+    }
+
+    public function testMultipartAnyOfBinaryFileChoiceIsSupportedByAllClients(): void
+    {
+        $this->config->specFile = 'multipart-anyof-single-or-array-file.yaml';
+
+        foreach (GenerationTarget::cases() as $target) {
+            $this->config->generationTarget = $target;
+            foreach (HttpClientAdapter::cases() as $adapter) {
+                $this->config->httpClient = $adapter;
+                $diagnostics = array_column(
+                    $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(),
+                    'code',
+                );
+                if ($target === GenerationTarget::Client) {
+                    self::assertNotContains('representation.request', $diagnostics, $target->value . ':' . $adapter->value);
+                } else {
+                    self::assertContains('representation.request', $diagnostics, $target->value . ':' . $adapter->value);
+                }
+            }
+        }
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $this->config->symfonyRawMultipart = true;
+        self::assertNotContains('representation.request', array_column(
+            $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(),
+            'code',
+        ));
+        $this->config->frameworkTarget = FrameworkTarget::Laravel;
+        self::assertNotContains('representation.request', array_column(
+            $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(),
+            'code',
+        ));
+        $this->config->frameworkTarget = FrameworkTarget::Psr15;
+        $this->config->symfonyRawMultipart = false;
+        self::assertNotContains('representation.request', array_column(
+            $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(),
+            'code',
+        ));
+        $this->config->symfonyRawMultipartMaxBytes = 0;
+        self::assertContains('config.invalid', array_column(
+            $this->service->validate($this->config, dirname(__DIR__) . '/Fixtures')->all(),
+            'code',
+        ));
     }
 
     public function testDiscriminatedMultipartUnionCanBeSelectedBesideDistinctJsonModel(): void
@@ -749,7 +1005,7 @@ final class PreflightValidationTest extends TestCase
         );
         $this->config->specFile = 'spec.json';
         foreach (['optional', 'constrained-sdp', 'inline-multipart', 'unsupported-part', 'extra-media',
-            'composed-nullable', 'composed-assertion', 'composed-multiple', 'composed-nested', 'composed-non-json',
+            'composed-nullable', 'composed-assertion', 'composed-multiple', 'composed-non-json',
             'composed-alias', 'composed-inferred-object', 'composed-open-subclass', 'composed-readonly',
         ] as $case) {
             $spec = $original;
@@ -770,8 +1026,6 @@ final class PreflightValidationTest extends TestCase
                 $spec['components']['schemas']['Call']['properties']['composed']['minProperties'] = 1;
             } elseif ($case === 'composed-multiple') {
                 $spec['components']['schemas']['Call']['properties']['composed']['allOf'][] = ['type' => 'object'];
-            } elseif ($case === 'composed-nested') {
-                $spec['components']['schemas']['ComposedSession']['properties']['model'] = ['type' => 'object'];
             } elseif ($case === 'composed-alias') {
                 $spec['components']['schemas']['Alias'] = ['$ref' => '#/components/schemas/ComposedSession'];
                 $spec['components']['schemas']['Call']['properties']['composed']['allOf'][0]['$ref'] = '#/components/schemas/Alias';
@@ -795,6 +1049,7 @@ final class PreflightValidationTest extends TestCase
 
     public function testNullableMultipartJsonNumericBoundsRequireRequestValidation(): void
     {
+        $this->config->autoEnableSymfonyCompatibility = false;
         $fixtures = dirname(__DIR__) . '/Fixtures';
         $this->config->specFile = 'multipart-nullable-json-bounds.yaml';
         $this->config->validationStrategy = ValidationStrategy::NativeMethod;
@@ -829,6 +1084,7 @@ final class PreflightValidationTest extends TestCase
 
     public function testNullableMultipartJsonStringBoundsRequireRequestValidation(): void
     {
+        $this->config->autoEnableSymfonyCompatibility = false;
         $fixtures = dirname(__DIR__) . '/Fixtures';
         $this->config->specFile = 'multipart-nullable-json-string-bounds.yaml';
         $this->config->validationStrategy = ValidationStrategy::NativeMethod;
@@ -956,6 +1212,76 @@ final class PreflightValidationTest extends TestCase
         }
     }
 
+    public function testNullableMultipartStringObjectUnionRequiresMatchingOptIn(): void
+    {
+        $this->config->autoEnableSymfonyCompatibility = false;
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        $this->config->specFile = 'multipart-repeated-scalars.yaml';
+        $this->config->apiNamespace = 'Generated\\Api';
+        $this->config->apiOutputDir = 'Api';
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $this->config->httpClient = HttpClientAdapter::SymfonyHttpClient;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $this->config->validationStrategy = ValidationStrategy::NativeMethod;
+        $this->config->validateClientRequest = true;
+        $this->config->validateServerRequest = true;
+        $this->config->symfonyRawMultipart = true;
+        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
+            $this->config->generationTarget = $target;
+            $this->config->assumeJsonMultipartNullableUnions = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->assumeJsonMultipartNullableUnions = true;
+            self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $setting = $target === GenerationTarget::Client ? 'validateClientRequest' : 'validateServerRequest';
+            $this->config->$setting = false;
+            self::assertContains('representation.request', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $this->config->$setting = true;
+        }
+        $spec = (new \MaxBeckers\YamlParser\YamlParser())->parsePlainArray(
+            (string) file_get_contents($fixtures . '/multipart-repeated-scalars.yaml'),
+        );
+        $this->config->specFile = 'spec.json';
+        $spec['paths']['/transcriptions']['post']['requestBody']['content']['multipart/form-data']['encoding'] = [
+            'chunking_strategy' => ['contentType' => 'text/plain'],
+        ];
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($spec['paths']['/transcriptions']['post']['requestBody']['content']['multipart/form-data']['encoding']);
+        $spec['components']['schemas']['VadConfig']['additionalProperties'] = true;
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
+    public function testSymfonyRawMultipartScalarArraysRequireOptInAndSafeNames(): void
+    {
+        $spec = $this->spec();
+        $spec['paths']['/pets']['get']['requestBody'] = [
+            'content' => ['multipart/form-data' => [
+                'schema' => ['type' => 'object', 'properties' => [
+                    'values' => ['type' => 'array', 'default' => ['x'], 'items' => ['type' => 'string']],
+                ]],
+            ]],
+        ];
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->symfonyRawMultipart = true;
+        self::assertNotContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Null;
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        $properties = &$spec['paths']['/pets']['get']['requestBody']['content']['multipart/form-data']['schema']['properties'];
+        $properties['unsafe-name'] = ['type' => 'string'];
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        unset($properties['unsafe-name']);
+        $properties['values']['items']['nullable'] = true;
+        $this->writeSpec($spec);
+        self::assertContains('representation.request', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+    }
+
     public function testRequestMediaAlternativesAndUnsupportedMultipartEncodingAreBlocking(): void
     {
         $spec = $this->spec();
@@ -1046,6 +1372,119 @@ final class PreflightValidationTest extends TestCase
         self::assertStringContainsString('streaming response API', $messages);
         self::assertStringContainsString('serialize response bodies as JSON', $messages);
         self::assertNotContains('/paths/~1raw/get/responses/200/content/text~1plain', array_column($responseDiagnostics, 'pointer'));
+    }
+
+    public function testSseIsSupportedByAllTypedClients(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->httpClient = HttpClientAdapter::SymfonyHttpClient;
+        $this->config->typedResponses = true;
+        $spec = $this->spec();
+        $spec['paths']['/events'] = [
+            'get' => [
+                'responses' => [
+                    '200' => [
+                        'description' => 'Event stream',
+                        'content' => ['text/event-stream' => ['schema' => ['type' => 'string']]],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertNotContains(
+            '/paths/~1events/get/responses/200/content/text~1event-stream',
+            array_column($diagnostics->all(), 'pointer'),
+        );
+
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            $this->config->httpClient = $adapter;
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+            self::assertNotContains(
+                '/paths/~1events/get/responses/200/content/text~1event-stream',
+                array_column($diagnostics->all(), 'pointer'),
+                $adapter->value,
+            );
+        }
+
+        $this->config->httpClient = HttpClientAdapter::SymfonyHttpClient;
+        $this->config->typedResponses = false;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains(
+            '/paths/~1events/get/responses/200/content/text~1event-stream',
+            array_column($diagnostics->all(), 'pointer'),
+        );
+    }
+
+    public function testSseServerIsSupportedWithTypedFrameworkResponses(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Server;
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $this->config->typedResponses = true;
+        $spec = $this->spec();
+        $spec['paths']['/events'] = [
+            'get' => [
+                'responses' => [
+                    '200' => [
+                        'description' => 'Event stream',
+                        'content' => ['text/event-stream' => ['schema' => ['type' => 'string']]],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertNotContains(
+            '/paths/~1events/get/responses/200/content/text~1event-stream',
+            array_column($diagnostics->all(), 'pointer'),
+        );
+
+        $spec['paths']['/events']['get']['responses']['200']['content']['application/json'] = [
+            'schema' => ['$ref' => '#/components/schemas/ComposedPet'],
+        ];
+        $spec['components']['schemas']['ComposedPet'] = [
+            'allOf' => [
+                ['$ref' => '#/components/schemas/Pet'],
+                [
+                    'type' => 'object',
+                    'properties' => ['cursor' => ['type' => 'string']],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertNotContains(
+            '/paths/~1events/get/responses/200/content/text~1event-stream',
+            array_column($diagnostics->all(), 'pointer'),
+        );
+
+        $this->config->generateToArray = false;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains(
+            '/paths/~1events/get/responses/200/content/text~1event-stream',
+            array_column($diagnostics->all(), 'pointer'),
+        );
+        $this->config->generateToArray = true;
+
+        foreach ([FrameworkTarget::Laravel, FrameworkTarget::Psr15] as $framework) {
+            $this->config->frameworkTarget = $framework;
+            $diagnostics = $this->service->validate($this->config, $this->directory);
+            self::assertNotContains(
+                '/paths/~1events/get/responses/200/content/text~1event-stream',
+                array_column($diagnostics->all(), 'pointer'),
+                $framework->value,
+            );
+        }
+
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $this->config->typedResponses = false;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertContains(
+            '/paths/~1events/get/responses/200/content/text~1event-stream',
+            array_column($diagnostics->all(), 'pointer'),
+        );
     }
 
     public function testClientModelAndRawSuccessAlternativesAreSupportedButServerAlternativesRemainUnsupported(): void
@@ -1197,14 +1636,17 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
     }
 
-    public function testCustomJsonMediaAlternativesRequireExplicitMapping(): void
+    public function testObjectSuffixedVendorMediaAlternativesAreInferredWhenEnabled(): void
     {
         $fixtures = dirname(__DIR__) . '/Fixtures';
         $this->config->specFile = 'custom-json-media-alternatives.yaml';
+        $this->config->autoEnableSymfonyCompatibility = true;
         foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
             $this->config->generationTarget = $target;
             $this->config->typedResponses = true;
-            self::assertContains('representation.response', array_column($this->service->validate($this->config, $fixtures)->all(), 'code'));
+            $diagnostics = $this->service->validate($this->config, $fixtures);
+            self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+            self::assertSame([], $diagnostics->all());
         }
         $this->config->jsonResponseMediaTypes = ['Application/Vnd.Example.Object'];
         $this->config->generationTarget = GenerationTarget::Client;
@@ -1223,9 +1665,15 @@ final class PreflightValidationTest extends TestCase
         $spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.other.object']
             = $spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.example.object'];
         unset($spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.example.object']);
+        $this->config->jsonResponseMediaTypes = [];
         $this->config->specFile = 'spec.json';
         $this->writeSpec($spec);
         $this->config->generationTarget = GenerationTarget::Client;
+        self::assertNotContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.other.custom']
+            = $spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.other.object'];
+        unset($spec['paths']['/content']['get']['responses']['200']['content']['application/vnd.other.object']);
+        $this->writeSpec($spec);
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
         $this->config->generationTarget = GenerationTarget::Server;
         $this->config->typedResponses = true;
@@ -1281,11 +1729,16 @@ final class PreflightValidationTest extends TestCase
         $original = $spec;
         $spec['paths']['/document']['get']['responses']['201']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
         $this->config->specFile = 'spec.json';
+        $this->config->httpClient = HttpClientAdapter::Guzzle;
         $this->writeSpec($spec);
         foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
             $this->config->generationTarget = $target;
             $messages = implode("\n", array_map('strval', $this->service->validate($this->config, $this->directory)->all()));
-            self::assertStringContainsString('streaming', $messages);
+            if ($target === GenerationTarget::Client) {
+                self::assertStringNotContainsString('streaming', $messages);
+            } else {
+                self::assertStringContainsString('streaming', $messages);
+            }
         }
         $this->config->generationTarget = GenerationTarget::Server;
         $spec = $original;
@@ -1352,7 +1805,7 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
     }
 
-    public function testRawAudioAlternativesRequireTypedServersAndExcludeStreaming(): void
+    public function testRawAudioAlternativesRequireTypedServersAndSupportSymfonyStreaming(): void
     {
         $fixtures = dirname(__DIR__) . '/Fixtures';
         $this->config->specFile = 'openai-audio-raw-responses.yaml';
@@ -1373,6 +1826,10 @@ final class PreflightValidationTest extends TestCase
         $spec['paths']['/speech']['post']['responses']['200']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
         $this->writeSpec($spec);
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
+        $this->config->frameworkTarget = FrameworkTarget::Symfony;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->frameworkTarget = FrameworkTarget::None;
         $spec = $original;
         $spec['paths']['/speech']['post']['responses']['200']['content']['audio/wav']['schema']['minLength'] = 1;
         $this->writeSpec($spec);
@@ -1445,7 +1902,7 @@ final class PreflightValidationTest extends TestCase
         self::assertContains('representation.response', array_column($this->service->validate($this->config, $this->directory)->all(), 'code'));
     }
 
-    public function testInlineJsonUnionAlternativesAreRestrictedAndStreamingRemainsUnsupported(): void
+    public function testInlineJsonUnionAlternativesRemainRestrictedAndClientStreamingIsSupported(): void
     {
         $fixtures = dirname(__DIR__) . '/Fixtures';
         $this->config->specFile = 'openai-inline-audio-text-success.yaml';
@@ -1463,13 +1920,15 @@ final class PreflightValidationTest extends TestCase
         $original = $spec;
         $spec['paths']['/transcriptions']['post']['responses']['200']['content']['text/event-stream'] = ['schema' => ['type' => 'string']];
         $this->writeSpec($spec);
-        foreach ([GenerationTarget::Client, GenerationTarget::Server] as $target) {
-            $this->config->generationTarget = $target;
-            $diagnostics = $this->service->validate($this->config, $this->directory);
-            $messages = implode("\n", array_map('strval', $diagnostics->all()));
-            self::assertStringContainsString('text~1event-stream', $messages);
-            self::assertStringContainsString('streaming', $messages);
-        }
+        $this->config->httpClient = HttpClientAdapter::Guzzle;
+        $this->config->generationTarget = GenerationTarget::Client;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        $this->config->generationTarget = GenerationTarget::Server;
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+        $messages = implode("\n", array_map('strval', $diagnostics->all()));
+        self::assertStringContainsString('text~1event-stream', $messages);
+        self::assertStringContainsString('streaming', $messages);
         foreach ([
             ['type' => ['object', 'null']],
             ['minProperties' => 1],
@@ -1732,6 +2191,161 @@ final class PreflightValidationTest extends TestCase
         $this->config->typedResponses = true;
         $diagnostics = $this->service->validate($this->config, $this->directory);
         self::assertNotContains('representation.response', array_column($diagnostics->all(), 'code'));
+    }
+
+    public function testSymfonyAutomaticallyEnablesMultipartAndStreamingCompatibility(): void
+    {
+        $this->config->generationTarget = GenerationTarget::Client;
+        $this->config->httpClient = HttpClientAdapter::SymfonyHttpClient;
+        self::assertFalse($this->config->autoEnableSymfonyCompatibility);
+        self::assertFalse($this->config->allowNullableObjectIntersection);
+        $this->config->autoEnableSymfonyCompatibility = true;
+        $this->config->strictSpecValidation = true;
+        $spec = $this->spec();
+        $spec['components']['schemas']['Upload'] = [
+            'type' => 'object',
+            'properties' => [
+                'file' => ['type' => 'string', 'format' => 'binary'],
+                'label' => ['type' => ['string', 'null']],
+            ],
+            'required' => ['file'],
+        ];
+        $spec['paths']['/upload']['post'] = [
+            'requestBody' => [
+                'required' => true,
+                'content' => [
+                    'multipart/form-data' => ['schema' => ['$ref' => '#/components/schemas/Upload']],
+                ],
+            ],
+            'responses' => [
+                '200' => [
+                    'description' => 'JSON or event stream',
+                    'content' => [
+                        'application/json' => ['schema' => ['type' => 'object']],
+                        'text/event-stream' => ['schema' => ['type' => 'string']],
+                    ],
+                ],
+            ],
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors(), implode("\n", array_map('strval', $diagnostics->all())));
+        self::assertTrue($this->config->typedResponses);
+        self::assertSame(PropertyPresenceMode::Sentinel, $this->config->propertyPresenceMode);
+        self::assertSame(ValidationStrategy::NativeMethod, $this->config->validationStrategy);
+        self::assertTrue($this->config->assumeJsonMultipartNullableScalars);
+        self::assertTrue($this->config->symfonyRawMultipart);
+        self::assertSame([], $diagnostics->all());
+    }
+
+    public function testClientCompatibilityIsOptInForEveryAdapterAndDoesNotAffectServers(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            $config = new GeneratorConfig();
+            $config->specFile = 'multipart-assumed-json-enum.yaml';
+            $config->generationTarget = GenerationTarget::Client;
+            $config->httpClient = $adapter;
+            self::assertFalse($config->autoEnableClientCompatibility);
+            self::assertTrue($this->service->validate($config, $fixtures)->hasErrors());
+
+            if ($adapter !== HttpClientAdapter::SymfonyHttpClient) {
+                $config->autoEnableSymfonyCompatibility = true;
+                self::assertTrue($this->service->validate($config, $fixtures)->hasErrors());
+                self::assertFalse($config->assumeJsonMultipartNullableScalars);
+                $config->autoEnableSymfonyCompatibility = false;
+            }
+            $config->autoEnableClientCompatibility = true;
+            $diagnostics = $this->service->validate($config, $fixtures);
+            self::assertSame([], $diagnostics->all(), $adapter->value);
+            self::assertSame(PropertyPresenceMode::Sentinel, $config->propertyPresenceMode);
+            self::assertSame(ValidationStrategy::NativeMethod, $config->validationStrategy);
+            self::assertTrue($config->assumeJsonMultipartNullableScalars);
+            self::assertTrue($config->validateClientRequest);
+            self::assertTrue($config->validateClientResponse);
+
+            $responseConfig = new GeneratorConfig();
+            $responseConfig->specFile = 'custom-json-media-alternatives.yaml';
+            $responseConfig->generationTarget = GenerationTarget::Client;
+            $responseConfig->httpClient = $adapter;
+            $responseConfig->autoEnableClientCompatibility = true;
+            $diagnostics = $this->service->validate($responseConfig, $fixtures);
+            self::assertSame([], $diagnostics->all(), $adapter->value);
+            self::assertTrue($responseConfig->typedResponses);
+            self::assertContains('application/vnd.example.object', $responseConfig->jsonResponseMediaTypes);
+        }
+
+        $server = new GeneratorConfig();
+        $server->specFile = 'custom-json-media-alternatives.yaml';
+        $server->generationTarget = GenerationTarget::Server;
+        $server->frameworkTarget = FrameworkTarget::Symfony;
+        $server->strictSpecValidation = true;
+        $withoutOptIn = $this->service->validate($server, $fixtures);
+        $server->autoEnableClientCompatibility = true;
+        $withOptIn = $this->service->validate($server, $fixtures);
+        self::assertEquals($withoutOptIn->all(), $withOptIn->all());
+        self::assertFalse($server->typedResponses);
+        self::assertSame([], $server->jsonResponseMediaTypes);
+    }
+
+    public function testServerCompatibilityIsOptInForEveryAdapterAndDoesNotAffectClients(): void
+    {
+        $fixtures = dirname(__DIR__) . '/Fixtures';
+        foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel, FrameworkTarget::Psr15] as $framework) {
+            $config = new GeneratorConfig();
+            $config->specFile = 'multipart-assumed-json-enum.yaml';
+            $config->generationTarget = GenerationTarget::Server;
+            $config->frameworkTarget = $framework;
+            $config->strictSpecValidation = true;
+            self::assertFalse($config->autoEnableServerCompatibility);
+            self::assertTrue($this->service->validate($config, $fixtures)->hasErrors());
+            if ($framework !== FrameworkTarget::Symfony) {
+                $config->autoEnableSymfonyCompatibility = true;
+                self::assertTrue($this->service->validate($config, $fixtures)->hasErrors());
+                self::assertFalse($config->assumeJsonMultipartNullableScalars);
+                $config->autoEnableSymfonyCompatibility = false;
+            }
+            $config->autoEnableServerCompatibility = true;
+            $diagnostics = $this->service->validate($config, $fixtures);
+            self::assertSame([], $diagnostics->all(), $framework->value);
+            self::assertSame(PropertyPresenceMode::Sentinel, $config->propertyPresenceMode);
+            self::assertSame(ValidationStrategy::NativeMethod, $config->validationStrategy);
+            self::assertTrue($config->assumeJsonMultipartNullableScalars);
+            self::assertTrue($config->validateServerRequest);
+            self::assertTrue($config->validateServerResponse);
+            self::assertSame($framework !== FrameworkTarget::Psr15, $config->symfonyRawMultipart);
+
+            $responseConfig = new GeneratorConfig();
+            $responseConfig->specFile = 'custom-json-media-alternatives.yaml';
+            $responseConfig->generationTarget = GenerationTarget::Server;
+            $responseConfig->frameworkTarget = $framework;
+            $responseConfig->autoEnableServerCompatibility = true;
+            $diagnostics = $this->service->validate($responseConfig, $fixtures);
+            self::assertSame([], $diagnostics->all(), $framework->value);
+            self::assertTrue($responseConfig->typedResponses);
+            self::assertContains('application/vnd.example.object', $responseConfig->jsonResponseMediaTypes);
+        }
+
+        $client = new GeneratorConfig();
+        $client->specFile = 'multipart-assumed-json-enum.yaml';
+        $client->generationTarget = GenerationTarget::Client;
+        $withoutOptIn = $this->service->validate($client, $fixtures);
+        $client->autoEnableServerCompatibility = true;
+        $withOptIn = $this->service->validate($client, $fixtures);
+        self::assertEquals($withoutOptIn->all(), $withOptIn->all());
+        self::assertFalse($client->assumeJsonMultipartNullableScalars);
+        self::assertFalse($client->typedResponses);
+
+        $contracts = new GeneratorConfig();
+        $contracts->specFile = 'multipart-assumed-json-enum.yaml';
+        $contracts->generationTarget = GenerationTarget::Server;
+        $contracts->frameworkTarget = FrameworkTarget::None;
+        $contracts->autoEnableServerCompatibility = true;
+        $this->service->validate($contracts, $fixtures);
+        self::assertFalse($contracts->assumeJsonMultipartNullableScalars);
+        self::assertSame(ValidationStrategy::None, $contracts->validationStrategy);
     }
 
     public function testWildcardBinaryServerResponsesRequireTypedResponsesAndUnconstrainedSchema(): void
@@ -2027,14 +2641,12 @@ final class PreflightValidationTest extends TestCase
             static fn (Diagnostic $diagnostic): bool => $diagnostic->pointer === '/components/schemas/Pet/properties/archived_by',
         ));
         self::assertNotContains('schema.intersection-unsatisfiable', array_column($matching, 'code'));
-        self::assertContains('schema.nullable-object-compatibility', array_column($matching, 'code'));
-        self::assertSame('warning', $matching[0]->severity);
+        self::assertSame([], $matching);
 
         $spec['components']['schemas']['Pet']['properties']['archived_by']['not'] = ['type' => 'null'];
         $this->writeSpec($spec);
         $diagnostics = $this->service->validate($this->config, $this->directory);
         self::assertContains('schema.intersection-unsatisfiable', array_column($diagnostics->all(), 'code'));
-        self::assertNotContains('schema.nullable-object-compatibility', array_column($diagnostics->all(), 'code'));
         unset($spec['components']['schemas']['Pet']['properties']['archived_by']['not']);
         $this->config->allowNullableObjectIntersection = false;
         $spec['components']['schemas']['Pet']['properties']['archived_by']['type'] = ['object', 'null'];
@@ -2582,7 +3194,7 @@ final class PreflightValidationTest extends TestCase
 
     public function testUnknownDynamicConfigOptionsAreDiagnosed(): void
     {
-        $config = new #[\AllowDynamicProperties] class () extends GeneratorConfig {
+        $config = new #[AllowDynamicProperties] class () extends GeneratorConfig {
         };
         // @phpstan-ignore-next-line Deliberately misspell an option to exercise typo diagnostics.
         $config->generteFromArray = false;
@@ -2848,7 +3460,7 @@ final class PreflightValidationTest extends TestCase
 
     private function removeDirectory(string $directory): void
     {
-        foreach (new \FilesystemIterator($directory) as $entry) {
+        foreach (new FilesystemIterator($directory) as $entry) {
             if ($entry->isDir()) {
                 $this->removeDirectory($entry->getPathname());
             } else {

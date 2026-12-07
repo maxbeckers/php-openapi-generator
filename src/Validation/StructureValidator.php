@@ -39,7 +39,7 @@ final class StructureValidator
             [$origin, $originalPointer] = $source !== null ? $source($pointer) : [$document, $pointer];
             $diagnostics->add(new Diagnostic(
                 'feature.boolean-schema',
-                'error',
+                Diagnostic::ERROR,
                 $originalPointer,
                 'Boolean JSON Schemas are valid in OpenAPI 3.1 but are not supported by this loader.',
                 'Use a supported object-form schema.',
@@ -77,7 +77,7 @@ final class StructureValidator
                     [$origin, $originalPointer] = $source !== null ? $source($pointer . '/' . $field) : [$document, $pointer . '/' . $field];
                     $diagnostics->add(new Diagnostic(
                         'feature.openapi32',
-                        'error',
+                        Diagnostic::ERROR,
                         $originalPointer,
                         'OpenAPI 3.2 ' . $field . ' is not supported.',
                         'Remove this feature or use a supported representation.',
@@ -89,7 +89,7 @@ final class StructureValidator
                 [$origin, $originalPointer] = $source !== null ? $source($pointer . '/in') : [$document, $pointer . '/in'];
                 $diagnostics->add(new Diagnostic(
                     'feature.openapi32',
-                    'error',
+                    Diagnostic::ERROR,
                     $originalPointer,
                     'OpenAPI 3.2 querystring parameters are not supported.',
                     'Use supported individual query parameters.',
@@ -105,7 +105,7 @@ final class StructureValidator
                     [$origin, $originalPointer] = $source !== null ? $source($pointer) : [$document, $pointer];
                     $diagnostics->add(new Diagnostic(
                         'feature.openapi32',
-                        'error',
+                        Diagnostic::ERROR,
                         $originalPointer,
                         'OpenAPI 3.2 sequential media types are not supported.',
                         'Use a supported non-sequential representation.',
@@ -321,6 +321,6 @@ final class StructureValidator
     private function error(DiagnosticBag $diagnostics, string $pointer, string $message, ?string $document, ?callable $source): void
     {
         [$document, $pointer] = $source !== null ? $source($pointer) : [$document, $pointer];
-        $diagnostics->add(new Diagnostic('structure.type', 'error', $pointer, $message, 'Correct the field type in the specification.', $document));
+        $diagnostics->add(new Diagnostic('structure.type', Diagnostic::ERROR, $pointer, $message, 'Correct the field type in the specification.', $document));
     }
 }

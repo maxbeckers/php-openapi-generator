@@ -29,6 +29,28 @@ abstract class CatalogApiController implements CatalogApiInterface
         return $item;
     }
 
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
+
     private function validateLaravelResponsePayload(mixed $value): void
     {
         if (is_array($value)) {
@@ -69,8 +91,9 @@ abstract class CatalogApiController implements CatalogApiInterface
         $result = $this->listCatalogItems(
         );
         $this->validateLaravelResponsePayload($result);
+        $jsonContentTypes = [200 => 'application/json'];
 
-        return new \Illuminate\Http\JsonResponse(array_map(self::serializeResponseItem(...), $result), 200);
+        return new \Illuminate\Http\JsonResponse(array_map(self::serializeResponseItem(...), $result), 200, self::jsonContentTypeHeaders($jsonContentTypes, 200));
     }
 
     /**

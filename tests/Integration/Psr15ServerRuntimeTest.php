@@ -15,12 +15,17 @@ use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Closure;
+use InvalidArgumentException;
+use RuntimeException;
+use UnexpectedValueException;
+use UnitEnum;
 
 final class Psr15ServerRuntimeTest extends TestCase
 {
     use GeneratedCodeTestSupport;
 
-    private ?\Closure $autoloader = null;
+    private ?Closure $autoloader = null;
     private string $namespace;
 
     public static function multipartObjectValidationStrategies(): iterable
@@ -93,6 +98,67 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(204, $router->handle(new ServerRequest('GET', '/repos/some%20org/contents/dir/a%20b/%C3%BC%23%25.txt'))->getStatusCode());
         self::assertSame(204, $router->handle(new ServerRequest('GET', '/artifacts/sha256%3Aabc/part/metadata/storage-records'))->getStatusCode());
         self::assertSame(204, $router->handle(new ServerRequest('GET', '/plain/a%2Fb'))->getStatusCode());
+    }
+
+    public function testRoutesWithIndistinguishableTemplatesUseTheirDistinctHttpMethods(): void
+    {
+        [$router, $api] = $this->router(
+            useNotFoundResponses: true,
+            fixture: 'psr15-disjoint-method-route-templates.yaml',
+            group: 'Attestations',
+        );
+        $api->expects(self::once())->method('deleteAttestationById')->with('acme', 42);
+        $api->expects(self::once())->method('listAttestationsByDigest')->with('acme', 'sha256:abc/part');
+
+        self::assertSame(204, $router->handle(new ServerRequest('DELETE', '/orgs/acme/attestations/42'))->getStatusCode());
+        self::assertSame(204, $router->handle(new ServerRequest('GET', '/orgs/acme/attestations/sha256:abc/part'))->getStatusCode());
+        $response = $router->handle(new ServerRequest('POST', '/orgs/acme/attestations/42'));
+        self::assertSame(405, $response->getStatusCode());
+        self::assertEqualsCanonicalizing(['DELETE', 'GET'], explode(', ', $response->getHeaderLine('Allow')));
+    }
+
+    public function testOptionalJsonBodiesDistinguishOmissionFromNull(): void
+    {
+        [$router, $api] = $this->router(fixture: 'optional-json-request-bodies.yaml', group: 'Bodies');
+        $api->expects(self::exactly(4))->method('optionalObject')->with(self::logicalOr(null, ['key' => 'value'], 42));
+        $api->expects(self::exactly(2))->method('optionalString')->with(self::logicalOr(null, 'value'));
+        $api->expects(self::exactly(2))->method('optionalNullable')->with(null);
+        $api->expects(self::exactly(3))->method('optionalAny')->with(self::logicalOr(null, 42));
+        $api->expects(self::exactly(2))->method('optionalList')->with(self::logicalOr(null, ['value']));
+        $api->expects(self::once())->method('integerList')->with([1, 2]);
+        $api->expects(self::once())->method('numberList')->with([1, 1.5]);
+        $api->expects(self::once())->method('booleanList')->with([true, false]);
+        foreach ([
+            ['/object', ''],
+            ['/object', '{"key":"value"}'],
+            ['/object', 'null'],
+            ['/object', '42'],
+            ['/string', ''],
+            ['/string', '"value"'],
+            ['/nullable', ''],
+            ['/nullable', 'null'],
+            ['/any', ''],
+            ['/any', '42'],
+            ['/any', 'null'],
+            ['/list', ''],
+            ['/list', '["value"]'],
+            ['/integers', '[1,2]'],
+            ['/numbers', '[1,1.5]'],
+            ['/booleans', '[true,false]'],
+        ] as [$path, $body]) {
+            $response = $router->handle(new ServerRequest('POST', $path, ['Content-Type' => 'application/json'], $body));
+            self::assertSame(204, $response->getStatusCode());
+        }
+        $response = $router->handle(new ServerRequest('POST', '/string', ['Content-Type' => 'application/json'], 'null'));
+        self::assertSame(400, $response->getStatusCode());
+        foreach (['null', '{}', '{"0":"value"}', '[42]'] as $body) {
+            $response = $router->handle(new ServerRequest('POST', '/list', ['Content-Type' => 'application/json'], $body));
+            self::assertSame(400, $response->getStatusCode(), $body);
+        }
+        foreach ([['/integers', ''], ['/integers', '[1.5]'], ['/numbers', '["1"]'], ['/booleans', '[0]']] as [$path, $body]) {
+            $response = $router->handle(new ServerRequest('POST', $path, ['Content-Type' => 'application/json'], $body));
+            self::assertSame(400, $response->getStatusCode(), $path . ': ' . $body);
+        }
     }
 
     public function testDeepObjectQueryParametersAreParsedAsObjects(): void
@@ -227,10 +293,10 @@ final class Psr15ServerRuntimeTest extends TestCase
         try {
             $invalidRouter->handle(new ServerRequest('GET', '/widgets/w1'));
             self::fail('Undocumented success statuses must be rejected.');
-        } catch (\UnexpectedValueException $exception) {
+        } catch (UnexpectedValueException $exception) {
             self::assertStringContainsString('202', $exception->getMessage());
         }
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $invalidRouter->handle(new ServerRequest('GET', '/widgets/w1'));
     }
 
@@ -311,7 +377,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(304, $response->getStatusCode());
         self::assertSame('', (string) $response->getBody());
         self::assertSame('"abc"', $response->getHeaderLine('ETag'));
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $router->handle($request);
     }
 
@@ -322,7 +388,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         $markdown->expects(self::once())->method('renderRaw')->willReturn(
             new $responseClass(200, '<p>Hello</p>', ['Content-Type' => 'application/json']),
         );
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('incompatible Content-Type');
         $router->handle(new ServerRequest('POST', '/markdown/raw', ['Content-Type' => 'text/plain'], 'Hello'));
     }
@@ -357,11 +423,14 @@ final class Psr15ServerRuntimeTest extends TestCase
     {
         [$router, $raw] = $this->router(fixture: 'wildcard-binary-response.yaml', group: 'Raw', typedResponses: true);
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
-        $raw->expects(self::exactly(4))->method('downloadFile')->willReturnOnConsecutiveCalls(
+        $raw->expects(self::exactly(7))->method('downloadFile')->willReturnOnConsecutiveCalls(
             new $responseClass(200, '{"raw":true}', ['Content-Type' => 'application/json']),
             new $responseClass(200, "\x00\xFF", ['Content-Type' => 'image/png']),
             new $responseClass(200, 'bytes'),
             new $responseClass(200, 'bytes', ['Content-Type' => '*/*']),
+            new $responseClass(200, 'bytes', ['Content-Type' => []]),
+            new $responseClass(200, 'bytes', ['Content-Type' => [1 => 'image/png']]),
+            new $responseClass(200, 'bytes', ['Content-Type' => [123]]),
         );
         $raw->expects(self::exactly(2))->method('downloadImage')->willReturnOnConsecutiveCalls(
             new $responseClass(200, 'image', ['Content-Type' => 'image/png']),
@@ -372,11 +441,11 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame('application/json', $response->getHeaderLine('Content-Type'));
         self::assertSame("\x00\xFF", (string) $router->handle(new ServerRequest('GET', '/file'))->getBody());
         self::assertSame('image', (string) $router->handle(new ServerRequest('GET', '/image'))->getBody());
-        foreach (['/file', '/file', '/image'] as $path) {
+        foreach (['/file', '/file', '/file', '/file', '/file', '/image'] as $path) {
             try {
                 $router->handle(new ServerRequest('GET', $path));
                 self::fail('Invalid wildcard response Content-Type was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertStringContainsString('Content-Type', $exception->getMessage());
             }
         }
@@ -400,7 +469,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame('', (string) $empty->getBody());
         self::assertSame('yes', $empty->getHeaderLine('X-Empty'));
 
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('incompatible Content-Type');
         $router->handle(new ServerRequest('GET', '/file'));
     }
@@ -424,7 +493,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         [$router, $raw] = $this->router(fixture: 'raw-server-responses.yaml', group: 'Raw', typedResponses: true);
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $raw->expects(self::once())->method('downloadFile')->willReturn(new $responseClass(200, 42));
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('Raw response body must be a string');
         $router->handle(new ServerRequest('GET', '/file'));
     }
@@ -513,7 +582,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         try {
             $router->handle(new ServerRequest('GET', '/error'));
             self::fail('Bodyless errors must reject a body.');
-        } catch (\UnexpectedValueException $exception) {
+        } catch (UnexpectedValueException $exception) {
             self::assertStringContainsString('without content', $exception->getMessage());
         }
         self::assertSame(204, $router->handle(new ServerRequest('GET', '/download'))->getStatusCode());
@@ -521,7 +590,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('GET', $path));
                 self::fail(sprintf('Incompatible response alternative was accepted for %s.', $path));
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -533,7 +602,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             self::assertSame($status, $response->getStatusCode());
             self::assertSame('{"message":"denied"}', (string) $response->getBody());
         }
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $router->handle(new ServerRequest('GET', '/commit'));
     }
 
@@ -578,7 +647,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('GET', '/reversed'));
                 self::fail('Accepted ' . $case . '.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -628,7 +697,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('GET', '/content'));
                 self::fail('The ' . $mediaTypeFailure . ' response media type was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -636,7 +705,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         try {
             $router->handle(new ServerRequest('GET', '/content'));
             self::fail('The typed server accepted a response union with an invalid branch.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertNotSame('', $exception->getMessage());
         }
     }
@@ -655,7 +724,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $unionClass::fromResponseArray($body);
                 self::fail('A response matching zero or multiple oneOf branches was accepted.');
-            } catch (\InvalidArgumentException $exception) {
+            } catch (InvalidArgumentException $exception) {
                 self::assertStringContainsString('oneOf', $exception->getMessage());
             }
         }
@@ -686,7 +755,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(400, $response->getStatusCode());
         self::assertSame('application/vnd.example.object', $response->getHeaderLine('Content-Type'));
         self::assertSame('{"message":"bad"}', (string) $response->getBody());
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $router->handle(new ServerRequest('GET', '/tree'));
     }
 
@@ -715,8 +784,29 @@ final class Psr15ServerRuntimeTest extends TestCase
 
         self::assertSame('application/vnd.example.object', $response->getHeaderLine('Content-Type'));
         self::assertSame('{"sha":"tree"}', (string) $response->getBody());
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $router->handle(new ServerRequest('GET', '/content'));
+    }
+
+    public function testServerCompatibilityInfersVendorJsonAndTypedResponses(): void
+    {
+        [$router, $api] = $this->router(
+            fixture: 'custom-json-media-alternatives.yaml',
+            group: 'Content',
+            autoEnableServerCompatibility: true,
+        );
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $treeClass = $this->namespace . '\\Model\\ContentTree';
+        $api->method('getContent')->willReturn(new $responseClass(
+            200,
+            $treeClass::fromArray(['sha' => 'tree']),
+            ['Content-Type' => 'application/vnd.example.object'],
+        ));
+
+        $response = $router->handle(new ServerRequest('GET', '/content'));
+
+        self::assertSame('application/vnd.example.object', $response->getHeaderLine('Content-Type'));
+        self::assertSame('{"sha":"tree"}', (string) $response->getBody());
     }
 
     public function testStructuredJsonSuffixPreservesDeclaredContentType(): void
@@ -768,17 +858,17 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('GET', '/records'));
                 self::fail('A response body must match its documented status.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertStringContainsString('response model', $exception->getMessage());
             }
         }
         try {
             $router->handle(new ServerRequest('GET', '/records'));
             self::fail('A JSON response must use its declared content type.');
-        } catch (\UnexpectedValueException $exception) {
+        } catch (UnexpectedValueException $exception) {
             self::assertStringContainsString('Content-Type', $exception->getMessage());
         }
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $router->handle(new ServerRequest('GET', '/records'));
     }
 
@@ -865,7 +955,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('GET', '/document'));
                 self::fail('An invalid response representation was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -880,7 +970,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             self::assertSame($type, $response->getHeaderLine('Content-Type'));
             self::assertSame($body, (string) $response->getBody());
         }
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $router->handle(new ServerRequest('GET', '/single'));
     }
 
@@ -921,11 +1011,11 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('GET', '/records'));
                 self::fail('An invalid response was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $router->handle(new ServerRequest('GET', '/records'));
     }
 
@@ -939,7 +1029,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             new $responseClass(200, $model::fromArray(['id' => 'INVALID'])),
         );
         self::assertSame('bytes', (string) $router->handle(new ServerRequest('GET', '/records'))->getBody());
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $router->handle(new ServerRequest('GET', '/records'));
     }
 
@@ -977,7 +1067,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('POST', '/speech'));
                 self::fail('Invalid audio response was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -1010,7 +1100,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame('text/plain', $response->getHeaderLine('Content-Type'));
         $response = $router->handle(new ServerRequest('POST', '/translations'));
         self::assertSame('{"text":"hello"}', (string) $response->getBody());
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $translationClass::fromArray(['text' => 'hello', 'duration' => 1.5]);
     }
 
@@ -1049,13 +1139,20 @@ final class Psr15ServerRuntimeTest extends TestCase
         $star = $this->namespace . '\\Model\\Star';
         $api->method('getErrorOnly')->willReturnOnConsecutiveCalls(
             new $responseClass(400, $star::fromArray(['name' => 'example']), ['Content-Type' => 'application/problem+json']),
+            new $responseClass(200, null),
             new $responseClass(400, 'not a model', ['Content-Type' => 'application/problem+json']),
         );
 
         $response = $router->handle(new ServerRequest('GET', '/error-only'));
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(['name' => 'example'], json_decode((string) $response->getBody(), true));
-        $this->expectException(\UnexpectedValueException::class);
+        try {
+            $router->handle(new ServerRequest('GET', '/error-only'));
+            self::fail('An undocumented success response must be rejected.');
+        } catch (UnexpectedValueException $exception) {
+            self::assertStringContainsString('Undocumented success status 200', $exception->getMessage());
+        }
+        $this->expectException(UnexpectedValueException::class);
         $router->handle(new ServerRequest('GET', '/error-only'));
     }
 
@@ -1065,7 +1162,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $commit = $this->namespace . '\\Model\\Commit';
         $api->method('getError')->willReturn(new $responseClass(400, $commit::fromArray(['id' => 'x']), ['Content-Type' => 'application/json']));
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $router->handle(new ServerRequest('GET', '/error'));
     }
 
@@ -1094,7 +1191,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle($request);
                 self::fail('Expected invalid error representation to be rejected.');
-            } catch (\UnexpectedValueException) {
+            } catch (UnexpectedValueException) {
                 self::assertTrue(true);
             }
         }
@@ -1110,7 +1207,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle(new ServerRequest('POST', '/translate'));
                 self::fail('Expected response validation to fail.');
-            } catch (\InvalidArgumentException) {
+            } catch (InvalidArgumentException) {
                 self::assertTrue(true);
             }
         }
@@ -1165,7 +1262,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             try {
                 $router->handle($request);
                 self::fail('Expected invalid error response to be rejected.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -1356,9 +1453,9 @@ final class Psr15ServerRuntimeTest extends TestCase
     public function testSymfonyValidationAndApplicationExceptions(): void
     {
         [$router, $widgets] = $this->router(ValidationStrategy::SymfonyConstraints);
-        $widgets->expects(self::once())->method('createWidget')->willThrowException(new \RuntimeException('application error'));
+        $widgets->expects(self::once())->method('createWidget')->willThrowException(new RuntimeException('application error'));
         self::assertSame(422, $router->handle(new ServerRequest('POST', '/widgets', [], '{"name":"x"}'))->getStatusCode());
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('application error');
         $router->handle(new ServerRequest('POST', '/widgets', [], '{"name":"Valid"}'));
     }
@@ -1394,10 +1491,12 @@ final class Psr15ServerRuntimeTest extends TestCase
                 new UploadedFile(Utils::streamFor("\x00\xFFsecond"), 8, UPLOAD_ERR_OK),
             ]]);
         self::assertSame(204, $router->handle($multipleFiles)->getStatusCode());
+        self::assertSame(400, $router->handle($multipleFiles->withParsedBody(['files' => [2 => 'unexpected']]))->getStatusCode());
 
         $singleFile = (new ServerRequest('POST', '/skills', ['Content-Type' => 'multipart/form-data; boundary=test']))
             ->withUploadedFiles(['files' => new UploadedFile(Utils::streamFor("\x00\xFFarchive"), 9, UPLOAD_ERR_OK)]);
         self::assertSame(204, $router->handle($singleFile)->getStatusCode());
+        self::assertSame(400, $router->handle($singleFile->withParsedBody(['files' => 'unexpected']))->getStatusCode());
 
         $missingFile = (new ServerRequest('POST', '/skills', ['Content-Type' => 'multipart/form-data; boundary=test']))
             ->withParsedBody(['label' => 'missing']);
@@ -1407,12 +1506,36 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(204, $router->handle($json)->getStatusCode());
     }
 
+    public function testMultipartAnyOfBinaryFileChoiceIsParsed(): void
+    {
+        [$router, $images] = $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'multipart-anyof-single-or-array-file.yaml',
+            group: 'Images',
+        );
+        $images->expects(self::exactly(2))->method('editImages')->with(self::callback(
+            static fn ($body): bool => in_array($body->image, [["\x00\xFFfirst", 'second'], "\x00\xFFsingle"], true),
+        ));
+        $multipleFiles = (new ServerRequest('POST', '/images', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['prompt' => 'edit'])
+            ->withUploadedFiles(['image' => [
+                new UploadedFile(Utils::streamFor("\x00\xFFfirst"), 7, UPLOAD_ERR_OK),
+                new UploadedFile(Utils::streamFor('second'), 6, UPLOAD_ERR_OK),
+            ]]);
+        self::assertSame(204, $router->handle($multipleFiles)->getStatusCode());
+
+        $singleFile = (new ServerRequest('POST', '/images', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withUploadedFiles(['image' => new UploadedFile(Utils::streamFor("\x00\xFFsingle"), 8, UPLOAD_ERR_OK)]);
+        self::assertSame(204, $router->handle($singleFile)->getStatusCode());
+        self::assertSame(400, $router->handle($singleFile->withUploadedFiles(['image' => 'not an upload']))->getStatusCode());
+    }
+
     public function testMultipartJsonObjectIsParsed(): void
     {
         [$router, $files] = $this->router(ValidationStrategy::NativeMethod, fixture: 'multipart-json-object.yaml', group: 'Files', sentinel: true);
         $files->expects(self::exactly(2))->method('uploadFile')->with(self::callback(
             static fn ($body): bool => $body->file === 'file bytes'
-                && (($body->expiresAfter instanceof \UnitEnum && $body->details->toRequestArray() === [])
+                && (($body->expiresAfter instanceof UnitEnum && $body->details->toRequestArray() === [])
                     || json_encode($body->expiresAfter->toRequestArray(), JSON_THROW_ON_ERROR) === '{"extra":{"nested":{}},"values":[null,2],"anchor":"created_at","seconds":3600}'),
         ));
         $request = (new ServerRequest('POST', '/files', ['Content-Type' => 'multipart/form-data; boundary=test']))
@@ -1423,6 +1546,59 @@ final class Psr15ServerRuntimeTest extends TestCase
             self::assertSame(400, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => $invalid]))->getStatusCode());
         }
         self::assertSame(422, $router->handle($request->withParsedBody(['purpose' => 'batch', 'expires_after' => '{"anchor":"created_at","seconds":1}']))->getStatusCode());
+    }
+
+    public function testMultipartParsedListsJsonUnionsAndBracketedObjects(): void
+    {
+        [$router, $requests] = $this->router(
+            ValidationStrategy::NativeMethod,
+            fixture: 'psr15-openai-multipart-fields.yaml',
+            group: 'Requests',
+            autoEnableServerCompatibility: true,
+        );
+        $requests->expects(self::exactly(3))->method('submitTranscription')->with(self::callback(
+            static function ($body): bool {
+                $data = $body->toRequestArray();
+
+                return ($data['languages'] ?? null) === ['en', 'fr']
+                    && in_array($data['chunking_strategy'] ?? null, [
+                        'auto',
+                        ['type' => 'server_vad', 'threshold' => 0.5],
+                        null,
+                    ], true)
+                    && in_array($data['settings'] ?? null, [
+                        ['model' => 'author', 'reasoning' => ['effort' => 'high']],
+                        null,
+                    ], true);
+            },
+        ));
+
+        foreach ([
+            [
+                'languages' => ['en', 'fr'],
+                'chunking_strategy' => '"auto"',
+                'settings' => ['model' => 'author', 'reasoning' => ['effort' => 'high']],
+            ],
+            [
+                'languages' => ['en', 'fr'],
+                'chunking_strategy' => '{"type":"server_vad","threshold":0.5}',
+                'settings' => null,
+            ],
+            [
+                'languages' => ['en', 'fr'],
+                'chunking_strategy' => 'null',
+                'settings' => null,
+            ],
+        ] as $fields) {
+            $request = (new ServerRequest('POST', '/transcriptions', ['Content-Type' => 'multipart/form-data; boundary=test']))
+                ->withParsedBody($fields);
+            $response = $router->handle($request);
+            self::assertSame(204, $response->getStatusCode(), (string) $response->getBody());
+        }
+
+        $invalid = (new ServerRequest('POST', '/transcriptions', ['Content-Type' => 'multipart/form-data; boundary=test']))
+            ->withParsedBody(['languages' => [], 'chunking_strategy' => '[]', 'settings' => 'not-parsed']);
+        self::assertSame(400, $router->handle($invalid)->getStatusCode());
     }
 
     #[DataProvider('nullableMultipartScalarFixtures')]
@@ -1509,6 +1685,7 @@ final class Psr15ServerRuntimeTest extends TestCase
                     if ($body === null) {
                         return true;
                     }
+
                     return ($body::class === $this->namespace . '\\Model\\VideoReference' && $body->toRequestArray() === ['id' => 'video-1'])
                         || ($body::class === $this->namespace . '\\Model\\VideoUpload' && $body->toRequestArray() === ['file' => "\x00\xFF", 'caption' => 'ok']);
                 },
@@ -1529,6 +1706,7 @@ final class Psr15ServerRuntimeTest extends TestCase
             $videos->expects(self::exactly($method === 'createEmpty' ? 3 : 2))->method($method)->with(self::callback(
                 static function ($body) use (&$emptyBodies, $method): bool {
                     $emptyBodies[$method][] = $body;
+
                     return $body === null || $body->toRequestArray() === [];
                 },
             ));
@@ -1637,6 +1815,7 @@ final class Psr15ServerRuntimeTest extends TestCase
                         }
                         unset($values['open']);
                     }
+
                     return in_array($values, [
                         ['sdp' => "v=0\r\n", 'session' => ['model' => 'gpt'], 'composed' => ['model' => 'gpt']],
                         ['sdp' => 'offer', 'file' => "\x00\xFF"],
@@ -1884,6 +2063,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(400, $router->handle(new ServerRequest('POST', '/states', [], '{"one":"open"}'))->getStatusCode());
         self::assertSame(204, $router->handle(new ServerRequest('POST', '/numbers', [], '[1,2]'))->getStatusCode());
         self::assertSame(400, $router->handle(new ServerRequest('POST', '/numbers', [], '[1,"two"]'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('POST', '/numbers', [], '{"0":1,"1":2}'))->getStatusCode());
     }
 
     public function testRequiredPropertyAlternativesAreValidatedByRouter(): void
@@ -1900,6 +2080,13 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(400, $router->handle(new ServerRequest('POST', '/updates', ['Content-Type' => 'application/json'], '{"scopes":[],"unknown":1}'))->getStatusCode());
     }
 
+    public function testPathOnlyRouterDeclaresInlineJsonResponseHelper(): void
+    {
+        [$router] = $this->router(fixture: 'inline-json-path-only.yaml', group: 'Records', typedResponses: true);
+
+        self::assertTrue(method_exists($router, 'contentTypeForStatus'));
+    }
+
     private function router(
         ValidationStrategy $strategy = ValidationStrategy::None,
         bool $useNotFoundResponses = false,
@@ -1908,6 +2095,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         bool $typedResponses = false,
         bool $sentinel = false,
         array $jsonResponseMediaTypes = [],
+        bool $autoEnableServerCompatibility = false,
     ): array {
         if ($this->autoloader !== null) {
             spl_autoload_unregister($this->autoloader);
@@ -1926,6 +2114,7 @@ final class Psr15ServerRuntimeTest extends TestCase
         $config->validateServerRequest = $strategy !== ValidationStrategy::None;
         $config->validateServerResponse = $strategy !== ValidationStrategy::None;
         $config->typedResponses = $typedResponses;
+        $config->autoEnableServerCompatibility = $autoEnableServerCompatibility;
         $config->jsonResponseMediaTypes = $jsonResponseMediaTypes;
         if ($sentinel) {
             $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;

@@ -41,7 +41,7 @@ class ApiError
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): ApiError
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): ApiError
     {
         return ApiError::fromArray($data);
     }

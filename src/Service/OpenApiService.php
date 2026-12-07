@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Service;
 
+use MaxBeckers\OpenApiGenerator\Support\FilePath;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Config\EnumUnknownDefault;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
+use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Generator\ClientGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\ContractTestGenerator;
@@ -30,6 +35,9 @@ use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\PreflightValidator;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
+use DateTimeImmutable;
+use DateTimeZone;
+use RuntimeException;
 
 /**
  * Orchestrates the full generation pipeline:
@@ -62,7 +70,7 @@ readonly class OpenApiService
         if ($diagnostics->hasErrors()) {
             throw new ValidationException($diagnostics);
         }
-        $outputDir = $this->resolvePath($config->outputDir, $configDir);
+        $outputDir = FilePath::resolve($config->outputDir, $configDir);
         $this->fileWriter->writeAll($outputDir, $files, $adopt);
 
         return $diagnostics;
@@ -91,7 +99,7 @@ readonly class OpenApiService
             return [$diagnostics, []];
         }
 
-        return [$diagnostics, $this->fileWriter->check($this->resolvePath($config->outputDir, $configDir), $files)];
+        return [$diagnostics, $this->fileWriter->check(FilePath::resolve($config->outputDir, $configDir), $files)];
     }
 
     /** @return array<string, string> */
@@ -99,13 +107,13 @@ readonly class OpenApiService
     {
         $validator = new PreflightValidator();
         $validator->validateConfig($config, $diagnostics);
-        $specFile = $this->resolvePath($config->specFile, $configDir);
+        $specFile = FilePath::resolve($config->specFile, $configDir);
         $spec = $this->loader->inspectFile($specFile, $diagnostics, $config->allowNullableObjectIntersection);
         if ($spec === null) {
             return [];
         }
         $generationMeta = [
-            'generatedAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(DATE_ATOM),
+            'generatedAt' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format(DATE_ATOM),
             'openapiVersion' => $spec->openapi !== '' ? $spec->openapi : null,
             'apiVersion' => $spec->info->version !== '' ? $spec->info->version : null,
             'generatorVersion' => $this->resolveGeneratorVersion(),
@@ -128,6 +136,7 @@ readonly class OpenApiService
             );
         }
 
+        $this->enableRequiredCompatibility($spec, $config);
         $validator->validateSpec($spec, $this->loader->inspectedDocument(), $config, $diagnostics, $this->loader->sourceLocation(...));
         $this->loader->annotateBundleDiagnostics($diagnostics);
         if ($diagnostics->hasErrors()) {
@@ -156,6 +165,7 @@ readonly class OpenApiService
         }
 
         $this->hoistInlineResponseUnions($spec, new ResponseRepresentationRules($config->jsonResponseMediaTypes));
+        $this->hoistSimpleInlineResponses($spec, $config);
         $kinds = $resolver->resolve($spec->components);
 
         $contexts = $modelGenerator->buildContexts(
@@ -319,6 +329,163 @@ readonly class OpenApiService
         return $files;
     }
 
+    private function enableRequiredCompatibility(
+        OpenApiSpec $spec,
+        GeneratorConfig $config,
+    ): void {
+        $isSymfonyClient = $config->generationTarget === GenerationTarget::Client
+            && $config->httpClient === HttpClientAdapter::SymfonyHttpClient;
+        $isSymfonyServer = $config->generationTarget === GenerationTarget::Server
+            && $config->frameworkTarget === FrameworkTarget::Symfony;
+        $enabled = ($config->generationTarget === GenerationTarget::Client && $config->autoEnableClientCompatibility)
+            || ($config->generationTarget === GenerationTarget::Server && $config->autoEnableServerCompatibility
+                && in_array($config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel, FrameworkTarget::Psr15], true))
+            || ($config->autoEnableSymfonyCompatibility && ($isSymfonyClient || $isSymfonyServer));
+        if (!$enabled) {
+            return;
+        }
+
+        $hasMultipart = false;
+        $needsTypedResponses = false;
+        $inferredJsonMediaTypes = [];
+        $responseRules = new ResponseRepresentationRules($config->jsonResponseMediaTypes);
+        foreach ($spec->paths as $pathItem) {
+            foreach ($pathItem->getOperations() as $operation) {
+                $hasMultipart = $hasMultipart
+                    || isset($operation->requestBody?->content['multipart/form-data']);
+                foreach ($operation->responses as $status => $response) {
+                    $needsTypedResponses = $needsTypedResponses
+                        || count($response->content) > 1
+                        || ($response->headers !== []);
+                    foreach ($response->content as $mediaType => $_) {
+                        if ($responseRules->isInferredObjectJson((string) $mediaType)) {
+                            $normalizedType = $responseRules->normalize((string) $mediaType);
+                            $inferredJsonMediaTypes[$normalizedType] = true;
+                        }
+                        $needsTypedResponses = $needsTypedResponses
+                            || $responseRules->kind((string) $mediaType) === 'stream'
+                            || ($config->generationTarget === GenerationTarget::Server
+                                && preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
+                                && $responseRules->kind((string) $mediaType) !== 'json')
+                            || ($config->generationTarget === GenerationTarget::Server
+                                && preg_match('/^2[0-9]{2}$/', (string) $status) === 1
+                                && $responseRules->kind((string) $mediaType) !== 'json');
+                    }
+                }
+            }
+        }
+
+        foreach (array_keys($inferredJsonMediaTypes) as $mediaType) {
+            if (!in_array($mediaType, $config->jsonResponseMediaTypes, true)) {
+                $config->jsonResponseMediaTypes[] = $mediaType;
+            }
+        }
+        if ($hasMultipart) {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->enumUnknownDefault = EnumUnknownDefault::Throw;
+            $config->assumeJsonMultipartNullableScalars = true;
+            $config->assumeJsonMultipartNullableUnions = true;
+            $config->assumeBracketedMultipartObjects = true;
+            if ($config->generationTarget === GenerationTarget::Client
+                || in_array($config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel], true)
+            ) {
+                $config->symfonyRawMultipart = true;
+            }
+            if ($config->generationTarget === GenerationTarget::Client) {
+                $config->validateClientRequest = true;
+                $config->validateClientResponse = true;
+            } else {
+                $config->validateServerRequest = true;
+                $config->validateServerResponse = true;
+            }
+        }
+
+        if ($needsTypedResponses && !$config->typedResponses) {
+            $config->typedResponses = true;
+        }
+    }
+
+    private function hoistSimpleInlineResponses(OpenApiSpec $spec, GeneratorConfig $config): void
+    {
+        if (!$config->typedResponses || ($config->generationTarget === GenerationTarget::Server
+                && ($config->frameworkTarget !== FrameworkTarget::Symfony || !$config->generateToArray))
+            || ($config->generationTarget === GenerationTarget::Client && !$config->generateFromArray)
+        ) {
+            return;
+        }
+
+        $rules = new ResponseRepresentationRules($config->jsonResponseMediaTypes);
+        foreach ($spec->paths as $path => $pathItem) {
+            foreach ($pathItem->getOperations() as $method => $operation) {
+                foreach ($operation->responses as $status => $response) {
+                    if ($method === 'head' || in_array((string) $status, ['204', '205'], true)
+                        || !$rules->hasSingleBodySuccess($operation, (string) $status)
+                        || count($response->content) !== 1
+                        || ($operation->responses['default']->content ?? []) !== []
+                    ) {
+                        continue;
+                    }
+                    $type = (string) array_key_first($response->content);
+                    $media = $response->content[$type];
+                    $schema = $media->schema;
+                    if ($rules->kind($type) !== 'json' || $schema === null
+                        || $schema->type !== 'object' || $schema->additionalProperties !== false
+                        || !$this->isSimpleInlineResponseSchema($schema)
+                    ) {
+                        continue;
+                    }
+
+                    $base = preg_replace(
+                        '/[^a-zA-Z0-9_]+/',
+                        '_',
+                        ($operation->operationId ?? $method . ' ' . $path) . '_response_' . $status . '_' . $type,
+                    );
+                    $name = $base;
+                    $suffix = 2;
+                    while (isset($spec->components->schemas[$name])) {
+                        $name = $base . '_' . $suffix++;
+                    }
+                    $spec->components->schemas[$name] = $schema;
+                    $reference = new Schema();
+                    $reference->ref = SchemaReference::COMPONENT_SCHEMA_PREFIX . $name;
+                    $media->schema = $reference;
+                }
+            }
+        }
+    }
+
+    private function isSimpleInlineResponseSchema(Schema $schema): bool
+    {
+        if ($schema->ref !== null || $schema->nullable || !in_array($schema->types, [[], [$schema->type]], true)
+            || $schema->allOf !== [] || $schema->oneOf !== [] || $schema->anyOf !== []
+            || $schema->not !== null || $schema->if !== null || $schema->then !== null || $schema->else !== null
+            || $schema->discriminator !== null || $schema->additionalProperties instanceof Schema
+            || $schema->propertyNames !== null || $schema->minProperties !== null || $schema->maxProperties !== null
+            || $schema->enum !== null || $schema->hasConst || $schema->hasDefault || $schema->readOnly || $schema->writeOnly
+            || $schema->format !== null || $schema->openScalarObject || $schema->requiredPropertyUnion
+        ) {
+            return false;
+        }
+        if ($schema->type === 'object') {
+            if (array_diff($schema->required, array_keys($schema->properties)) !== []) {
+                return false;
+            }
+            foreach ($schema->properties as $name => $property) {
+                if (!in_array($property->type, ['string', 'integer', 'number', 'boolean'], true)
+                    || !in_array($name, $schema->required, true)
+                    || !$this->isSimpleInlineResponseSchema($property)
+                ) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return in_array($schema->type, ['string', 'integer', 'number', 'boolean'], true);
+    }
+
     private function hoistInlineResponseUnions(OpenApiSpec $spec, ResponseRepresentationRules $responseRepresentation): void
     {
         foreach ($spec->paths as $path => $pathItem) {
@@ -354,7 +521,7 @@ readonly class OpenApiService
                         $union->discriminator = null;
                         $spec->components->schemas[$name] = $union;
                         $reference = new Schema();
-                        $reference->ref = '#/components/schemas/' . $name;
+                        $reference->ref = SchemaReference::COMPONENT_SCHEMA_PREFIX . $name;
                         $media->schema = $reference;
                     }
                 }
@@ -371,14 +538,10 @@ readonly class OpenApiService
                 foreach ($operation->responses as $response) {
                     foreach ($response->content as $mediaType) {
                         $reference = $mediaType->schema?->ref;
-                        if ($reference === null || !str_starts_with($reference, '#/components/schemas/')) {
+                        if ($reference === null || !SchemaReference::isComponentSchema($reference)) {
                             continue;
                         }
-                        $name = str_replace(
-                            ['~1', '~0'],
-                            ['/', '~'],
-                            rawurldecode(substr($reference, strlen('#/components/schemas/'))),
-                        );
+                        $name = SchemaReference::componentName($reference);
                         $roots[$name] = true;
                     }
                 }
@@ -412,7 +575,7 @@ readonly class OpenApiService
         if (isset($filePaths[$key])) {
             $diagnostics->add(new Diagnostic(
                 'name.file-collision',
-                'error',
+                Diagnostic::ERROR,
                 '',
                 'Generated output paths collide: ' . $filePaths[$key] . ' and ' . $path . '.',
                 'Use distinct model/API output directories and names.',
@@ -429,7 +592,7 @@ readonly class OpenApiService
         if (isset($symbols[$key])) {
             $diagnostics->add(new Diagnostic(
                 'name.symbol-collision',
-                'error',
+                Diagnostic::ERROR,
                 '',
                 'Generated PHP symbols collide: ' . $symbols[$key] . ' and ' . $name . '.',
                 'Use distinct namespaces or generated class names.',
@@ -443,18 +606,10 @@ readonly class OpenApiService
      */
     public function clean(GeneratorConfig $config, string $configDir): void
     {
-        $outputDir = $this->resolvePath($config->outputDir, $configDir);
+        $outputDir = FilePath::resolve($config->outputDir, $configDir);
         $this->fileWriter->clean($outputDir);
     }
 
-    private function resolvePath(string $path, string $baseDir): string
-    {
-        if ($path === '' || $path[0] === '/' || (strlen($path) > 1 && $path[1] === ':')) {
-            return $path;
-        }
-
-        return rtrim($baseDir, '/\\') . DIRECTORY_SEPARATOR . $path;
-    }
 
     private function findTemplatesDir(): string
     {
@@ -470,7 +625,7 @@ readonly class OpenApiService
             }
         }
 
-        throw new \RuntimeException('Could not locate the templates/ directory.');
+        throw new RuntimeException('Could not locate the templates/ directory.');
     }
 
     private function resolveGeneratorVersion(): ?string

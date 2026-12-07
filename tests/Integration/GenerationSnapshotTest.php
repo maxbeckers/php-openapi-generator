@@ -12,6 +12,10 @@ use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
 
 final class GenerationSnapshotTest extends TestCase
 {
@@ -207,8 +211,8 @@ final class GenerationSnapshotTest extends TestCase
         }
 
         $files = [];
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
         );
 
         foreach ($iterator as $file) {
@@ -244,9 +248,9 @@ final class GenerationSnapshotTest extends TestCase
     private function writeSnapshot(string $directory, array $files): void
     {
         if (is_dir($directory)) {
-            $iterator = new \RecursiveIteratorIterator(
-                new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
-                \RecursiveIteratorIterator::CHILD_FIRST,
+            $iterator = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::CHILD_FIRST,
             );
             foreach ($iterator as $file) {
                 $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
@@ -258,10 +262,10 @@ final class GenerationSnapshotTest extends TestCase
             $path = $directory . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativePath);
             $parent = dirname($path);
             if (!is_dir($parent) && !mkdir($parent, 0755, true) && !is_dir($parent)) {
-                throw new \RuntimeException("Unable to create snapshot directory: {$parent}");
+                throw new RuntimeException("Unable to create snapshot directory: {$parent}");
             }
             if (file_put_contents($path, $content) === false) {
-                throw new \RuntimeException("Unable to write snapshot: {$path}");
+                throw new RuntimeException("Unable to write snapshot: {$path}");
             }
         }
     }

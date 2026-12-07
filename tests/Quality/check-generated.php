@@ -29,27 +29,53 @@ foreach (FrameworkTarget::cases() as $framework) {
     }
     foreach ($multipartValidations as $validation) {
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot,
+            $service,
+            $projectRoot,
+            $outputRoot,
             'openai-files-multipart-server-' . $framework->value . '-' . $validation->value,
-            GenerationTarget::Server, $framework, null, $validation,
+            GenerationTarget::Server,
+            $framework,
+            null,
+            $validation,
             'openai-files-multipart.yaml',
         );
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot,
+            $service,
+            $projectRoot,
+            $outputRoot,
             'openai-files-composed-server-' . $framework->value . '-' . $validation->value,
-            GenerationTarget::Server, $framework, null, $validation,
+            GenerationTarget::Server,
+            $framework,
+            null,
+            $validation,
             'openai-files-multipart-composed.yaml',
         );
     }
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'status-strings-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'status-string-media-alternatives.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'status-strings-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'status-string-media-alternatives.yaml',
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'status-model-strings-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'status-model-string-responses.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'status-model-strings-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'status-model-string-responses.yaml',
+        false,
+        true,
     );
     foreach (ValidationStrategy::cases() as $validation) {
         if ($framework === FrameworkTarget::Psr15 && $validation === ValidationStrategy::LaravelValidation) {
@@ -72,27 +98,53 @@ foreach (FrameworkTarget::cases() as $framework) {
 foreach (HttpClientAdapter::cases() as $adapter) {
     foreach ([ValidationStrategy::None, ValidationStrategy::SymfonyConstraints] as $validation) {
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot,
+            $service,
+            $projectRoot,
+            $outputRoot,
             'openai-files-multipart-client-' . $adapter->value . '-' . $validation->value,
-            GenerationTarget::Client, null, $adapter, $validation,
+            GenerationTarget::Client,
+            null,
+            $adapter,
+            $validation,
             'openai-files-multipart.yaml',
         );
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot,
+            $service,
+            $projectRoot,
+            $outputRoot,
             'openai-files-composed-client-' . $adapter->value . '-' . $validation->value,
-            GenerationTarget::Client, null, $adapter, $validation,
+            GenerationTarget::Client,
+            null,
+            $adapter,
+            $validation,
             'openai-files-multipart-composed.yaml',
         );
     }
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'status-strings-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'status-string-media-alternatives.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'status-strings-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'status-string-media-alternatives.yaml',
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'status-model-strings-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'status-model-string-responses.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'status-model-strings-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'status-model-string-responses.yaml',
+        false,
+        true,
     );
     foreach (ValidationStrategy::cases() as $validation) {
         $case = 'client-' . $adapter->value . '-' . $validation->value;
@@ -165,9 +217,17 @@ foreach ([
 
     foreach (FrameworkTarget::cases() as $framework) {
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot, 'openai-raw-errors-typed-server-' . $framework->value,
-            GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-            'openai-raw-server-errors.yaml', false, true,
+            $service,
+            $projectRoot,
+            $outputRoot,
+            'openai-raw-errors-typed-server-' . $framework->value,
+            GenerationTarget::Server,
+            $framework,
+            null,
+            ValidationStrategy::NativeMethod,
+            'openai-raw-server-errors.yaml',
+            false,
+            true,
         );
         $generatedDirectories[] = generateCombination(
             $service,
@@ -186,15 +246,33 @@ foreach ([
 foreach (FrameworkTarget::cases() as $framework) {
     foreach (['multipart-nullable-json-scalars-30.yaml', 'multipart-nullable-json-bounds-30.yaml', 'multipart-nullable-json-string-bounds-30.yaml'] as $specFile) {
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot, basename($specFile, '.yaml') . '-server-' . $framework->value,
-            GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-            $specFile, false, false, true,
+            $service,
+            $projectRoot,
+            $outputRoot,
+            basename($specFile, '.yaml') . '-server-' . $framework->value,
+            GenerationTarget::Server,
+            $framework,
+            null,
+            ValidationStrategy::NativeMethod,
+            $specFile,
+            false,
+            false,
+            true,
         );
     }
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'distinct-json-multipart-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'distinct-json-multipart.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'distinct-json-multipart-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'distinct-json-multipart.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
         $service,
@@ -211,61 +289,148 @@ foreach (FrameworkTarget::cases() as $framework) {
         true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'nullable-json-bounds-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'multipart-nullable-json-bounds.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'nullable-json-bounds-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-bounds.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'nullable-json-string-bounds-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'multipart-nullable-json-string-bounds.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'nullable-json-string-bounds-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-string-bounds.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'sdp-multipart-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'multipart-sdp-selection.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'sdp-multipart-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'multipart-sdp-selection.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'github-json-error-alternatives-typed-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'github-json-error-alternatives.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'github-json-error-alternatives-typed-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'github-json-error-alternatives.yaml',
+        false,
+        true,
     );
     foreach ([false, true] as $typed) {
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot,
+            $service,
+            $projectRoot,
+            $outputRoot,
             'status-json-' . $framework->value . ($typed ? '-typed' : '-untyped'),
-            GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-            'status-json-media-types.yaml', false, $typed, false, ['application/vnd.example.queued'],
+            GenerationTarget::Server,
+            $framework,
+            null,
+            ValidationStrategy::NativeMethod,
+            'status-json-media-types.yaml',
+            false,
+            $typed,
+            false,
+            ['application/vnd.example.queued'],
         );
     }
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'openai-audio-raw-typed-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'openai-audio-raw-responses.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'openai-audio-raw-typed-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'openai-audio-raw-responses.yaml',
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'github-markdown-typed-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'github-markdown-typed.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'github-markdown-typed-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'github-markdown-typed.yaml',
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'required-property-union-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'required-property-union.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'required-property-union-server-' . $framework->value,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'required-property-union.yaml',
+        false,
+        false,
+        true,
     );
 }
 foreach (HttpClientAdapter::cases() as $adapter) {
     foreach (['multipart-nullable-json-scalars-30.yaml', 'multipart-nullable-json-bounds-30.yaml', 'multipart-nullable-json-string-bounds-30.yaml'] as $fixture) {
         $generatedDirectories[] = generateCombination(
-            $service, $projectRoot, $outputRoot, basename($fixture, '.yaml') . '-client-' . $adapter->value,
-            GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-            $fixture, false, false, true,
+            $service,
+            $projectRoot,
+            $outputRoot,
+            basename($fixture, '.yaml') . '-client-' . $adapter->value,
+            GenerationTarget::Client,
+            null,
+            $adapter,
+            ValidationStrategy::NativeMethod,
+            $fixture,
+            false,
+            false,
+            true,
         );
     }
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'distinct-json-multipart-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'distinct-json-multipart.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'distinct-json-multipart-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'distinct-json-multipart.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
         $service,
@@ -282,39 +447,99 @@ foreach (HttpClientAdapter::cases() as $adapter) {
         true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'nullable-json-bounds-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'multipart-nullable-json-bounds.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'nullable-json-bounds-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-bounds.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'nullable-json-string-bounds-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'multipart-nullable-json-string-bounds.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'nullable-json-string-bounds-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'multipart-nullable-json-string-bounds.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'sdp-multipart-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'multipart-sdp-selection.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'sdp-multipart-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'multipart-sdp-selection.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'openai-audio-raw-typed-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'openai-audio-raw-responses.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'openai-audio-raw-typed-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'openai-audio-raw-responses.yaml',
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'type-unions-typed-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::None,
-        'type-unions.yaml', false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'type-unions-typed-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::None,
+        'type-unions.yaml',
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'github-markdown-typed-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'github-markdown-typed.yaml', true, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'github-markdown-typed-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'github-markdown-typed.yaml',
+        true,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot, 'required-property-union-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'required-property-union.yaml', false, false, true,
+        $service,
+        $projectRoot,
+        $outputRoot,
+        'required-property-union-client-' . $adapter->value,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'required-property-union.yaml',
+        false,
+        false,
+        true,
     );
 }
 
@@ -361,6 +586,27 @@ $generatedDirectories[] = generateCombination(
     true,
 );
 
+foreach ([
+    'nested-object-union-wrappers' => 'nested-object-union-wrappers.yaml',
+    'mapped-discriminator-existing-parent' => 'mapped-discriminator-existing-parent.yaml',
+    'shared-discriminator-unions' => 'shared-discriminator-unions.yaml',
+] as $case => $fixture) {
+    $generatedDirectories[] = generateCombination(
+        $service,
+        $projectRoot,
+        $outputRoot,
+        $case,
+        GenerationTarget::Server,
+        FrameworkTarget::Symfony,
+        null,
+        ValidationStrategy::NativeMethod,
+        $fixture,
+        false,
+        false,
+        true,
+    );
+}
+
 foreach (FrameworkTarget::cases() as $framework) {
     $generatedDirectories[] = generateCombination(
         $service,
@@ -375,10 +621,52 @@ foreach (FrameworkTarget::cases() as $framework) {
         false,
         true,
     );
+    if ($framework !== FrameworkTarget::None) {
+        $generatedDirectories[] = generateCombination(
+            $service,
+            $projectRoot,
+            $outputRoot,
+            'wildcard-binary-server-' . $framework->value,
+            GenerationTarget::Server,
+            $framework,
+            null,
+            ValidationStrategy::NativeMethod,
+            'wildcard-binary-response.yaml',
+            false,
+            true,
+        );
+        $generatedDirectories[] = generateCombination(
+            $service,
+            $projectRoot,
+            $outputRoot,
+            'event-alternatives-server-' . $framework->value,
+            GenerationTarget::Server,
+            $framework,
+            null,
+            ValidationStrategy::NativeMethod,
+            'server-sent-event-alternatives.yaml',
+            false,
+            true,
+        );
+    }
 }
 
 // Client runtime fixture: query styles, array/enum parameters, nullable and union success responses.
 foreach (HttpClientAdapter::cases() as $adapter) {
+    foreach ([false, true] as $typed) {
+        $generatedDirectories[] = generateCombination(
+            $service,
+            $projectRoot,
+            $outputRoot,
+            'nested-array-responses-' . $adapter->value . ($typed ? '-typed' : '-untyped'),
+            GenerationTarget::Client,
+            null,
+            $adapter,
+            ValidationStrategy::NativeMethod,
+            'nested-array-responses.yaml',
+            $typed,
+        );
+    }
     $generatedDirectories[] = generateCombination(
         $service,
         $projectRoot,
@@ -478,41 +766,77 @@ foreach ([FrameworkTarget::Symfony, FrameworkTarget::Laravel] as $framework) {
 
 foreach (FrameworkTarget::cases() as $framework) {
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot,
+        $service,
+        $projectRoot,
+        $outputRoot,
         'multipart-json-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
-        'multipart-json-object.yaml', false, false, true,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
+        'multipart-json-object.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot,
+        $service,
+        $projectRoot,
+        $outputRoot,
         'openai-files-multipart-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
         'openai-files-multipart.yaml',
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot,
+        $service,
+        $projectRoot,
+        $outputRoot,
         'multipart-file-array-server-' . $framework->value,
-        GenerationTarget::Server, $framework, null, ValidationStrategy::NativeMethod,
+        GenerationTarget::Server,
+        $framework,
+        null,
+        ValidationStrategy::NativeMethod,
         'multipart-file-array.yaml',
     );
 }
 foreach (HttpClientAdapter::cases() as $adapter) {
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot,
+        $service,
+        $projectRoot,
+        $outputRoot,
         'multipart-json-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
-        'multipart-json-object.yaml', false, false, true,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
+        'multipart-json-object.yaml',
+        false,
+        false,
+        true,
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot,
+        $service,
+        $projectRoot,
+        $outputRoot,
         'openai-files-multipart-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
         'openai-files-multipart.yaml',
     );
     $generatedDirectories[] = generateCombination(
-        $service, $projectRoot, $outputRoot,
+        $service,
+        $projectRoot,
+        $outputRoot,
         'multipart-file-array-client-' . $adapter->value,
-        GenerationTarget::Client, null, $adapter, ValidationStrategy::NativeMethod,
+        GenerationTarget::Client,
+        null,
+        $adapter,
+        ValidationStrategy::NativeMethod,
         'multipart-file-array.yaml',
     );
 }

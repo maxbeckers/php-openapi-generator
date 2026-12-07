@@ -20,13 +20,5 @@ readonly class Pet
 }
 ```
 
-## Why This Helps
-
-- prevents accidental state mutation after construction
-- keeps generated DTOs predictable in request/response pipelines
-- improves confidence when DTOs are passed across layers
-
-## Notes
-
-- Readonly only applies to generated model state, not to arrays returned by `toArray()`.
-- If your project requires mutable models, set `$config->phpReadonly = false`.
+Readonly applies to model state, not arrays returned by `toArray()`. Set
+`$config->phpReadonly = false` for mutable models.

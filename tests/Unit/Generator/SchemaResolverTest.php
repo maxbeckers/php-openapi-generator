@@ -13,6 +13,7 @@ use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Discriminator;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use PHPUnit\Framework\TestCase;
+use InvalidArgumentException;
 
 class SchemaResolverTest extends TestCase
 {
@@ -94,7 +95,7 @@ class SchemaResolverTest extends TestCase
             $components->schemas[$name] = $this->makeObjectSchema(['id']);
             $components->schemas[$name]->extensions['x-php-class-name'] = $override;
         }
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         (new SchemaResolver($naming))->resolve($components);
     }
 

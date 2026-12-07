@@ -7,6 +7,9 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
 use Twig\TwigFilter;
+use DateTimeImmutable;
+use DateTimeZone;
+use InvalidArgumentException;
 
 /**
  * Thin wrapper around Twig that loads templates from the versioned template
@@ -27,7 +30,7 @@ class TemplateEngine
         $versionedDir = $this->resolveTemplateDir($templateBasePath, $phpVersion);
 
         if ($versionedDir === null) {
-            throw new \InvalidArgumentException(sprintf(
+            throw new InvalidArgumentException(sprintf(
                 'Template directory not found for PHP %s under %s',
                 $phpVersion,
                 $templateBasePath
@@ -44,7 +47,7 @@ class TemplateEngine
 
         $defaultGlobals = [
             'generationMeta' => [
-                'generatedAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(DATE_ATOM),
+                'generatedAt' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format(DATE_ATOM),
                 'openapiVersion' => null,
                 'apiVersion' => null,
                 'generatorVersion' => null,

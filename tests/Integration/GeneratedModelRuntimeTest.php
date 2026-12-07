@@ -12,6 +12,21 @@ use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Closure;
+use DateTimeImmutable;
+use DateTimeInterface;
+use InvalidArgumentException;
+use ReflectionAttribute;
+use ReflectionClass;
+use ReflectionMethod;
+use ReflectionParameter;
+use ReflectionProperty;
+use ReflectionType;
+use SensitiveParameter;
+use TypeError;
+use UnexpectedValueException;
+use ValueError;
+use stdClass;
 
 final class GeneratedModelRuntimeTest extends TestCase
 {
@@ -19,7 +34,7 @@ final class GeneratedModelRuntimeTest extends TestCase
 
     private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
-    /** @var list<\Closure(string): void> */
+    /** @var list<Closure(string): void> */
     private array $autoloaders = [];
 
     protected function setUp(): void
@@ -119,6 +134,58 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertContains('model must have length >= 1.', $class::fromArray(['model' => ''])->validate());
     }
 
+    public function testScalarAndInlineObjectUnionHydratesAndPreservesDefault(): void
+    {
+        $namespace = $this->generateModels('openapi-scalar-object-union.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $outputClass = $namespace . '\\AudioOutput';
+        $unionClass = $namespace . '\\Voice';
+
+        $default = $outputClass::fromArray([]);
+        self::assertInstanceOf($unionClass, $default->voice);
+        self::assertSame(['voice' => 'alloy'], $default->toArray());
+
+        $scalar = $outputClass::fromArray(['voice' => 'ash']);
+        self::assertSame(['voice' => 'ash'], $scalar->toArray());
+        self::assertSame([], $scalar->validate());
+
+        $custom = ['voice' => ['id' => 'voice_1234']];
+        self::assertSame($custom, $outputClass::fromArray($custom)->toArray());
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
+    public function testReferencedEnumDefaultUsesItsGeneratedCase(): void
+    {
+        $namespace = $this->generateModels('enum-reference-default.yaml');
+        $this->registerModelAutoloader($namespace);
+        $enum = $namespace . '\\CacheTtl';
+        $options = $namespace . '\\CacheOptions';
+        $overrides = $namespace . '\\CacheOverrides';
+        $agentConfig = $namespace . '\\AgentConfig';
+        $experimentalConfig = $namespace . '\\ExperimentalConfig';
+
+        $constructed = new $options();
+        self::assertSame($enum::Value30m, $constructed->ttl);
+        self::assertInstanceOf($overrides, $constructed->overrides);
+        self::assertSame(['ttl' => '30m', 'overrides' => []], $constructed->toArray());
+
+        $defaulted = $options::fromArray([]);
+        self::assertSame($enum::Value30m, $defaulted->ttl);
+        self::assertInstanceOf($overrides, $defaulted->overrides);
+
+        $hydrated = $options::fromArray(['ttl' => '12h', 'overrides' => ['enabled' => true]]);
+        self::assertSame($enum::Value12h, $hydrated->ttl);
+        self::assertSame(['ttl' => '12h', 'overrides' => ['enabled' => true]], $hydrated->toArray());
+
+        $agent = $agentConfig::fromArray([]);
+        self::assertInstanceOf($experimentalConfig, $agent->experimental);
+        self::assertFalse($agent->experimental->timeAwareness);
+        self::assertSame(['experimental' => ['time_awareness' => false]], $agent->toArray());
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
     public function testObjectTypeRefSiblingsPreserveReferencedUnionModels(): void
     {
         $namespace = $this->generateModels('openapi-31-object-ref-sibling.yaml', static function (GeneratorConfig $config): void {
@@ -177,7 +244,7 @@ final class GeneratedModelRuntimeTest extends TestCase
     {
         $namespace = $this->generateModels('constructor-required-order.yaml');
         $this->registerModelAutoloader($namespace);
-        $constructor = new \ReflectionMethod($namespace . '\\ModelWithOptionalBeforeRequired', '__construct');
+        $constructor = new ReflectionMethod($namespace . '\\ModelWithOptionalBeforeRequired', '__construct');
         $parameters = $constructor->getParameters();
 
         self::assertSame('required', $parameters[0]->getName());
@@ -212,7 +279,7 @@ final class GeneratedModelRuntimeTest extends TestCase
 
         self::assertSame(['value' => null], $class::fromArray(['value' => null])->toArray());
         self::assertSame(['value' => 42], $class::fromArray(['value' => 42])->toArray());
-        $this->expectException(\TypeError::class);
+        $this->expectException(TypeError::class);
         $class::fromArray(['value' => 42.5]);
     }
 
@@ -238,8 +305,8 @@ final class GeneratedModelRuntimeTest extends TestCase
                 'strictCreator' => ['id' => 7],
             ])->toArray(),
         );
-        self::assertTrue((new \ReflectionProperty($class, 'creator'))->getType()->allowsNull());
-        self::assertFalse((new \ReflectionProperty($class, 'strictCreator'))->getType()->allowsNull());
+        self::assertTrue((new ReflectionProperty($class, 'creator'))->getType()->allowsNull());
+        self::assertFalse((new ReflectionProperty($class, 'strictCreator'))->getType()->allowsNull());
     }
 
     public function testClosedBaseAllOfIntersectionRejectsUnknownAndForbiddenValues(): void
@@ -260,7 +327,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromArray(['role' => 'assistant', 'content' => 'response', 'unexpected' => true]);
             self::fail('Closed base schemas must reject undeclared properties during hydration.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('Unexpected property unexpected', $exception->getMessage());
         }
     }
@@ -274,8 +341,8 @@ final class GeneratedModelRuntimeTest extends TestCase
         $class = $namespace . '\\NullPayload';
 
         self::assertSame(['value' => null], $class::fromArray(['value' => null])->toArray());
-        self::assertSame('null', (new \ReflectionProperty($class, 'value'))->getType()->getName());
-        $this->expectException(\TypeError::class);
+        self::assertSame('null', (new ReflectionProperty($class, 'value'))->getType()->getName());
+        $this->expectException(TypeError::class);
         $class::fromArray(['value' => 'not null']);
     }
 
@@ -298,17 +365,17 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame([], $validChoice->validate());
         self::assertNotEmpty($class::fromArray(['value' => 21, 'nullableChoice' => 5])->validate());
         self::assertNotEmpty($class::fromArray(['value' => 10, 'nullableChoice' => 6])->validate());
-        $valueType = (new \ReflectionProperty($class, 'value'))->getType();
+        $valueType = (new ReflectionProperty($class, 'value'))->getType();
         self::assertFalse($valueType->allowsNull());
         self::assertContains('int', array_map(
-            static fn (\ReflectionType $type): string => $type->getName(),
+            static fn (ReflectionType $type): string => $type->getName(),
             $valueType->getTypes(),
         ));
         self::assertSame([], $class::fromArray(['value' => 10, 'nullableChoice' => null])->validate());
         try {
             $class::fromArray(['value' => null]);
             self::fail('Null must not survive intersection with a non-nullable integer schema.');
-        } catch (\TypeError) {
+        } catch (TypeError) {
             self::assertTrue(true);
         }
     }
@@ -318,8 +385,8 @@ final class GeneratedModelRuntimeTest extends TestCase
         $namespace = $this->generateModels('openapi-31-nullable-ref-sibling.yaml');
         $this->registerModelAutoloader($namespace);
         $class = $namespace . '\\NullableRefSiblings';
-        $directType = (new \ReflectionProperty($class, 'direct'))->getType();
-        $intersectedType = (new \ReflectionProperty($class, 'intersected'))->getType();
+        $directType = (new ReflectionProperty($class, 'direct'))->getType();
+        $intersectedType = (new ReflectionProperty($class, 'intersected'))->getType();
 
         self::assertFalse($directType->allowsNull());
         self::assertFalse($intersectedType->allowsNull());
@@ -347,11 +414,11 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame([], $null->validate());
         self::assertNotEmpty($record::fromResponseArray(['author' => ['login' => '']])->validate());
         self::assertNotEmpty($record::fromResponseArray(['author' => null, 'restricted' => null])->validate());
-        self::assertSame('mixed', (new \ReflectionProperty($record, 'restricted'))->getType()->getName());
+        self::assertSame('mixed', (new ReflectionProperty($record, 'restricted'))->getType()->getName());
         try {
             $record::fromResponseArray(['author' => 42]);
             self::fail('A nullable model reference must reject non-object, non-null values.');
-        } catch (\TypeError|\UnexpectedValueException) {
+        } catch (TypeError|UnexpectedValueException) {
             self::assertTrue(true);
         }
         $compatibility = $namespace . '\\CompatibilityRecord';
@@ -359,6 +426,71 @@ final class GeneratedModelRuntimeTest extends TestCase
             $model = $compatibility::fromResponseArray($payload);
             self::assertSame($payload, $model->toResponseArray());
             self::assertSame([], $model->validate());
+        }
+    }
+
+    public function testJsonImageEditReferencesPreserveAndValidateExclusiveChoice(): void
+    {
+        $namespace = $this->generateModels('multipart-svg-model.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $config->enumUnknownDefault = EnumUnknownDefault::Throw;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\JsonImageEdit';
+        foreach ([
+            ['prompt' => 'edit', 'images' => [['file_id' => 'file-123']]],
+            ['prompt' => 'edit', 'images' => [['image_url' => 'https://example.test/image.png']], 'svg' => ['reasoning' => ['effort' => 'high']]],
+        ] as $payload) {
+            $model = $class::fromRequestArray($payload);
+            self::assertEquals($payload, $model->toRequestArray());
+            self::assertSame([], $model->validateForRequest());
+        }
+        foreach ([
+            ['prompt' => 'edit', 'images' => []],
+            ['prompt' => 'edit', 'images' => array_fill(0, 17, ['file_id' => 'file-123'])],
+            ['prompt' => 'edit', 'images' => [[]]],
+            ['prompt' => 'edit', 'images' => [['file_id' => 'file-123', 'image_url' => 'https://example.test/image.png']]],
+            ['prompt' => 'edit', 'images' => [['file_id' => 'file-123', 'unexpected' => 'value']]],
+        ] as $payload) {
+            try {
+                self::assertNotEmpty($class::fromRequestArray($payload)->validateForRequest());
+            } catch (InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testNullableSvgModelsPreserveNestedValuesAndValidateEffort(): void
+    {
+        $namespace = $this->generateModels('multipart-svg-model.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+            $config->enumUnknownDefault = EnumUnknownDefault::Throw;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\ImageEdit';
+        foreach ([
+            [],
+            ['svg' => null],
+            ['svg' => []],
+            ['svg' => ['model' => 'author']],
+            ['svg' => ['reasoning' => null]],
+            ['svg' => ['reasoning' => []]],
+            ['svg' => ['model' => 'author', 'reasoning' => ['effort' => 'high']]],
+        ] as $payload) {
+            $model = $class::fromRequestArray($payload);
+            self::assertSame($payload, $model->toRequestArray());
+            self::assertSame([], $model->validateForRequest());
+        }
+        self::assertSame('{"svg":{}}', json_encode($class::fromRequestArray(['svg' => []])->toRequestJsonValue(), JSON_THROW_ON_ERROR));
+        self::assertSame('{"svg":{"reasoning":{}}}', json_encode($class::fromRequestArray(['svg' => ['reasoning' => []]])->toRequestJsonValue(), JSON_THROW_ON_ERROR));
+        self::assertNotEmpty($class::fromRequestArray(['svg' => ['model' => '']])->validateForRequest());
+        try {
+            $invalid = $class::fromRequestArray(['svg' => ['reasoning' => ['effort' => 'invalid']]]);
+            self::assertNotEmpty($invalid->validateForRequest());
+        } catch (InvalidArgumentException|ValueError $exception) {
+            self::assertNotSame('', $exception->getMessage());
         }
     }
 
@@ -384,7 +516,7 @@ final class GeneratedModelRuntimeTest extends TestCase
             try {
                 $missing = $class::fromResponseArray([]);
                 self::assertNotEmpty($missing->validate());
-            } catch (\TypeError|\InvalidArgumentException|\UnexpectedValueException) {
+            } catch (TypeError|InvalidArgumentException|UnexpectedValueException) {
                 self::assertTrue(true);
             }
         }
@@ -394,7 +526,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $model = $archived::fromResponseArray(['archived_by' => null]);
             self::assertNotEmpty($model->validate());
-        } catch (\TypeError|\InvalidArgumentException|\UnexpectedValueException) {
+        } catch (TypeError|InvalidArgumentException|UnexpectedValueException) {
             self::assertTrue(true);
         }
     }
@@ -415,7 +547,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromRequestArray(['model' => 42]);
             self::fail('Expected non-string model identifier to be rejected.');
-        } catch (\TypeError|\InvalidArgumentException|\UnexpectedValueException) {
+        } catch (TypeError|InvalidArgumentException|UnexpectedValueException) {
             self::assertTrue(true);
         }
     }
@@ -474,14 +606,14 @@ final class GeneratedModelRuntimeTest extends TestCase
             try {
                 $class::fromArray($invalid);
                 self::fail('Required non-null properties must be present.');
-            } catch (\InvalidArgumentException $exception) {
+            } catch (InvalidArgumentException $exception) {
                 self::assertStringContainsString('additional_properties', $exception->getMessage());
             }
         }
         try {
             new $class('known', ['additional_properties' => 'conflict']);
             self::fail('Declared properties must not be supplied as additional properties.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('additional_properties', $exception->getMessage());
         }
     }
@@ -517,7 +649,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $batch::fromRequestArray(['files' => [['file_id' => 'file-2', 'unknown' => 1]]]);
             self::fail('Unexpected nested properties must not be discarded.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('unknown', $exception->getMessage());
         }
         $imageReference = $namespace . '\\ImageReference';
@@ -530,11 +662,11 @@ final class GeneratedModelRuntimeTest extends TestCase
             try {
                 $imageReference::fromRequestArray($invalidInput);
                 self::fail('Image references must contain exactly one alternative.');
-            } catch (\InvalidArgumentException) {
+            } catch (InvalidArgumentException) {
                 self::assertTrue(true);
             }
         }
-        $this->expectException(\TypeError::class);
+        $this->expectException(TypeError::class);
         $class::fromRequestArray(['expires_in_seconds' => null]);
     }
 
@@ -555,7 +687,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromRequestArray([]);
             self::fail('At least one required alternative must be present.');
-        } catch (\InvalidArgumentException) {
+        } catch (InvalidArgumentException) {
             self::assertTrue(true);
         }
     }
@@ -608,14 +740,14 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             ($namespace . '\\ExtendedAnyChoice')::fromArray(['kind' => 'beta']);
             self::fail('Each distributed union branch must retain its required object properties.');
-        } catch (\InvalidArgumentException) {
+        } catch (InvalidArgumentException) {
             self::assertTrue(true);
         }
 
         try {
             ($namespace . '\\AmbiguousChoice')::fromArray($anyInput);
             self::fail('oneOf must reject values that match more than one branch.');
-        } catch (\InvalidArgumentException) {
+        } catch (InvalidArgumentException) {
             self::assertTrue(true);
         }
 
@@ -641,7 +773,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame('default-name', $inlineAnyDefaults->matches[0]->name);
         self::assertSame($inlineAnyInput, $inlineAnyDefaults->matches[1]);
 
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $left::fromArray(['kind' => 'unknown']);
     }
 
@@ -673,7 +805,7 @@ final class GeneratedModelRuntimeTest extends TestCase
             try {
                 $translation::fromResponseArray($invalid);
                 self::fail('Translation oneOf must reject zero or multiple matches.');
-            } catch (\InvalidArgumentException $exception) {
+            } catch (InvalidArgumentException $exception) {
                 self::assertStringContainsString('exactly one', $exception->getMessage());
             }
         }
@@ -703,7 +835,7 @@ final class GeneratedModelRuntimeTest extends TestCase
             try {
                 $class::fromArray(['values' => $values]);
                 self::fail('JSON-equal items must not satisfy uniqueItems.');
-            } catch (\InvalidArgumentException $exception) {
+            } catch (InvalidArgumentException $exception) {
                 self::assertStringContainsString('exactly one', $exception->getMessage());
             }
 
@@ -739,7 +871,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromArray(['number' => 9007199254740993]);
             self::fail('Distinct large integers must not match the same numeric constant.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('exactly one', $exception->getMessage());
         }
 
@@ -779,7 +911,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         $wire = ['identifier' => 'id-123', 'timestamp' => '2026-09-29T10:15:30+00:00', 'value' => ['a' => 1]];
         $model = $class::fromArray($wire);
 
-        self::assertInstanceOf(\DateTimeImmutable::class, $model->timestamp);
+        self::assertInstanceOf(DateTimeImmutable::class, $model->timestamp);
         self::assertSame($wire, $model->toArray());
         self::assertSame([], $model->validate());
         self::assertNotEmpty($class::fromArray(array_replace($wire, ['identifier' => 'bad']))->validate());
@@ -789,7 +921,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertContains('identifiers must contain at least 1 item(s).', $class::fromArray(array_replace($wire, ['identifiers' => []]))->validate());
         $withTimestampArray = array_replace($wire, ['timestamps' => ['2026-09-29T10:15:30+00:00']]);
         $timestampModel = $class::fromArray($withTimestampArray);
-        self::assertInstanceOf(\DateTimeImmutable::class, $timestampModel->timestamps[0]);
+        self::assertInstanceOf(DateTimeImmutable::class, $timestampModel->timestamps[0]);
         self::assertSame($withTimestampArray, $timestampModel->toArray());
         self::assertSame([], $timestampModel->validate());
         $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
@@ -824,11 +956,133 @@ final class GeneratedModelRuntimeTest extends TestCase
             try {
                 $class::fromArray($invalid);
                 self::fail('Union values must match exactly one declared branch.');
-            } catch (\InvalidArgumentException) {
+            } catch (InvalidArgumentException) {
                 self::assertTrue(true);
             }
         }
         $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
+    public function testScalarAndArrayUnionBranchesRoundTrip(): void
+    {
+        $namespace = $this->generateModels('scalar-array-union.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        });
+        $this->registerModelAutoloader($namespace);
+        $requestClass = $namespace . '\\Request';
+        $unionClass = $namespace . '\\Input';
+        $itemClass = $namespace . '\\Item';
+
+        foreach (['Hello', [], [['role' => 'user', 'content' => 'Hello']]] as $input) {
+            $request = $requestClass::fromRequestArray(['input' => $input]);
+            self::assertInstanceOf($unionClass, $request->input);
+            self::assertSame($input, $request->input->toArray());
+            self::assertSame(['input' => $input], json_decode(json_encode($request->toRequestJsonValue(), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR));
+            self::assertSame([], $request->validateForRequest());
+        }
+
+        $item = $itemClass::fromArray(['role' => 'assistant', 'content' => 'Hello']);
+        $modelRequest = $requestClass::fromRequestArray(['input' => [$item]]);
+        self::assertSame('{"input":[{"role":"assistant","content":"Hello"}]}', json_encode($modelRequest->toRequestJsonValue(), JSON_THROW_ON_ERROR));
+
+        $objectRequest = $requestClass::fromRequestArray(['input' => [['role' => 'user', 'content' => 'Hello', 'options' => new stdClass()]]]);
+        self::assertSame('{"input":[{"role":"user","content":"Hello","options":{}}]}', json_encode($objectRequest->toRequestJsonValue(), JSON_THROW_ON_ERROR));
+
+        foreach ([
+            null,
+            123,
+            ['role' => 'user'],
+            [['role' => 'system', 'content' => 'Hello']],
+            [['role' => 'user']],
+            [['role' => 'user', 'content' => 'Hello', 'options' => []]],
+        ] as $invalid) {
+            try {
+                $unionClass::fromArray($invalid);
+                self::fail('Union values must match exactly one declared branch.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+        }
+        self::assertNotSame([], (new $unionClass([['role' => 'user']], []))->validateForRequest());
+        try {
+            ($namespace . '\\AmbiguousInput')::fromArray([['first' => 'a', 'second' => 'b']]);
+            self::fail('Overlapping item branches must not match oneOf.');
+        } catch (InvalidArgumentException) {
+            self::assertTrue(true);
+        }
+        $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
+    }
+
+    #[DataProvider('nullableMapPresenceModes')]
+    public function testNullableMapUnionHydratesAndPreservesJsonShape(PropertyPresenceMode $mode): void
+    {
+        $namespace = $this->generateModels('nullable-map-union.yaml', static function (GeneratorConfig $config) use ($mode): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+            $config->propertyPresenceMode = $mode;
+            $config->omitNullsInToArray = false;
+        });
+        $this->registerModelAutoloader($namespace);
+        $recordClass = $namespace . '\\Record';
+        $metadataClass = $namespace . '\\Metadata';
+
+        foreach ([[], ['source' => 'import']] as $map) {
+            $record = $recordClass::fromResponseArray(['metadata' => $map, 'tool_choice' => 'auto']);
+            self::assertInstanceOf($metadataClass, $record->metadata);
+            self::assertSame($map, $record->metadata->toArray());
+            $json = json_decode(json_encode($record->toResponseJsonValue(), JSON_THROW_ON_ERROR), false, 512, JSON_THROW_ON_ERROR);
+            self::assertInstanceOf(stdClass::class, $json->metadata);
+            self::assertSame($map, get_object_vars($json->metadata));
+            self::assertSame([], $record->validateForResponse());
+        }
+        $null = $recordClass::fromResponseArray(['metadata' => null]);
+        self::assertNull($null->metadata);
+        $json = json_decode(json_encode($null->toResponseJsonValue(), JSON_THROW_ON_ERROR), false, 512, JSON_THROW_ON_ERROR);
+        self::assertObjectHasProperty('metadata', $json);
+        self::assertNull($json->metadata);
+        self::assertNull($metadataClass::fromArray(null)->toRequestJsonValue());
+        self::assertSame('{}', json_encode($metadataClass::fromArray([])->toRequestJsonValue(), JSON_THROW_ON_ERROR));
+        $absent = $recordClass::fromResponseArray([]);
+        if ($mode === PropertyPresenceMode::Null) {
+            self::assertNull($absent->metadata);
+        } else {
+            self::assertSame($namespace . '\\UnsetValue', get_debug_type($absent->metadata));
+        }
+        foreach ([['source' => 42], ['not an object']] as $invalid) {
+            try {
+                $metadataClass::fromArray($invalid);
+                self::fail('Metadata must be an object with string values or null.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+        }
+    }
+
+    public static function nullableMapPresenceModes(): array
+    {
+        return [[PropertyPresenceMode::Null], [PropertyPresenceMode::Sentinel]];
+    }
+
+    public function testScalarEnumAndObjectUnionBranchesRoundTrip(): void
+    {
+        $namespace = $this->generateModels('nullable-map-union.yaml', static function (GeneratorConfig $config): void {
+            $config->validationStrategy = ValidationStrategy::NativeMethod;
+        });
+        $this->registerModelAutoloader($namespace);
+        $choice = $namespace . '\\ToolChoice';
+        $record = ($namespace . '\\Record')::fromResponseArray(['tool_choice' => 'auto']);
+        self::assertInstanceOf($choice, $record->toolChoice);
+        self::assertSame('auto', $record->toolChoice->toResponseJsonValue());
+        $object = $choice::fromArray(['type' => 'function', 'name' => 'lookup']);
+        self::assertInstanceOf($namespace . '\\ToolChoiceFunction', $object->matches[0]);
+        foreach (['invalid', ['type' => 'function']] as $invalid) {
+            try {
+                $choice::fromArray($invalid);
+                self::fail('A tool choice must match its declared branches.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+        }
     }
 
     public function testInlineComposedObjectUnionBranchesRoundTrip(): void
@@ -853,7 +1107,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromArray(['kind' => 'composed']);
             self::fail('Every allOf member must match the composed branch.');
-        } catch (\InvalidArgumentException) {
+        } catch (InvalidArgumentException) {
             self::assertTrue(true);
         }
         $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
@@ -877,7 +1131,7 @@ final class GeneratedModelRuntimeTest extends TestCase
                 if ($policy !== EnumUnknownDefault::Raw) {
                     self::fail('Null is not permitted for non-nullable enum array items.');
                 }
-            } catch (\InvalidArgumentException|\ValueError) {
+            } catch (InvalidArgumentException|ValueError) {
                 self::assertNotSame(EnumUnknownDefault::Raw, $policy);
             }
 
@@ -887,7 +1141,7 @@ final class GeneratedModelRuntimeTest extends TestCase
                 try {
                     $class::fromArray(['requiredValues' => ['unknown']]);
                     self::fail('Unknown enum array values must be rejected.');
-                } catch (\InvalidArgumentException|\ValueError) {
+                } catch (InvalidArgumentException|ValueError) {
                     self::assertTrue(true);
                 }
             }
@@ -920,7 +1174,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromArray($workflow + ['extra' => true]);
             self::fail('The maxProperties constraint must reject extra properties.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('oneOf', $exception->getMessage());
         }
     }
@@ -943,7 +1197,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $payloadClass::fromArray(['disabled' => true, 'state' => true]);
             self::fail('A boolean value outside the enum must be rejected.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('Unknown value for disabled', $exception->getMessage());
         }
     }
@@ -969,7 +1223,7 @@ final class GeneratedModelRuntimeTest extends TestCase
                     try {
                         $disabled::fromArray($unknown);
                         self::fail('Unknown boolean enum values must throw.');
-                    } catch (\ValueError) {
+                    } catch (ValueError) {
                         self::assertTrue(true);
                     }
                 } elseif ($policy === EnumUnknownDefault::Null) {
@@ -1006,7 +1260,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromArray(['id' => 'id-1', 'shared' => 'value']);
             self::fail('Required properties from allOf branches must be merged.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('name', $exception->getMessage());
         }
     }
@@ -1042,8 +1296,8 @@ final class GeneratedModelRuntimeTest extends TestCase
         ];
         $model = $class::fromArray($input);
 
-        self::assertInstanceOf(\DateTimeInterface::class, $model->createdAt);
-        self::assertInstanceOf(\DateTimeInterface::class, $model->pushedAt);
+        self::assertInstanceOf(DateTimeInterface::class, $model->createdAt);
+        self::assertInstanceOf(DateTimeInterface::class, $model->pushedAt);
         self::assertSame($input['created_at'], $model->createdAt->format(DATE_ATOM));
         self::assertSame($input['pushed_at'], $model->pushedAt->format(DATE_ATOM));
         self::assertSame($input, $model->toArray());
@@ -1109,7 +1363,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromArray(['requiredNullable' => null]);
             self::fail('A missing required property must be rejected.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('requiredValue', $exception->getMessage());
         }
 
@@ -1120,7 +1374,7 @@ final class GeneratedModelRuntimeTest extends TestCase
                 'optionalValue' => null,
             ]);
             self::fail('Null must not be accepted for an optional non-nullable property.');
-        } catch (\TypeError) {
+        } catch (TypeError) {
             self::assertTrue(true);
         }
     }
@@ -1179,7 +1433,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         self::assertSame(['enabled' => false], $optionalOnly->toArray());
         self::assertSame($unset::Value, $optionalOnly->note);
 
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Missing required property requiredValue.');
         $class::fromArrayWithDefaults(['requiredNullable' => null]);
     }
@@ -1220,7 +1474,7 @@ final class GeneratedModelRuntimeTest extends TestCase
             ['number' => 3, 'unit' => 'kg'],
             $union::fromArrayWithDefaults(['number' => 3, 'unit' => 'kg'])->toArray(),
         );
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $union::fromArrayWithDefaults(['text' => 'hello', 'number' => 3]);
     }
 
@@ -1265,7 +1519,7 @@ final class GeneratedModelRuntimeTest extends TestCase
     {
         foreach ([
             [EnumUnknownDefault::Null, null],
-            [EnumUnknownDefault::Throw, \ValueError::class],
+            [EnumUnknownDefault::Throw, ValueError::class],
             [EnumUnknownDefault::Raw, 'pending'],
         ] as [$policy, $expected]) {
             $namespace = $this->generateModels(
@@ -1277,11 +1531,11 @@ final class GeneratedModelRuntimeTest extends TestCase
             $this->registerModelAutoloader($namespace);
 
             $enumClass = $namespace . '\\OrderStatus';
-            if ($expected === \ValueError::class) {
+            if ($expected === ValueError::class) {
                 try {
                     $enumClass::fromArray('unknown');
                     self::fail('Throw policy must reject unknown enum values.');
-                } catch (\ValueError) {
+                } catch (ValueError) {
                     self::assertTrue(true);
                 }
             } elseif ($expected === null) {
@@ -1301,7 +1555,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         $this->registerModelAutoloader($namespace);
 
         $orderClass = $namespace . '\\Order';
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $orderClass::fromArray([
             'id' => 'order-1',
             'total' => ['amount' => 250, 'currency' => 'USD'],
@@ -1316,6 +1570,14 @@ final class GeneratedModelRuntimeTest extends TestCase
         $this->registerModelAutoloader($namespace);
 
         $payloadClass = $namespace . '\\NullablePayload';
+        $constructor = new ReflectionMethod($payloadClass, '__construct');
+        $parameters = $constructor->getParameters();
+        $defaultNull = array_values(array_filter(
+            $parameters,
+            static fn (ReflectionParameter $parameter): bool => $parameter->getName() === 'defaultNull',
+        ));
+        self::assertCount(1, $defaultNull);
+        self::assertNull($defaultNull[0]->getDefaultValue());
         $payload = $payloadClass::fromArray([
             'requiredString' => null,
             'requiredInteger' => 2,
@@ -1361,7 +1623,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $payloadClass::fromArray(['requiredInteger' => 1, 'requiredInlineInteger' => 3]);
             self::fail('A missing required nullable enum must not be treated as an explicit null.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('requiredString', $exception->getMessage());
         }
 
@@ -1372,7 +1634,7 @@ final class GeneratedModelRuntimeTest extends TestCase
                 'requiredInlineInteger' => 3,
             ]);
             self::fail('An unknown non-null value must not be accepted as an explicit null.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('Unknown value for requiredString', $exception->getMessage());
         }
     }
@@ -1417,7 +1679,7 @@ final class GeneratedModelRuntimeTest extends TestCase
         try {
             $class::fromArray(['scalar' => []]);
             self::fail('Values outside the declared type union must be rejected.');
-        } catch (\TypeError) {
+        } catch (TypeError) {
             self::assertTrue(true);
         }
     }
@@ -1469,19 +1731,116 @@ final class GeneratedModelRuntimeTest extends TestCase
         );
     }
 
+    public function testSharedDiscriminatedUnionHydratesNestedOutputWithoutDataLoss(): void
+    {
+        $namespace = $this->generateModels('shared-discriminator-unions.yaml');
+        $this->registerModelAutoloader($namespace);
+        $first = $namespace . '\\FirstItem';
+        $second = $namespace . '\\SecondItem';
+        $data = ['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Hello']]];
+
+        self::assertInstanceOf($namespace . '\\Message', $first::fromResponseArray($data));
+        $item = $second::fromResponseArray($data);
+        self::assertInstanceOf($namespace . '\\Message', $item->matches[0]);
+        $content = $item->matches[0]->content[0];
+        self::assertInstanceOf($namespace . '\\Text', $content->matches[0]);
+        self::assertSame('Hello', $content->matches[0]->text);
+        self::assertSame($data, $item->toResponseArray());
+        self::assertSame($data, json_decode(json_encode($item->toResponseJsonValue(), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR));
+
+        $call = $second::fromResponseArray(['type' => 'function_call', 'name' => 'lookup']);
+        self::assertInstanceOf($namespace . '\\Call', $call->matches[0]);
+        foreach ([
+            ['type' => 'unknown'],
+            ['type' => 'message', 'content' => [['type' => 'output_text']]],
+        ] as $invalid) {
+            try {
+                $second::fromResponseArray($invalid);
+                self::fail('A shared discriminated union must reject unmatched branches.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+        }
+        try {
+            ($namespace . '\\AmbiguousItem')::fromResponseArray($data);
+            self::fail('Overlapping shared discriminator branches must not match oneOf.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('exactly one', $exception->getMessage());
+        }
+    }
+
+    public function testMappedSharedDiscriminatorSupportsDefaults(): void
+    {
+        $namespace = $this->generateModels('shared-discriminator-unions.yaml', static function (GeneratorConfig $config): void {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\SecondItem';
+        $data = ['type' => 'function_call', 'name' => 'lookup'];
+
+        $item = $class::fromArrayWithDefaults($data);
+        self::assertInstanceOf($namespace . '\\Call', $item->matches[0]);
+        self::assertSame($data, $item->toArray());
+    }
+
+    public function testMappedDiscriminatorSupportsBranchesWithExistingParent(): void
+    {
+        $namespace = $this->generateModels('mapped-discriminator-existing-parent.yaml');
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\Event';
+        $data = ['id' => '42', 'kind' => 'created'];
+
+        $event = $class::fromResponseArray($data);
+        self::assertInstanceOf($namespace . '\\Created', $event->matches[0]);
+        self::assertInstanceOf($namespace . '\\Base', $event->matches[0]);
+        self::assertSame($data, $event->toResponseArray());
+    }
+
+    public function testNestedObjectUnionWrappersHydrateAndRoundTrip(): void
+    {
+        $namespace = $this->generateModels('nested-object-union-wrappers.yaml', static function (GeneratorConfig $config): void {
+            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
+        });
+        $this->registerModelAutoloader($namespace);
+        $class = $namespace . '\\Outer';
+
+        $nested = $class::fromArrayWithDefaults(['kind' => 'first']);
+        self::assertInstanceOf($namespace . '\\Inner', $nested->matches[0]);
+        self::assertInstanceOf($namespace . '\\First', $nested->matches[0]->matches[0]);
+        self::assertSame(['kind' => 'first'], $nested->toResponseArray());
+
+        $third = $class::fromResponseArray(['kind' => 'third']);
+        self::assertInstanceOf($namespace . '\\Third', $third->matches[0]);
+        self::assertSame(['kind' => 'third'], $third->toResponseArray());
+
+        $strategyClass = $namespace . '\\RequestStrategy';
+        foreach ([['kind' => 'auto'], ['kind' => 'manual', 'size' => 3]] as $data) {
+            $strategy = $strategyClass::fromArrayWithDefaults($data);
+            self::assertInstanceOf($namespace . '\\Strategy', $strategy->matches[0]);
+            self::assertSame($data, $strategy->toRequestArray());
+            self::assertSame($data, $strategy->toResponseArray());
+        }
+        try {
+            $strategyClass::fromArray(['kind' => 'manual', 'size' => 0]);
+            self::fail('Invalid union branch was accepted.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertNotSame('', $exception->getMessage());
+        }
+    }
+
     public function testAllOfObjectIntersectionsCombineRequiredProperties(): void
     {
         $namespace = $this->generateModels('composition-test.yaml');
         $this->registerModelAutoloader($namespace);
         $class = $namespace . '\\NamedAddress';
-        $constructor = (new \ReflectionClass($class))->getConstructor();
+        $constructor = (new ReflectionClass($class))->getConstructor();
         self::assertNotFalse($constructor);
 
         $requiredParameters = array_map(
-            static fn (\ReflectionParameter $parameter): string => $parameter->getName(),
+            static fn (ReflectionParameter $parameter): string => $parameter->getName(),
             array_filter(
                 $constructor->getParameters(),
-                static fn (\ReflectionParameter $parameter): bool => !$parameter->isOptional(),
+                static fn (ReflectionParameter $parameter): bool => !$parameter->isOptional(),
             ),
         );
         self::assertContains('label', $requiredParameters);
@@ -1548,26 +1907,31 @@ final class GeneratedModelRuntimeTest extends TestCase
             'name must have length <= 6.',
             $profileClass::fromArray(['name' => 'Beatrice', 'label' => 'home'])->validate(),
         );
-        $profileConstructor = (new \ReflectionClass($profileClass))->getConstructor();
+        $profileConstructor = (new ReflectionClass($profileClass))->getConstructor();
         self::assertNotFalse($profileConstructor);
         $requiredParameters = array_map(
-            static fn (\ReflectionParameter $parameter): string => $parameter->getName(),
+            static fn (ReflectionParameter $parameter): string => $parameter->getName(),
             array_filter(
                 $profileConstructor->getParameters(),
-                static fn (\ReflectionParameter $parameter): bool => !$parameter->isOptional(),
+                static fn (ReflectionParameter $parameter): bool => !$parameter->isOptional(),
             ),
         );
         self::assertContains('label', $requiredParameters);
     }
 
-    public function testUndiscriminatedCompositionFailsRatherThanSilentlyLosingInput(): void
+    public function testUndiscriminatedCompositionPreservesSharedDiscriminatorBranches(): void
     {
         $namespace = $this->generateModels('composition-test.yaml');
         $this->registerModelAutoloader($namespace);
 
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('No schema branch matched UnlabelledAnimal.');
-        ($namespace . '\\UnlabelledAnimal')::fromArray(['type' => 'dog', 'breed' => 'collie']);
+        $class = $namespace . '\\UnlabelledAnimal';
+        $data = ['type' => 'dog', 'breed' => 'collie'];
+        $animal = $class::fromArray($data);
+        self::assertInstanceOf($namespace . '\\Dog', $animal->matches[0]);
+        self::assertSame($data, $animal->toArray());
+
+        $this->expectException(InvalidArgumentException::class);
+        $class::fromArray(['type' => 'dog']);
     }
 
     public function testCircularTreeRoundTripsNestedChildren(): void
@@ -1677,18 +2041,18 @@ final class GeneratedModelRuntimeTest extends TestCase
         ]);
 
         self::assertSame(30, strlen($model->name));
-        $constructor = new \ReflectionMethod($pluginClass, '__construct');
+        $constructor = new ReflectionMethod($pluginClass, '__construct');
         $password = $constructor->getParameters()[1];
         self::assertSame(
-            [\SensitiveParameter::class],
-            array_map(static fn (\ReflectionAttribute $attribute): string => $attribute->getName(), $password->getAttributes()),
+            [SensitiveParameter::class],
+            array_map(static fn (ReflectionAttribute $attribute): string => $attribute->getName(), $password->getAttributes()),
         );
     }
 
     /**
-     * @param (\Closure(GeneratorConfig): void)|null $configure
+     * @param (Closure(GeneratorConfig): void)|null $configure
      */
-    private function generateModels(string $fixture, ?\Closure $configure = null): string
+    private function generateModels(string $fixture, ?Closure $configure = null): string
     {
         $suffix = bin2hex(random_bytes(6));
         $namespace = 'Generated\\Runtime' . $suffix;

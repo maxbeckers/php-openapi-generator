@@ -14,6 +14,10 @@ use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Validator\Validation;
+use Closure;
+use DateTimeInterface;
+use Exception;
+use InvalidArgumentException;
 
 final class GeneratedValidationRuntimeTest extends TestCase
 {
@@ -21,7 +25,7 @@ final class GeneratedValidationRuntimeTest extends TestCase
 
     private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
-    private ?\Closure $autoloader = null;
+    private ?Closure $autoloader = null;
     private string $namespace;
 
     protected function setUp(): void
@@ -68,7 +72,6 @@ final class GeneratedValidationRuntimeTest extends TestCase
             [['callback' => 'not a url'], 'callback must be a valid URI.'],
             [['child' => ['label' => 'x']], 'child.label must have length >= 2.'],
             [['children' => [['label' => 'x']]], 'children.0.label must have length >= 2.'],
-            [['__remove' => ['code']], 'code must have length >= 2.'],
         ];
 
         foreach ($cases as [$overrides, $expectedError]) {
@@ -77,7 +80,11 @@ final class GeneratedValidationRuntimeTest extends TestCase
         }
 
         $dateTimeModel = $payloadClass::fromArray(self::validPayload());
-        self::assertInstanceOf(\DateTimeInterface::class, $dateTimeModel->occurredAt);
+        self::assertInstanceOf(DateTimeInterface::class, $dateTimeModel->occurredAt);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Missing required property code.');
+        $payloadClass::fromArray(self::validPayload(['__remove' => ['code']]));
     }
 
     public function testZeroMinimumLengthDoesNotGenerateImpossibleChecks(): void
@@ -148,14 +155,14 @@ final class GeneratedValidationRuntimeTest extends TestCase
         try {
             $unionClass::fromArray(['text' => 'hello', 'count' => 12]);
             self::fail('oneOf must reject payloads matching multiple branches.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('exactly one', $exception->getMessage());
         }
 
         try {
             $anyOfClass::fromArray(['unknown' => true]);
             self::fail('anyOf must reject payloads matching no branches.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertStringContainsString('at least one', $exception->getMessage());
         }
     }
@@ -176,7 +183,7 @@ final class GeneratedValidationRuntimeTest extends TestCase
     ): void {
         $this->generateValidationModels($strategy);
 
-        $this->expectException(\Exception::class);
+        $this->expectException(Exception::class);
         ($this->namespace . '\\ValidationPayload')::fromArray(
             self::validPayload([$field => $value]),
         );
@@ -231,7 +238,6 @@ final class GeneratedValidationRuntimeTest extends TestCase
             [['callback' => 'not a url'], 'callback'],
             [['child' => ['label' => 'x']], 'label'],
             [['children' => [['label' => 'x']]], 'label'],
-            [['__remove' => ['code']], 'code'],
         ];
 
         foreach ($cases as [$overrides, $expectedPath]) {
@@ -239,6 +245,10 @@ final class GeneratedValidationRuntimeTest extends TestCase
             self::assertNotCount(0, $violations, 'Expected Symfony violation for ' . $expectedPath);
             self::assertStringContainsString($expectedPath, (string) $violations[0]->getPropertyPath());
         }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Missing required property code.');
+        $payloadClass::fromArray(self::validPayload(['__remove' => ['code']]));
     }
 
     public function testLaravelRulesValidateBoundaryValuesFormatsEnumsAndNestedModels(): void

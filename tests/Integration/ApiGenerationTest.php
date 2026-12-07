@@ -13,6 +13,9 @@ use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 
 /**
  * Integration tests for server-side and client-side code generation.
@@ -139,8 +142,8 @@ class ApiGenerationTest extends TestCase
                 $config->validationStrategy = ValidationStrategy::NativeMethod;
                 $config->outputDir = $this->outputDir . DIRECTORY_SEPARATOR . $fixture . DIRECTORY_SEPARATOR . $index;
                 $this->service->generate($config, self::FIXTURES_DIR);
-                $files = new \RecursiveIteratorIterator(
-                    new \RecursiveDirectoryIterator($config->outputDir, \FilesystemIterator::SKIP_DOTS),
+                $files = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator($config->outputDir, FilesystemIterator::SKIP_DOTS),
                 );
                 foreach ($files as $file) {
                     if (!$file->isFile() || $file->getExtension() !== 'php') {
@@ -469,7 +472,10 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('AccountsApiController.php');
 
         self::assertStringContainsString('Account::fromRequestArray($data)', $content);
-        self::assertStringContainsString('return new JsonResponse($result->toResponseJsonValue(), 201);', $content);
+        self::assertStringContainsString(
+            'return new JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));',
+            $content,
+        );
     }
 
     public function testLaravelControllerUsesDirectionalDtoMethodsForReadWriteFlags(): void
@@ -481,7 +487,10 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('AccountsApiController.php');
 
         self::assertStringContainsString('Account::fromRequestArray($data)', $content);
-        self::assertStringContainsString('return new \\Illuminate\\Http\\JsonResponse($result->toResponseJsonValue(), 201);', $content);
+        self::assertStringContainsString(
+            'return new \\Illuminate\\Http\\JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));',
+            $content,
+        );
     }
 
     // =========================================================================
@@ -603,7 +612,7 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('OrdersApiClient.php');
 
-        self::assertStringContainsString('Order::fromResponseArray($data)', $content);
+        self::assertStringContainsString('Order::fromResponseArray($data, $jsonShape)', $content);
     }
 
     public function testSymfonyClientDeserializesArrayItems(): void
@@ -664,7 +673,7 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('OrdersApiClient.php');
 
-        self::assertStringContainsString('$result = Order::fromResponseArray($data);', $content);
+        self::assertStringContainsString('$result = Order::fromResponseArray($data, $jsonShape);', $content);
         self::assertStringContainsString('$this->validateNativeResponsePayload($result);', $content);
         self::assertStringContainsString('return $result;', $content);
     }
@@ -710,7 +719,7 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('AccountsApiClient.php');
 
         self::assertStringContainsString("'json' => \$body->toRequestJsonValue()", $content);
-        self::assertStringContainsString('Account::fromResponseArray($data)', $content);
+        self::assertStringContainsString('Account::fromResponseArray($data, $jsonShape)', $content);
     }
 
     // =========================================================================
@@ -920,9 +929,9 @@ class ApiGenerationTest extends TestCase
         if (!is_dir($dir)) {
             return;
         }
-        $files = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
+        $files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
         );
         foreach ($files as $file) {
             $file->isDir() ? rmdir($file->getRealPath()) : unlink($file->getRealPath());

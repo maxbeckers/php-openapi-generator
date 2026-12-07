@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ApiGroupContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\OperationContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ParameterContext;
@@ -19,6 +21,7 @@ use MaxBeckers\OpenApiGenerator\Spec\Operation;
 use MaxBeckers\OpenApiGenerator\Spec\Parameter;
 use MaxBeckers\OpenApiGenerator\Spec\Response;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use InvalidArgumentException;
 
 /**
  * Builds ApiGroupContext objects from an OpenApiSpec.
@@ -68,7 +71,7 @@ readonly class OperationContextBuilder
                 );
                 foreach ($groups[$tag] ?? [] as $existingOperation) {
                     if ($existingOperation->operationId === $opCtx->operationId) {
-                        throw new \InvalidArgumentException(sprintf(
+                        throw new InvalidArgumentException(sprintf(
                             'Operations "%s" and "%s" in tag "%s" both normalize to PHP method "%s".',
                             $existingOperation->operationId,
                             $opCtx->operationId,
@@ -137,7 +140,10 @@ readonly class OperationContextBuilder
                             continue;
                         }
                         $isArray = str_ends_with($returnType, '[]');
-                        $type = $isArray ? substr($returnType, 0, -2) : $returnType;
+                        $type = $returnType;
+                        while (str_ends_with($type, '[]')) {
+                            $type = substr($type, 0, -2);
+                        }
                         if (!$isArray || $this->config->generationTarget === GenerationTarget::Client) {
                             $imports->add($type);
                         }
@@ -195,7 +201,7 @@ readonly class OperationContextBuilder
                 $handlerMethod = 'handle' . ucfirst($context->operationId);
                 $normalizedName = strtolower($context->operationId);
                 if (isset($methodNames[$normalizedName])) {
-                    throw new \InvalidArgumentException(sprintf(
+                    throw new InvalidArgumentException(sprintf(
                         'Webhook operations "%s" and "%s" both normalize to PHP method "%s".',
                         $methodNames[$normalizedName],
                         $name,
@@ -299,10 +305,34 @@ readonly class OperationContextBuilder
             }
         }
 
-        [$requestBodyType, $requestBodyRequired, $requestBodyContentType, $requestBodyContentTypes, $requestBodyEncoding, $requestBodyMultipartFields, $requestBodyFormFields, $requestBodyJsonFields] = $this->resolveRequestBody(
+        [
+            $requestBodyType,
+            $requestBodyRequired,
+            $requestBodyContentType,
+            $requestBodyContentTypes,
+            $requestBodyEncoding,
+            $requestBodyMultipartFields,
+            $requestBodyFormFields,
+            $requestBodyJsonFields,
+            $requestBodyMultipartAllowsAdditionalProperties,
+            $requestBodyJsonAllowsAdditionalProperties,
+            $requestBodyMultipartTypeCheckRequired,
+            $requestBodyJsonTypeCheckRequired,
+        ] = $this->resolveRequestBody(
             $operation,
             $components,
         );
+        $requestSchema = $requestBodyContentType !== null
+            ? ($operation->requestBody?->content[$requestBodyContentType]->schema ?? null)
+            : null;
+        $requestBodyAllowsNull = !$requestBodyRequired && $requestSchema !== null && $this->isNullableSchema($requestSchema, $components);
+        $requestShapeSchema = $requestSchema !== null && $requestSchema->ref !== null
+            ? ($components->schemas[SchemaReference::lastSegment($requestSchema->ref)] ?? null)
+            : $requestSchema;
+        $requestShapeTypes = $requestShapeSchema->types ?? [];
+        $requestBodyRequiresJsonObject = $requestShapeSchema !== null
+            && $requestShapeSchema->hasType('object')
+            && array_diff($requestShapeTypes, ['object', 'null']) === [];
         $requestMediaTypeParameterName = 'requestMediaType';
         $parameterNames = array_map(
             static fn (ParameterContext $parameter): string => $parameter->name,
@@ -375,7 +405,16 @@ readonly class OperationContextBuilder
             }
             foreach ($successMediaResponses as $status => $representations) {
                 if ($this->config->generationTarget === GenerationTarget::Server && $this->config->typedResponses
-                    && $this->responseRepresentation->supportsServerSuccessAlternatives($operation, (string) $status, $components)
+                    && $this->responseRepresentation->supportsServerSuccessAlternatives(
+                        $operation,
+                        (string) $status,
+                        $components,
+                        in_array($this->config->frameworkTarget, [
+                            FrameworkTarget::Symfony,
+                            FrameworkTarget::Laravel,
+                            FrameworkTarget::Psr15,
+                        ], true),
+                    )
                 ) {
                     $serverMediaAlternatives[(int) $status] = $representations;
                     unset($serverSingleJsonSuccessModels[(int) $status]);
@@ -419,7 +458,7 @@ readonly class OperationContextBuilder
             errorResponses: $errorResponses,
             errorMediaModels: $errorMediaModels,
             security: $security,
-            returnsEnum: $this->isEnumType(str_ends_with($returnType, '[]') ? substr($returnType, 0, -2) : $returnType, $components),
+            returnsEnum: $this->isEnumType(str_replace('[]', '', $returnType), $components),
             requestBodyContentType: $requestBodyContentType,
             requestBodyContentTypes: $requestBodyContentTypes,
             requestMediaTypeParameterName: $requestMediaTypeParameterName,
@@ -428,12 +467,19 @@ readonly class OperationContextBuilder
             requestBodyIsEnum: $requestBodyType !== null && $this->isEnumType(str_ends_with($requestBodyType, '[]') ? substr($requestBodyType, 0, -2) : $requestBodyType, $components),
             requestBodyFormFields: $requestBodyFormFields,
             requestBodyJsonFields: $requestBodyJsonFields,
+            requestBodyMultipartAllowsAdditionalProperties: $requestBodyMultipartAllowsAdditionalProperties,
+            requestBodyJsonAllowsAdditionalProperties: $requestBodyJsonAllowsAdditionalProperties,
+            requestBodyAllowsNull: $requestBodyAllowsNull,
+            requestBodyRequiresJsonObject: $requestBodyRequiresJsonObject,
+            requestBodyMultipartTypeCheckRequired: $requestBodyMultipartTypeCheckRequired,
+            requestBodyJsonTypeCheckRequired: $requestBodyJsonTypeCheckRequired,
             multipartFilesParameterName: $multipartFilesParameterName,
             successMediaResponses: $successMediaResponses,
             serverMediaAlternatives: $serverMediaAlternatives,
             serverSingleJsonSuccessModels: $serverSingleJsonSuccessModels,
             clientStatusMediaResponses: $clientStatusMediaResponses,
             clientArrayObjectUnionMedia: $clientArrayObjectUnionMedia,
+            unmodeledJsonObjectResponse: $this->hasUnmodeledJsonObjectSuccess($operation, $components),
         );
     }
 
@@ -450,9 +496,6 @@ readonly class OperationContextBuilder
         $requirements = $operation->security ?? $globalSecurity ?? [];
         $alternatives = [];
         foreach ($requirements as $requirement) {
-            if (!is_array($requirement)) {
-                continue;
-            }
             $names = array_map('strval', array_keys($requirement));
             foreach ($names as $name) {
                 if (!isset($schemes[$name])) {
@@ -541,7 +584,7 @@ readonly class OperationContextBuilder
                 ? $this->schemaToPhpType($param->schema, $components)
                 : 'string';
             $isObject = $param->schema !== null && $this->isObjectParameterSchema($param->schema, $components);
-            if ($isObject && $param->schema?->ref === null) {
+            if ($isObject && $param->schema->ref === null) {
                 $phpType = 'array';
             }
             [$format, $valueType] = $param->schema !== null
@@ -565,6 +608,8 @@ readonly class OperationContextBuilder
                 $itemType = substr($phpType, 0, -2);
                 $docType = 'list<' . (str_contains($itemType, '\\') ? '\\' . ltrim($itemType, '\\') : $itemType) . '>';
                 $phpType = 'array';
+            } elseif ($phpType === 'array' && $docType === null) {
+                $docType = 'array<array-key, mixed>';
             }
 
             if (!$param->required || ($param->schema !== null && $this->isNullableSchema($param->schema, $components))) {
@@ -617,7 +662,7 @@ readonly class OperationContextBuilder
     {
         $seen = [];
         while ($schema?->ref !== null) {
-            $refName = $this->extractRefName($schema->ref);
+            $refName = SchemaReference::lastSegment($schema->ref);
             if (isset($seen[$refName])) {
                 return false;
             }
@@ -645,7 +690,7 @@ readonly class OperationContextBuilder
     {
         $seen = [];
         while ($schema->ref !== null) {
-            $name = $this->extractRefName($schema->ref);
+            $name = SchemaReference::lastSegment($schema->ref);
             if (isset($seen[$name]) || !isset($components->schemas[$name])) {
                 return null;
             }
@@ -674,7 +719,7 @@ readonly class OperationContextBuilder
             return false;
         }
         if ($schema->ref !== null) {
-            $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+            $target = $components->schemas[SchemaReference::lastSegment($schema->ref)] ?? null;
 
             return $target !== null && $this->isObjectParameterSchema($target, $components, $depth + 1);
         }
@@ -694,7 +739,7 @@ readonly class OperationContextBuilder
             return [];
         }
         if ($schema->ref !== null) {
-            $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+            $target = $components->schemas[SchemaReference::lastSegment($schema->ref)] ?? null;
 
             return $target !== null ? $this->parameterObjectFieldTypes($target, $components, $depth + 1) : [];
         }
@@ -714,19 +759,19 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, binaryChoice?: bool, json?: bool, jsonScalar?: bool}>, array<string, array{type: string, array: bool, required?: bool}>, list<string>}
+     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, repeatedScalarArray?: bool, binaryChoice?: bool, repeatedBinaryChoice?: bool, maxItems?: int, binaryObjectChoice?: bool, json?: bool, jsonScalar?: bool, jsonStringObject?: bool, bracketedObject?: bool}>, array<string, array{type: string, array: bool, required?: bool}>, list<string>, bool, bool, bool, bool}
      */
     private function resolveRequestBody(Operation $operation, Components $components): array
     {
         if ($operation->requestBody === null) {
-            return [null, false, null, [], 'json', [], [], []];
+            return [null, false, null, [], 'json', [], [], [], false, false, true, true];
         }
 
-        $contentTypes = array_values(array_map('strval', array_keys($operation->requestBody->content)));
+        $contentTypes = array_map('strval', array_keys($operation->requestBody->content));
         $contentType = (string) array_key_first($operation->requestBody->content);
         $mediaType = $operation->requestBody->content[$contentType] ?? null;
         if ($mediaType === null) {
-            return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, $contentTypes, 'json', [], [], []];
+            return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, $contentTypes, 'json', [], [], [], false, false, true, true];
         }
 
         $normalizedContentType = strtolower(trim(explode(';', $contentType, 2)[0]));
@@ -738,7 +783,13 @@ readonly class OperationContextBuilder
         };
 
         if ($mediaType->schema === null) {
-            return [$encoding === 'raw' ? 'string' : 'array', $operation->requestBody->required, $contentType, $contentTypes, $encoding, [], [], []];
+            $type = match ($encoding) {
+                'raw' => 'string',
+                'json' => 'mixed',
+                default => 'array',
+            };
+
+            return [$type, $operation->requestBody->required, $contentType, $contentTypes, $encoding, [], [], [], false, false, true, true];
         }
 
         if (count($contentTypes) === 2) {
@@ -760,6 +811,17 @@ readonly class OperationContextBuilder
             }
         }
 
+        $multipartAllowsAdditionalProperties = false;
+        $jsonAllowsAdditionalProperties = false;
+        $multipartTypeCheckRequired = true;
+        $jsonTypeCheckRequired = true;
+        if ($encoding === 'json-multipart-distinct' && isset($jsonSchema) && $mediaType->schema !== null) {
+            $multipartAllowsAdditionalProperties = $this->schemaAllowsAdditionalProperties($mediaType->schema, $components);
+            $jsonAllowsAdditionalProperties = $this->schemaAllowsAdditionalProperties($jsonSchema, $components);
+            $multipartTypeCheckRequired = !$this->isSchemaAssignableTo($jsonSchema, $mediaType->schema, $components);
+            $jsonTypeCheckRequired = !$this->isSchemaAssignableTo($mediaType->schema, $jsonSchema, $components);
+        }
+
         $type = $this->schemaToPhpType($mediaType->schema, $components);
         if ($encoding === 'raw-multipart') {
             $type .= '|string';
@@ -773,7 +835,7 @@ readonly class OperationContextBuilder
         $multipartUnion = false;
         $multipartProperties = [];
         if ($encoding === 'json-multipart-distinct' && isset($jsonSchema) && $jsonSchema->ref !== null) {
-            $jsonTarget = $components->schemas[$this->extractRefName($jsonSchema->ref)] ?? null;
+            $jsonTarget = $components->schemas[SchemaReference::lastSegment($jsonSchema->ref)] ?? null;
             $jsonFields = $jsonTarget !== null ? array_keys($jsonTarget->properties) : [];
         }
         if (in_array($encoding, ['form', 'multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
@@ -787,20 +849,72 @@ readonly class OperationContextBuilder
         }
         if (in_array($encoding, ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
             foreach ($multipartProperties as $name => $property) {
-                $isBinaryChoice = $this->isBinaryFileChoice($property);
+                $allowAnyOfBinaryChoice = $this->config->generationTarget === GenerationTarget::Client
+                    || ($this->config->frameworkTarget === FrameworkTarget::Psr15
+                            || (in_array($this->config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel], true)
+                                && $this->config->symfonyRawMultipart));
+                $isBinaryChoice = $this->isBinaryFileChoice($property, $allowAnyOfBinaryChoice);
+                $supportsMultipartObjectChoice = $this->config->generationTarget === GenerationTarget::Client
+                    || in_array($this->config->frameworkTarget, [
+                            FrameworkTarget::Symfony,
+                            FrameworkTarget::Laravel,
+                            FrameworkTarget::Psr15,
+                        ], true);
+                $isBinaryObjectChoice = $supportsMultipartObjectChoice
+                    && $this->isBinaryObjectChoice($property, $components);
                 $isBinaryArray = $property->type === 'array' && $property->items !== null
                     && $this->isBinaryRequestSchema($property->items, $components);
-                $isBinary = $isBinaryChoice || $isBinaryArray || $this->isBinaryRequestSchema($property, $components);
+                $isBinary = $isBinaryChoice || $isBinaryObjectChoice || $isBinaryArray || $this->isBinaryRequestSchema($property, $components);
+                $jsonStringObject = $this->config->assumeJsonMultipartNullableUnions
+                    && ($mediaType->encoding[$name] ?? []) === []
+                    && $this->isNullableMultipartStringObjectUnion($property, $components);
+                $resolvedProperty = $property->ref !== null
+                    ? ($components->schemas[SchemaReference::lastSegment($property->ref)] ?? $property)
+                    : $property;
+                $nullableEnumReference = null;
+                if (count($property->anyOf) === 2) {
+                    foreach ($property->anyOf as $branch) {
+                        if ($branch->ref !== null) {
+                            $target = $components->schemas[SchemaReference::lastSegment($branch->ref)] ?? null;
+                            if ($target?->type === 'string' && $target->enum !== null) {
+                                $nullableEnumReference = $target;
+                            }
+                        }
+                    }
+                    if ($nullableEnumReference !== null
+                        && count(array_filter($property->anyOf, static fn (Schema $branch): bool => $branch->type === 'null')) === 1
+                    ) {
+                        $resolvedProperty = clone $nullableEnumReference;
+                        $resolvedProperty->nullable = true;
+                    }
+                }
                 $fieldContentType = $mediaType->encoding[$name]['contentType'] ?? null;
+                if ($this->config->assumeJsonMultipartNullableScalars
+                    && ($mediaType->encoding[$name] ?? []) === []
+                    && $resolvedProperty->nullable
+                    && in_array($resolvedProperty->type, ['string', 'integer', 'number', 'boolean'], true)
+                ) {
+                    $fieldContentType = 'application/json';
+                }
                 $multipartFields[$name] = [
                     'binary' => $isBinary,
                     'contentType' => is_string($fieldContentType)
                         ? $fieldContentType
                         : null,
                 ];
+                if ($this->config->assumeBracketedMultipartObjects
+                    && ($mediaType->encoding[$name] ?? []) === []
+                    && $this->isBracketedMultipartObject($property, $components)
+                ) {
+                    $multipartFields[$name]['bracketedObject'] = true;
+                }
+                if ($jsonStringObject) {
+                    $multipartFields[$name]['jsonStringObject'] = true;
+                    $multipartFields[$name]['contentType'] = 'application/json';
+                }
                 if (is_string($fieldContentType) && strtolower(trim($fieldContentType)) === 'application/json'
-                    && $property->nullable
-                    && in_array($property->type, ['string', 'integer', 'number', 'boolean'], true)
+                    && $resolvedProperty->nullable
+                    && in_array($resolvedProperty->type, ['string', 'integer', 'number', 'boolean'], true)
                 ) {
                     $multipartFields[$name]['jsonScalar'] = true;
                 }
@@ -812,12 +926,30 @@ readonly class OperationContextBuilder
                 ) {
                     $multipartFields[$name]['scalarArray'] = true;
                 }
+                if (!$isBinaryArray && $property->type === 'array'
+                    && !isset($property->extensions['x-php-multipart-array'])
+                    && $this->config->symfonyRawMultipart
+                    && $this->config->propertyPresenceMode === PropertyPresenceMode::Sentinel
+                    && (($this->config->generationTarget === GenerationTarget::Server
+                            && in_array($this->config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel], true))
+                        || $this->config->generationTarget === GenerationTarget::Client)
+                ) {
+                    $multipartFields[$name]['repeatedScalarArray'] = true;
+                }
                 if ($isBinaryChoice) {
                     $multipartFields[$name]['binaryChoice'] = true;
+                    if ($property->anyOf !== []) {
+                        $multipartFields[$name]['repeatedBinaryChoice'] = true;
+                        foreach ($property->anyOf as $branch) {
+                            if ($branch->type === 'array' && $branch->maxItems !== null) {
+                                $multipartFields[$name]['maxItems'] = $branch->maxItems;
+                            }
+                        }
+                    }
                 }
-                $resolvedProperty = $property->ref !== null
-                    ? ($components->schemas[$this->extractRefName($property->ref)] ?? $property)
-                    : $property;
+                if ($isBinaryObjectChoice) {
+                    $multipartFields[$name]['binaryObjectChoice'] = true;
+                }
                 if ($resolvedProperty->type === 'object') {
                     $multipartFields[$name]['json'] = true;
                 }
@@ -827,15 +959,15 @@ readonly class OperationContextBuilder
             foreach ($multipartProperties as $name => $property) {
                 $isArray = $property->type === 'array';
                 $valueSchema = $isArray ? $property->items : $property;
-                $valueType = $valueSchema?->type ?? 'string';
+                $valueType = $valueSchema->type ?? 'string';
                 if ($valueSchema?->ref !== null) {
-                    $refName = $this->extractRefName($valueSchema->ref);
+                    $refName = SchemaReference::lastSegment($valueSchema->ref);
                     $referencedSchema = $components->schemas[$refName] ?? null;
                     if ($referencedSchema?->enum !== null) {
                         $enumValues = array_values(array_filter($referencedSchema->enum, static fn (mixed $value): bool => $value !== null));
                         $valueType = $enumValues !== [] && is_int($enumValues[0]) ? 'int' : 'string';
                     } else {
-                        $valueType = $referencedSchema?->type ?? 'string';
+                        $valueType = $referencedSchema->type ?? 'string';
                     }
                 } elseif ($valueSchema?->enum !== null) {
                     $enumValues = array_values(array_filter($valueSchema->enum, static fn (mixed $value): bool => $value !== null));
@@ -852,15 +984,21 @@ readonly class OperationContextBuilder
                 ];
                 if (in_array($encoding, ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
                     $referencedProperty = $property->ref !== null
-                        ? ($components->schemas[$this->extractRefName($property->ref)] ?? null)
+                        ? ($components->schemas[SchemaReference::lastSegment($property->ref)] ?? null)
                         : null;
                     $isRequired = !$multipartUnion && in_array($name, $multipartSchemas[0]->required, true);
                     $formFields[$name]['required'] = $isRequired
                         && !$property->readOnly && ($referencedProperty === null || !$referencedProperty->readOnly);
-                    if ($this->isBinaryFileChoice($property)) {
+                    if (($multipartFields[$name]['binaryChoice'] ?? false) === true) {
                         $formFields[$name]['type'] = 'binary-choice';
+                    } elseif (($multipartFields[$name]['bracketedObject'] ?? false) === true) {
+                        $formFields[$name]['type'] = 'bracketed-object';
+                    } elseif (($multipartFields[$name]['binaryObjectChoice'] ?? false) === true) {
+                        $formFields[$name]['type'] = 'binary-object-choice';
                     } elseif ($valueType === 'object') {
                         $formFields[$name]['type'] = 'json-object';
+                    } elseif (($multipartFields[$name]['jsonStringObject'] ?? false) === true) {
+                        $formFields[$name]['type'] = 'json-string-object';
                     } elseif (($multipartFields[$name]['jsonScalar'] ?? false) === true) {
                         $formFields[$name]['type'] = 'json-' . $formFields[$name]['type'];
                     } elseif ($isArray && $valueSchema !== null && $this->isBinaryRequestSchema($valueSchema, $components)) {
@@ -870,7 +1008,171 @@ readonly class OperationContextBuilder
             }
         }
 
-        return [$type, $operation->requestBody->required, $contentType, $contentTypes, $encoding, $multipartFields, $formFields, $jsonFields];
+        return [
+            $type,
+            $operation->requestBody->required,
+            $contentType,
+            $contentTypes,
+            $encoding,
+            $multipartFields,
+            $formFields,
+            $jsonFields,
+            $multipartAllowsAdditionalProperties,
+            $jsonAllowsAdditionalProperties,
+            $multipartTypeCheckRequired,
+            $jsonTypeCheckRequired,
+        ];
+    }
+
+    private function isSchemaAssignableTo(Schema $candidate, Schema $target, Components $components): bool
+    {
+        $candidateName = $this->componentSchemaName($candidate);
+        $targetName = $this->componentSchemaName($target);
+        if ($candidateName === null || $targetName === null) {
+            return false;
+        }
+
+        return $this->isGeneratedSchemaAssignableTo($candidateName, $targetName, $components);
+    }
+
+    /**
+     * @param array<string, true> $visited
+     */
+    private function isGeneratedSchemaAssignableTo(
+        string $candidateName,
+        string $targetName,
+        Components $components,
+        array $visited = [],
+    ): bool {
+        if ($candidateName === $targetName) {
+            return true;
+        }
+        if (isset($visited[$candidateName])) {
+            return false;
+        }
+        $visited[$candidateName] = true;
+        $candidate = $components->schemas[$candidateName] ?? null;
+        if ($candidate === null) {
+            return false;
+        }
+
+        $parents = array_values(array_filter(
+            $candidate->allOf,
+            static fn (Schema $member): bool => $member->ref !== null,
+        ));
+        if (count($parents) === 1) {
+            $parentName = SchemaReference::lastSegment($parents[0]->ref);
+            if ($parentName === $targetName
+                || $this->isGeneratedSchemaAssignableTo($parentName, $targetName, $components, $visited)
+            ) {
+                return true;
+            }
+        }
+
+        $target = $components->schemas[$targetName] ?? null;
+        if ($target?->discriminator === null || $this->isDiscriminatorWrapperRoot($targetName, $target, $components)) {
+            return false;
+        }
+
+        return in_array($candidateName, $this->discriminatorChildSchemaNames($target), true);
+    }
+
+    private function componentSchemaName(Schema $schema): ?string
+    {
+        if ($schema->ref === null || !SchemaReference::isComponentSchema($schema->ref)) {
+            return null;
+        }
+
+        return SchemaReference::lastSegment($schema->ref);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function discriminatorChildSchemaNames(Schema $schema): array
+    {
+        $names = [];
+        $mapping = $schema->discriminator === null ? [] : $schema->discriminator->mapping;
+        foreach ($mapping as $target) {
+            if (SchemaReference::isComponentSchema($target)) {
+                $names[] = SchemaReference::lastSegment($target);
+            }
+        }
+        if ($names === []) {
+            foreach ([...$schema->oneOf, ...$schema->anyOf] as $member) {
+                $name = $member->ref === null ? null : $this->componentSchemaName($member);
+                if ($name !== null) {
+                    $names[] = $name;
+                }
+            }
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    private function isDiscriminatorWrapperRoot(string $rootName, Schema $root, Components $components): bool
+    {
+        $children = $this->discriminatorChildSchemaNames($root);
+        if ($root->discriminator === null || $root->properties !== [] || $root->allOf !== [] || $children === []) {
+            return false;
+        }
+
+        foreach ($components->schemas as $schema) {
+            foreach ([...$schema->allOf, ...$schema->oneOf, ...$schema->anyOf] as $member) {
+                if ($member->ref !== null && SchemaReference::lastSegment($member->ref) === $rootName) {
+                    return false;
+                }
+            }
+        }
+
+        foreach ($root->oneOf !== [] ? $root->oneOf : $root->anyOf as $member) {
+            $memberName = $this->componentSchemaName($member);
+            if ($memberName === null || $this->resolver->getKind($memberName) !== SchemaKind::Object) {
+                return false;
+            }
+        }
+
+        foreach ($children as $childName) {
+            $child = $components->schemas[$childName] ?? null;
+            if ($child === null) {
+                continue;
+            }
+            $parents = array_filter(
+                $child->allOf,
+                static fn (Schema $member): bool => $member->ref !== null,
+            );
+            if (count($parents) === 1) {
+                return true;
+            }
+            foreach ($components->schemas as $otherRootName => $otherRoot) {
+                if ($otherRootName !== $rootName
+                    && in_array($childName, $this->discriminatorChildSchemaNames($otherRoot), true)
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function schemaAllowsAdditionalProperties(Schema $schema, Components $components): bool
+    {
+        $visited = [];
+        while ($schema->ref !== null) {
+            if (isset($visited[$schema->ref])) {
+                return false;
+            }
+            $visited[$schema->ref] = true;
+            $target = $components->schemas[SchemaReference::lastSegment($schema->ref)] ?? null;
+            if ($target === null) {
+                return false;
+            }
+            $schema = $target;
+        }
+
+        return $schema->type === 'object'
+            && ($schema->additionalProperties === null || $schema->additionalProperties === true);
     }
 
     /**
@@ -879,7 +1181,7 @@ readonly class OperationContextBuilder
     private function multipartObjectSchemas(Schema $schema, Components $components): array
     {
         while ($schema->ref !== null) {
-            $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+            $target = $components->schemas[SchemaReference::lastSegment($schema->ref)] ?? null;
             if ($target === null) {
                 return [];
             }
@@ -895,7 +1197,7 @@ readonly class OperationContextBuilder
             if ($branch->ref === null) {
                 return [];
             }
-            $target = $components->schemas[$this->extractRefName($branch->ref)] ?? null;
+            $target = $components->schemas[SchemaReference::lastSegment($branch->ref)] ?? null;
             if ($target === null) {
                 return [];
             }
@@ -915,7 +1217,7 @@ readonly class OperationContextBuilder
             return false;
         }
 
-        $refName = $this->extractRefName($schema->ref);
+        $refName = SchemaReference::lastSegment($schema->ref);
         if (isset($seen[$refName]) || !isset($components->schemas[$refName])) {
             return false;
         }
@@ -924,18 +1226,91 @@ readonly class OperationContextBuilder
         return $this->isBinaryRequestSchema($components->schemas[$refName], $components, $seen);
     }
 
-    private function isBinaryFileChoice(Schema $schema): bool
+    private function isBracketedMultipartObject(Schema $schema, Components $components): bool
     {
-        if ($schema->ref !== null || $schema->oneOf === [] || $schema->anyOf !== []
+        $object = $this->nullableMultipartObject($schema, $components);
+        if ($object === null || count($object->properties) !== 2
+            || ($object->properties['model']->type ?? null) !== 'string'
+            || !isset($object->properties['reasoning'])
+        ) {
+            return false;
+        }
+        $reasoning = $this->nullableMultipartObject($object->properties['reasoning'], $components);
+        if ($reasoning === null || count($reasoning->properties) !== 1 || !isset($reasoning->properties['effort'])) {
+            return false;
+        }
+        $branches = $reasoning->properties['effort']->oneOf;
+        if (count($branches) !== 1 || $branches[0]->ref === null) {
+            return false;
+        }
+        $enum = $components->schemas[SchemaReference::lastSegment($branches[0]->ref)] ?? null;
+
+        return $enum?->type === 'string' && $enum->enum !== null;
+    }
+
+    private function nullableMultipartObject(Schema $schema, Components $components): ?Schema
+    {
+        if (count($schema->anyOf) !== 2) {
+            return null;
+        }
+        $object = null;
+        $null = 0;
+        foreach ($schema->anyOf as $branch) {
+            if ($branch->type === 'null') {
+                ++$null;
+            } elseif ($branch->ref !== null) {
+                $object = $components->schemas[SchemaReference::lastSegment($branch->ref)] ?? null;
+            }
+        }
+
+        return $null === 1 && $object?->type === 'object' ? $object : null;
+    }
+
+    private function isNullableMultipartStringObjectUnion(Schema $schema, Components $components): bool
+    {
+        if (count($schema->anyOf) !== 2) {
+            return false;
+        }
+        $null = 0;
+        $union = null;
+        foreach ($schema->anyOf as $branch) {
+            if ($branch->type === 'null') {
+                ++$null;
+            } elseif (count($branch->anyOf) === 2) {
+                $union = $branch;
+            }
+        }
+        if ($null !== 1 || $union === null) {
+            return false;
+        }
+        $hasString = false;
+        $hasObject = false;
+        foreach ($union->anyOf as $branch) {
+            if ($branch->type === 'string' && $branch->enum !== null) {
+                $hasString = true;
+            } elseif ($branch->ref !== null) {
+                $target = $components->schemas[SchemaReference::lastSegment($branch->ref)] ?? null;
+                $hasObject = $target?->type === 'object';
+            }
+        }
+
+        return $hasString && $hasObject;
+    }
+
+    private function isBinaryFileChoice(Schema $schema, bool $allowAnyOf = false): bool
+    {
+        $branches = $schema->oneOf !== [] ? $schema->oneOf : ($allowAnyOf ? $schema->anyOf : []);
+        if ($schema->ref !== null || $branches === []
+            || ($schema->oneOf !== [] && $schema->anyOf !== [])
             || $schema->type !== null || $schema->types !== [] || $schema->nullable
-            || count($schema->oneOf) !== 2
+            || count($branches) !== 2
         ) {
             return false;
         }
 
         $hasSingleFile = false;
         $hasFileList = false;
-        foreach ($schema->oneOf as $branch) {
+        foreach ($branches as $branch) {
             if ($branch->ref !== null || $branch->nullable || $branch->oneOf !== [] || $branch->anyOf !== []) {
                 return false;
             }
@@ -955,6 +1330,43 @@ readonly class OperationContextBuilder
         }
 
         return $hasSingleFile && $hasFileList;
+    }
+
+    private function isBinaryObjectChoice(Schema $schema, Components $components): bool
+    {
+        if ($schema->ref !== null || $schema->oneOf === [] || $schema->anyOf !== []
+            || $schema->type !== null || $schema->types !== [] || $schema->nullable
+            || count($schema->oneOf) !== 2
+        ) {
+            return false;
+        }
+
+        $hasBinary = false;
+        $hasObject = false;
+        foreach ($schema->oneOf as $branch) {
+            if ($branch->nullable) {
+                return false;
+            }
+            if ($branch->type === 'string' && $branch->format === 'binary'
+                && $branch->ref === null && $branch->oneOf === [] && $branch->anyOf === []
+            ) {
+                $hasBinary = true;
+                continue;
+            }
+            if ($branch->ref === null || $branch->oneOf !== [] || $branch->anyOf !== []) {
+                return false;
+            }
+
+            $target = $components->schemas[SchemaReference::lastSegment($branch->ref)] ?? null;
+            if ($target?->type !== 'object' || $target->oneOf !== [] || $target->anyOf !== [] || $target->allOf !== []
+                || $target->nullable || $target->additionalProperties instanceof Schema
+            ) {
+                return false;
+            }
+            $hasObject = true;
+        }
+
+        return $hasBinary && $hasObject;
     }
 
     /**
@@ -1091,18 +1503,24 @@ readonly class OperationContextBuilder
     {
         $representations = [];
         foreach ($response->content as $contentType => $mediaType) {
-            if ($mediaType->schema !== null) {
-                $type = $this->responseRepresentation->isOpenJsonObject($mediaType->schema)
+            $schema = $mediaType->schema;
+            if ($this->responseRepresentation->kind((string) $contentType) === 'stream') {
+                $type = 'stream';
+            } elseif ($schema !== null) {
+                $type = $this->responseRepresentation->isOpenJsonObject($schema)
                     ? 'object'
-                    : $this->schemaToPhpType($mediaType->schema, $components);
+                    : $this->schemaToPhpType($schema, $components);
             } elseif ($this->responseRepresentation->kind((string) $contentType) !== 'json') {
                 $type = 'string';
             } else {
                 continue;
             }
-            if ($type !== 'mixed') {
-                $representations[$this->responseRepresentation->normalize((string) $contentType)] = $type;
+            if ($type === 'mixed' && ($schema === null
+                || !$this->isUnmodeledJsonObjectSchema($schema, (string) $contentType, $components))
+            ) {
+                continue;
             }
+            $representations[$this->responseRepresentation->normalize((string) $contentType)] = $type;
         }
 
         return $representations;
@@ -1111,10 +1529,14 @@ readonly class OperationContextBuilder
     private function resolveResponseType(Response $response, Components $components): ?string
     {
         foreach ($response->content as $contentType => $mediaType) {
-            if ($mediaType->schema !== null) {
-                $type = $this->schemaToPhpType($mediaType->schema, $components);
+            $schema = $mediaType->schema;
+            if ($schema !== null) {
+                $type = $this->schemaToPhpType($schema, $components);
 
-                return $type === 'mixed' ? null : $type;
+                return $type === 'mixed'
+                    && !$this->isUnmodeledJsonObjectSchema($schema, $contentType, $components)
+                    ? null
+                    : $type;
             }
             if ($this->responseRepresentation->kind($contentType) !== 'json') {
                 return 'string';
@@ -1122,6 +1544,63 @@ readonly class OperationContextBuilder
         }
 
         return null;
+    }
+
+    private function hasUnmodeledJsonObjectSuccess(Operation $operation, Components $components): bool
+    {
+        if (!$this->supportsUnmodeledJsonObjectResponses()) {
+            return false;
+        }
+
+        $hasExplicitSuccess = false;
+        foreach ($operation->responses as $status => $response) {
+            if (preg_match('/^2[0-9]{2}$/', (string) $status) === 1) {
+                $hasExplicitSuccess = true;
+                foreach ($response->content as $contentType => $mediaType) {
+                    $schema = $mediaType->schema;
+                    if ($schema !== null
+                        && $this->isUnmodeledJsonObjectSchema($schema, (string) $contentType, $components)
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if (!$hasExplicitSuccess && isset($operation->responses['default'])) {
+            foreach ($operation->responses['default']->content as $contentType => $mediaType) {
+                $schema = $mediaType->schema;
+                if ($schema !== null
+                    && $this->isUnmodeledJsonObjectSchema($schema, (string) $contentType, $components)
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function supportsUnmodeledJsonObjectResponses(): bool
+    {
+        if (!$this->config->typedResponses) {
+            return false;
+        }
+
+        return $this->config->generationTarget === GenerationTarget::Client
+            || in_array($this->config->frameworkTarget, [
+                FrameworkTarget::Symfony,
+                FrameworkTarget::Laravel,
+                FrameworkTarget::Psr15,
+            ], true);
+    }
+
+    private function isUnmodeledJsonObjectSchema(Schema $schema, string $contentType, Components $components): bool
+    {
+        return $this->supportsUnmodeledJsonObjectResponses()
+            && $this->responseRepresentation->kind($contentType) === 'json'
+            && $schema->type === 'object'
+            && $this->schemaToPhpType($schema, $components) === 'mixed';
     }
 
     private function resolveJsonResponseType(Response $response, Components $components): ?string
@@ -1145,7 +1624,7 @@ readonly class OperationContextBuilder
     private function parameterValueType(Schema $schema, Components $components): array
     {
         if ($schema->ref !== null) {
-            $refName = $this->extractRefName($schema->ref);
+            $refName = SchemaReference::lastSegment($schema->ref);
             $kind = $this->resolver->getKind($refName);
             if ($kind === SchemaKind::Enum) {
                 return [null, $this->naming->modelNamespace() . '\\' . $this->naming->generatedSchemaName($refName, $kind)];
@@ -1189,7 +1668,7 @@ readonly class OperationContextBuilder
     private function schemaToPhpType(Schema $schema, Components $components): string
     {
         if ($schema->ref !== null) {
-            $refName = $this->extractRefName($schema->ref);
+            $refName = SchemaReference::lastSegment($schema->ref);
             $kind = $this->resolver->getKind($refName);
 
             // Alias schemas are not generated as classes — follow through to the
@@ -1250,7 +1729,7 @@ readonly class OperationContextBuilder
             return false;
         }
 
-        $target = $components->schemas[$this->extractRefName($schema->ref)] ?? null;
+        $target = $components->schemas[SchemaReference::lastSegment($schema->ref)] ?? null;
 
         return $target !== null && $target->nullable;
     }
@@ -1286,8 +1765,4 @@ readonly class OperationContextBuilder
         return implode('\\', $parts) . '\\Api';
     }
 
-    private function extractRefName(string $ref): string
-    {
-        return (string) (array_reverse(explode('/', $ref))[0] ?? '');
-    }
 }

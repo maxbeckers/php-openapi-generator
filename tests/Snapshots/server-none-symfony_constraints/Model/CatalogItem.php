@@ -16,6 +16,9 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 readonly class CatalogItem
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         #[Assert\NotNull(groups: ['Default', 'request', 'response'])]
         public string $sku,
@@ -23,17 +26,37 @@ readonly class CatalogItem
         public string $name,
         #[Assert\Valid(groups: ['Default', 'request', 'response'])]
         public ?Money $price = null,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['sku', 'name', 'price'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): CatalogItem
     {
+        if (!array_key_exists('sku', $data)) {
+            throw new \InvalidArgumentException('Missing required property sku.');
+        }
+        if ($data['sku'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for sku.');
+        }
+        if (!array_key_exists('name', $data)) {
+            throw new \InvalidArgumentException('Missing required property name.');
+        }
+        if ($data['name'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for name.');
+        }
         $instance = new CatalogItem(
-            sku: $data['sku'] ?? '',
-            name: $data['name'] ?? '',
+            sku: $data['sku'],
+            name: $data['name'],
             price: isset($data['price']) ? Money::fromArray($data['price']) : null,
+            additionalProperties: array_diff_key($data, array_fill_keys(['sku', 'name', 'price'], true)),
         );
 
         return $instance;
@@ -50,7 +73,7 @@ readonly class CatalogItem
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): CatalogItem
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): CatalogItem
     {
         return CatalogItem::fromArray($data);
     }
@@ -60,7 +83,7 @@ readonly class CatalogItem
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['sku'] = $this->sku;
         $data['name'] = $this->name;
         if ($this->price !== null) {

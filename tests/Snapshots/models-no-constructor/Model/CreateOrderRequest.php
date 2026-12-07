@@ -41,7 +41,7 @@ class CreateOrderRequest
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): CreateOrderRequest
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): CreateOrderRequest
     {
         return CreateOrderRequest::fromArray($data);
     }

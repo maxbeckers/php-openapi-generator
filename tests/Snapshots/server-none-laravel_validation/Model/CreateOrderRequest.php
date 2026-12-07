@@ -14,19 +14,36 @@ namespace Generated\Model;
 
 readonly class CreateOrderRequest
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public Money $total,
         public ?string $notes = null,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['total', 'notes'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): CreateOrderRequest
     {
+        if (!array_key_exists('total', $data)) {
+            throw new \InvalidArgumentException('Missing required property total.');
+        }
+        if ($data['total'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for total.');
+        }
         $instance = new CreateOrderRequest(
-            total: isset($data['total']) ? Money::fromArray($data['total']) : Money::fromArray([]),
+            total: Money::fromArray($data['total']),
             notes: $data['notes'] ?? null,
+            additionalProperties: array_diff_key($data, array_fill_keys(['total', 'notes'], true)),
         );
 
         return $instance;
@@ -43,7 +60,7 @@ readonly class CreateOrderRequest
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): CreateOrderRequest
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): CreateOrderRequest
     {
         return CreateOrderRequest::fromArray($data);
     }
@@ -53,7 +70,7 @@ readonly class CreateOrderRequest
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['total'] = $this->total->toArray();
         if ($this->notes !== null) {
             $data['notes'] = $this->notes;

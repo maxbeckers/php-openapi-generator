@@ -75,7 +75,7 @@ readonly class Money
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): Money
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Money
     {
         return Money::fromArray($data);
     }

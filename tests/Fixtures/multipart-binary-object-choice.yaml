@@ -1,0 +1,54 @@
+openapi: 3.1.0
+info:
+  title: Multipart binary object choice
+  version: 1.0.0
+paths:
+  /videos:
+    post:
+      operationId: createVideo
+      tags:
+        - Videos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VideoJsonBody'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VideoMultipartBody'
+      responses:
+        '204':
+          description: Video accepted.
+components:
+  schemas:
+    ImageReference:
+      type: object
+      properties:
+        file_id:
+          type: string
+        image_url:
+          type: string
+      required:
+        - file_id
+    VideoMultipartBody:
+      type: object
+      properties:
+        prompt:
+          type: string
+        input_reference:
+          oneOf:
+            - type: string
+              format: binary
+            - $ref: '#/components/schemas/ImageReference'
+      required:
+        - prompt
+    VideoJsonBody:
+      type: object
+      properties:
+        prompt:
+          type: string
+        input_reference:
+          $ref: '#/components/schemas/ImageReference'
+      required:
+        - prompt

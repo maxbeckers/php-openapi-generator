@@ -1,4 +1,4 @@
-{% macro renderDocblock(op, indent, includeBody = false, typedResponses = false, includeRequestMediaType = false) %}
+{% macro renderDocblock(op, indent, includeBody = false, typedResponses = false, includeRequestMediaType = false, streamingResponses = false, serverStreamingResponses = false) %}
 {% set documentedParams = op.allParams()|filter(p => p.docType is not null or p.deprecated) %}
 {% set bodyDocType = includeBody ? op.requestBodyDocType() : null %}
 {% set requestMediaType = includeRequestMediaType and op.requestBodyContentTypes|length > 1 %}
@@ -26,6 +26,12 @@
 {% set signatureType = op.signatureReturnType() %}
 {% set responseBodyDocType = signatureType|trim('?') ~ ((signatureType starts with '?' or (op.hasEmptyNotModifiedResponse() and not op.returnsNullable and op.returnType != 'mixed')) ? '|null' : '') %}
 {% endif %}
+{% if streamingResponses and typedResponses and responseBodyDocType != 'mixed' and 'ServerSentEventStream' not in responseBodyDocType|split('|') %}
+{% set responseBodyDocType = responseBodyDocType ~ '|ServerSentEventStream' %}
+{% endif %}
+{% if serverStreamingResponses and typedResponses and responseBodyDocType != 'mixed' and 'iterable<ServerSentEvent>' not in responseBodyDocType|split('|') %}
+{% set responseBodyDocType = responseBodyDocType ~ '|iterable<ServerSentEvent>' %}
+{% endif %}
 {% if typedResponses and not includeRequestMediaType and (op.serverRawErrorContentTypes() is not empty or op.serverErrorMediaAlternatives() is not empty) and responseBodyDocType != 'mixed' and 'string' not in responseBodyDocType|split('|') %}
 {% set responseBodyDocType = responseBodyDocType ~ '|string' %}
 {% endif %}
@@ -42,6 +48,8 @@
 {% set alternativeType = 'string' %}
 {% elseif type == 'object' %}
 {% set alternativeType = '\\stdClass' %}
+{% elseif type == 'stream' %}
+{% set alternativeType = 'iterable<ServerSentEvent>' %}
 {% elseif type ends with '[]' %}
 {% set alternativeType = 'list<\\' ~ type|slice(0, -2)|trim('\\') ~ '>' %}
 {% else %}

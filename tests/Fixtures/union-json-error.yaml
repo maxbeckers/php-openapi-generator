@@ -1,0 +1,162 @@
+openapi: 3.1.0
+info:
+  title: Union JSON error
+  version: 1.0.0
+paths:
+  /success:
+    get:
+      operationId: getSuccess
+      tags: [Resources]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnionError'
+  /success-array:
+    get:
+      operationId: getSuccessArray
+      tags: [Resources]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UnionError'
+  /success-nested-array:
+    get:
+      operationId: getSuccessNestedArray
+      tags: [Resources]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/UnionError'
+  /success-media:
+    get:
+      operationId: getSuccessMedia
+      tags: [Resources]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnionError'
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/OtherError'
+  /success-media-array:
+    get:
+      operationId: getSuccessMediaArray
+      tags: [Resources]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UnionError'
+            application/problem+json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OtherError'
+  /success-status:
+    get:
+      operationId: getSuccessStatus
+      tags: [Resources]
+      responses:
+        '200':
+          description: Union
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnionError'
+        '201':
+          description: Other
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtherError'
+  /success-status-media:
+    get:
+      operationId: getSuccessStatusMedia
+      tags: [Resources]
+      responses:
+        '200':
+          description: Union
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnionError'
+        '201':
+          description: Text
+          content:
+            text/plain:
+              schema:
+                type: string
+  /resource:
+    get:
+      operationId: getResource
+      tags: [Resources]
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnionError'
+  /alternatives:
+    get:
+      operationId: getAlternatives
+      tags: [Resources]
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnionError'
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/OtherError'
+components:
+  schemas:
+    OtherError:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    UnionError:
+      type: object
+      oneOf:
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              const: first
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              const: second

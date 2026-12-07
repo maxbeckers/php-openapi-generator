@@ -41,6 +41,7 @@ class SchemaContext
      * @param array<string, string> $discriminatorCases map of discriminator value => generated class short name
      * @param string[] $implementsInterfaces FQCNs of interfaces this class implements
      * @param list<string|null> $unionTypes FQCNs for generated branches, null for raw-value branches
+     * @param list<string|null> $unionArrayItemTypes Generated model FQCNs for array-union item hydration
      * @param array<string, mixed> $validationSchema Serialized schema rules for runtime validation
      * @param array<string, array<string, mixed>> $validationSchemas Referenced schemas for runtime validation
      * @param bool $hasAdvancedValidationRules Whether runtime JSON Schema evaluation is needed
@@ -63,6 +64,8 @@ class SchemaContext
         public array $discriminatorCases,
         public array $implementsInterfaces,
         public array $unionTypes,
+        public array $unionArrayItemTypes,
+        public bool $hasRawArrayUnionBranch,
         public array $validationSchema,
         public array $validationSchemas,
         public bool $hasAdvancedValidationRules,

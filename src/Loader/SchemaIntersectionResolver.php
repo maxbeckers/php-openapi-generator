@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
+use MaxBeckers\OpenApiGenerator\Support\IntegerMath;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
@@ -405,6 +407,7 @@ final class SchemaIntersectionResolver
             $schema->ref = $reference->ref;
             $schema->nullable = $reference->nullable;
             $schema->allOf = [];
+
             return;
         }
         $branches = [];
@@ -477,7 +480,7 @@ final class SchemaIntersectionResolver
     private function collectObjectBranches(Schema $schema, Components $components, array &$activeRefs, array &$branches): bool
     {
         if ($schema->ref !== null) {
-            $name = $this->extractRefName($schema->ref);
+            $name = SchemaReference::lastSegment($schema->ref);
             if ($name === '' || isset($activeRefs[$name]) || !isset($components->schemas[$name])) {
                 return false;
             }
@@ -538,7 +541,7 @@ final class SchemaIntersectionResolver
         }
 
         if ($schema->ref !== null) {
-            $name = $this->extractRefName($schema->ref);
+            $name = SchemaReference::lastSegment($schema->ref);
             if ($name === '' || isset($activeRefs[$name]) || !isset($components->schemas[$name])) {
                 return false;
             }
@@ -733,8 +736,7 @@ final class SchemaIntersectionResolver
             if ($typeSet === null && $types !== []) {
                 $typeSet = $types;
             } elseif ($types !== []) {
-                $previousTypes = $typeSet ?? [];
-                $typeSet = $this->intersectTypes($previousTypes, $types);
+                $typeSet = $this->intersectTypes($typeSet, $types);
                 if ($typeSet === []) {
                     return null;
                 }
@@ -776,7 +778,7 @@ final class SchemaIntersectionResolver
                     ) {
                         return null;
                     }
-                    $gcd = $this->greatestCommonDivisor($multipleOf, $operand->multipleOf);
+                    $gcd = IntegerMath::greatestCommonDivisor($multipleOf, $operand->multipleOf);
                     $factor = intdiv($multipleOf, $gcd);
                     if ($factor > intdiv(PHP_INT_MAX, $operand->multipleOf)) {
                         return null;
@@ -871,14 +873,6 @@ final class SchemaIntersectionResolver
         return array_values(array_unique($types));
     }
 
-    private function greatestCommonDivisor(int $left, int $right): int
-    {
-        while ($right !== 0) {
-            [$left, $right] = [$right, $left % $right];
-        }
-
-        return $left;
-    }
 
     /**
      * @param list<Schema> $schemas
@@ -922,8 +916,4 @@ final class SchemaIntersectionResolver
         return $intersection->allOf === [] ? $intersection : null;
     }
 
-    private function extractRefName(string $ref): string
-    {
-        return (string) (array_reverse(explode('/', $ref))[0] ?? '');
-    }
 }

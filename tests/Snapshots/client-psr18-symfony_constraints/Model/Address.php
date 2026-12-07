@@ -16,6 +16,9 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 readonly class Address
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         #[Assert\NotNull(groups: ['Default', 'request', 'response'])]
         public string $street,
@@ -26,18 +29,38 @@ readonly class Address
          */
         public ?string $oldZip = null,
         public ?string $postalCode = null,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['street', 'city', 'oldZip', 'postalCode'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): Address
     {
+        if (!array_key_exists('street', $data)) {
+            throw new \InvalidArgumentException('Missing required property street.');
+        }
+        if ($data['street'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for street.');
+        }
+        if (!array_key_exists('city', $data)) {
+            throw new \InvalidArgumentException('Missing required property city.');
+        }
+        if ($data['city'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for city.');
+        }
         $instance = new Address(
-            street: $data['street'] ?? '',
-            city: $data['city'] ?? '',
+            street: $data['street'],
+            city: $data['city'],
             oldZip: $data['oldZip'] ?? null,
             postalCode: $data['postalCode'] ?? null,
+            additionalProperties: array_diff_key($data, array_fill_keys(['street', 'city', 'oldZip', 'postalCode'], true)),
         );
 
         return $instance;
@@ -54,7 +77,7 @@ readonly class Address
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): Address
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Address
     {
         return Address::fromArray($data);
     }
@@ -64,7 +87,7 @@ readonly class Address
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['street'] = $this->street;
         $data['city'] = $this->city;
         if ($this->oldZip !== null) {

@@ -59,6 +59,26 @@ readonly class ClientGenerator
             );
         }
 
+        $hasClientServerSentEvents = false;
+        if ($this->config->typedResponses) {
+            foreach ($groups as $group) {
+                foreach ($group->operations as $operation) {
+                    if ($operation->hasClientServerSentEventSuccessResponse()) {
+                        $hasClientServerSentEvents = true;
+                        break 2;
+                    }
+                }
+            }
+        }
+        if ($hasClientServerSentEvents) {
+            foreach (['ServerSentEvent.php', 'ServerSentEventStream.php'] as $template) {
+                $files[$this->outputPath($template)] = $this->templateEngine->render(
+                    'client/' . $template . '.twig',
+                    ['namespace' => $firstGroup->namespace],
+                );
+            }
+        }
+
         if ($firstGroup->allSecuritySchemes !== []) {
             $files[$this->outputPath('ApiCredentials.php')] = $this->templateEngine->render('client/credentials.php.twig', [
                 'config'    => $this->config,
@@ -73,8 +93,8 @@ readonly class ClientGenerator
                 $hasErrorAlternatives = $hasErrorAlternatives || $operation->hasErrorAlternatives();
             }
         }
+        $exceptionNamespace = $firstGroup->namespace . '\\Exception';
         if ($this->config->typedErrorResponses || $hasErrorAlternatives) {
-            $exceptionNamespace = $firstGroup->namespace . '\\Exception';
             $files[$this->outputPath('Exception' . DIRECTORY_SEPARATOR . 'ApiException.php')] = $this->templateEngine->render(
                 'client/exception/api-exception.php.twig',
                 ['config' => $this->config, 'namespace' => $exceptionNamespace],

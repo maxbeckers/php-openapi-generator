@@ -18,22 +18,39 @@ namespace Generated\Model;
  */
 readonly class DeprecatedSchema
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public string $id,
         /**
          * @deprecated
          */
         public ?string $legacyField = null,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['id', 'legacyField'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): DeprecatedSchema
     {
+        if (!array_key_exists('id', $data)) {
+            throw new \InvalidArgumentException('Missing required property id.');
+        }
+        if ($data['id'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for id.');
+        }
         $instance = new DeprecatedSchema(
-            id: $data['id'] ?? '',
+            id: $data['id'],
             legacyField: $data['legacyField'] ?? null,
+            additionalProperties: array_diff_key($data, array_fill_keys(['id', 'legacyField'], true)),
         );
 
         return $instance;
@@ -50,7 +67,7 @@ readonly class DeprecatedSchema
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): DeprecatedSchema
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): DeprecatedSchema
     {
         return DeprecatedSchema::fromArray($data);
     }
@@ -60,7 +77,7 @@ readonly class DeprecatedSchema
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['id'] = $this->id;
         if ($this->legacyField !== null) {
             $data['legacyField'] = $this->legacyField;

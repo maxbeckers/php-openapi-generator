@@ -53,14 +53,14 @@ the generator and the shipped templates require PHP 8.2 or newer.
 - `$config->splitReadWriteDtos` (default: `false`)
 - `$config->allowNullableObjectIntersection` (default: `false`)
 
-Enable `allowNullableObjectIntersection` for specifications that mistakenly
-intersect `type: [null]` with a single referenced object on a component
-property. The generator treats that specific contradictory shape as the
-referenced object **or** null and emits a warning for each affected property.
-This intentionally changes schema semantics, including runtime validation;
-it does not alter the source document. Other constraints and intersections
-are not relaxed. With the option disabled, the original contradiction
-remains an error, including in strict preflight.
+Set `allowNullableObjectIntersection = true` to treat a component property
+that intersects `type: [null]` with a single referenced object as the
+referenced object **or** null.
+This best-effort interpretation is useful for specifications that encode
+nullable references as contradictory intersections. It intentionally changes
+schema semantics, including runtime validation; it does not alter the source
+document. Other constraints and intersections are not relaxed. The default
+`false` retains strict rejection.
 
 `PropertyPresenceMode::Null` preserves the existing behavior: an omitted
 optional property hydrates as `null` (or its schema default). With
@@ -247,7 +247,34 @@ It is not emitted for model-only generation or when no operations remain.
 - `$config->addPlugin` (enable plugin hook integration)
 - `$config->typedErrorResponses` (client: throw `Exception\ApiException` subclasses per error status, see [Client Generation](./client-generation.md#typed-error-responses))
 - `$config->typedResponses` (client and server: use `ApiResponse` wrappers to preserve successful status, headers, and typed body; servers also support [specific raw error responses](./quickstart-server.md#3-use-generated-code); see [Typed Success Responses](./client-generation.md#typed-success-responses))
-- `$config->jsonResponseMediaTypes` (default: `[]`; exact nonstandard response media types known to contain JSON, for example `['application/vnd.example.object']`)
+- `$config->autoEnableSymfonyCompatibility` (default: `false`; infer typed responses and multipart settings for Symfony when the specification needs them)
+- `$config->autoEnableClientCompatibility` (default: `false`; apply the same inference to any client adapter)
+- `$config->autoEnableServerCompatibility` (default: `false`; apply the same inference to Symfony, Laravel, or PSR-15 servers)
+- `$config->jsonResponseMediaTypes` (default: `[]`; exact nonstandard response media types known to contain JSON)
+
+With these compatibility options, vendor response media types under
+`application/vnd.*.object` are inferred to contain JSON.
+Otherwise, use `jsonResponseMediaTypes` for nonstandard JSON media types;
+verify inferred formats against the API's documentation.
+
+For Symfony client and server generation, opt into
+`autoEnableSymfonyCompatibility = true` to enable typed responses when
+response alternatives, streaming, or status headers need them. For multipart
+request bodies it selects sentinel property presence, native validation,
+strict enum handling, and the supported JSON, bracketed, and raw multipart
+conventions. These automatic choices are best-effort generation assumptions
+and modify the supplied configuration. Leave it `false` to manage these
+settings explicitly.
+
+For any client adapter, `autoEnableClientCompatibility = true` applies the
+same client inference without enabling it for server generation.
+
+For servers, use `autoEnableServerCompatibility = true` instead of the client
+option. Symfony and Laravel use raw multipart parsing where needed; PSR-15
+expects middleware to provide parsed fields and uploads, as described in
+[Server Quickstart](./quickstart-server.md). The Symfony-specific option
+remains available for Symfony clients and servers.
+
 - `$config->generateSecuritySchemes` (client: generate `ApiCredentials` and apply security schemes, see [Client Generation](./client-generation.md#authentication))
 - `$config->generateContractTests` (generate offline PHPUnit contract-test scaffolds; see [Contract-test Scaffolds](./contract-testing.md))
 - `$config->contractTestOutputDir` (default: `ContractTests`)

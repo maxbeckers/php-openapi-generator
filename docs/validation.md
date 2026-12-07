@@ -89,8 +89,7 @@ future feature.
 
 For component and inline schemas, an `anyOf` consisting of one unrestricted string (or
 one with `minLength: 1`) and string-enum branches wholly contained by it is
-reduced to the equivalent string schema. This permits supported reference
-intersections such as OpenAI's live model identifier. Other unions, including
+reduced to the equivalent string schema. Other unions, including
 `oneOf`, are not simplified by this rule.
 Branches with `readOnly`, `writeOnly`, or `deprecated` set to true are also
 left intact rather than discarding those annotations.

@@ -30,17 +30,14 @@ final class NullableObjectIntersectionCompatibilityTest extends TestCase
             ],
         ]]];
         $before = $document;
-        $pointers = (new NullableObjectIntersectionCompatibility())->normalize($document);
+        (new NullableObjectIntersectionCompatibility())->normalize($document);
 
-        self::assertSame([
-            '/components/schemas/Record/properties/valid~1name',
-            '/components/schemas/Record/properties/nested/items/properties/author',
-        ], $pointers);
         $properties = $document['components']['schemas']['Record']['properties'];
         self::assertSame([
             'description' => 'Author',
             'anyOf' => [['$ref' => '#/components/schemas/User'], ['type' => 'null']],
         ], $properties['valid/name']);
+        self::assertSame($properties['valid/name'], $properties['nested']['items']['properties']['author']);
         foreach (['constraint', 'scalar', 'missing', 'extraBranch', 'referenceSibling'] as $name) {
             self::assertSame($before['components']['schemas']['Record']['properties'][$name], $properties[$name]);
         }

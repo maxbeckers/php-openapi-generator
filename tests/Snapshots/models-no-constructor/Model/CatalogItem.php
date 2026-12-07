@@ -43,7 +43,7 @@ class CatalogItem
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): CatalogItem
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): CatalogItem
     {
         return CatalogItem::fromArray($data);
     }

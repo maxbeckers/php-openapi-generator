@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\YamlParser\YamlParser;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
@@ -13,6 +14,9 @@ use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\StructureValidator;
 use MaxBeckers\OpenApiTools\Document\BundleSourceMap;
 use MaxBeckers\OpenApiTools\Document\ReferenceContext;
+use InvalidArgumentException;
+use Throwable;
+use Traversable;
 
 class LocalReferenceResolver
 {
@@ -226,7 +230,7 @@ class LocalReferenceResolver
             } else {
                 $parsed = (new YamlParser())->parsePlainArray($contents);
             }
-        } catch (\Throwable $exception) {
+        } catch (Throwable $exception) {
             throw new ReferenceResolutionException(
                 sprintf('Unable to parse OpenAPI document "%s": %s', $path, $exception->getMessage()),
                 0,
@@ -267,7 +271,7 @@ class LocalReferenceResolver
             [$document, $pointer] = $this->sourceLocation($pointer);
             $this->diagnostics->add(new Diagnostic(
                 'reference.invalid',
-                'error',
+                Diagnostic::ERROR,
                 Diagnostic::append($pointer, '$ref'),
                 $exception->getMessage(),
                 'Use an existing local file and JSON Pointer, with sibling fields allowed by the OpenAPI version and object type.',
@@ -538,7 +542,7 @@ class LocalReferenceResolver
                 && isset($this->bundledSchemaAliases[$targetId])
             ) {
                 if ($discriminatorTarget || count($location) > 3) {
-                    return ['$ref' => '#/components/schemas/' . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
+                    return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
                 }
                 if (count($location) === 3 && $location[0] === 'components' && $location[1] === 'schemas') {
                     $this->assertNoCycle($targetId, $activeReferences);
@@ -644,7 +648,7 @@ class LocalReferenceResolver
         if ($this->referenceContext($location) === 'schema' && (count($location) > 3 || $discriminatorTarget)
             && isset($this->bundledSchemaAliases[$targetId])
         ) {
-            return ['$ref' => '#/components/schemas/' . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
+            return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
         }
 
         $this->assertNoCycle($targetId, $activeReferences);
@@ -971,7 +975,7 @@ class LocalReferenceResolver
         if (isset($document['components']['schemas'][$reference])
             || (!str_contains($reference, '#') && !str_contains($reference, '/') && !str_contains($reference, '.'))
         ) {
-            return '#/components/schemas/' . $this->encodePointerToken($reference);
+            return SchemaReference::COMPONENT_SCHEMA_PREFIX . $this->encodePointerToken($reference);
         }
 
         return $reference;
@@ -1012,7 +1016,7 @@ class LocalReferenceResolver
 
         if ($canonical === false || !is_file($canonical)) {
             if ($root) {
-                throw new \InvalidArgumentException(sprintf('OpenAPI spec file not found: %s', $path));
+                throw new InvalidArgumentException(sprintf('OpenAPI spec file not found: %s', $path));
             }
 
             throw new ReferenceResolutionException(sprintf('Referenced OpenAPI file not found: %s', $candidate));
@@ -1118,7 +1122,7 @@ class LocalReferenceResolver
 
     private function normalise(mixed $value): mixed
     {
-        if ($value instanceof \Traversable) {
+        if ($value instanceof Traversable) {
             $value = iterator_to_array($value);
         }
 

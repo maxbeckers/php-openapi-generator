@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation;
 
-final class ValidationException extends \InvalidArgumentException
+use InvalidArgumentException;
+
+final class ValidationException extends InvalidArgumentException
 {
     public function __construct(public readonly DiagnosticBag $diagnostics)
     {

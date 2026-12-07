@@ -17,6 +17,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Formatter\OutputFormatter;
+use Throwable;
 
 #[AsCommand(name: 'generate', description: 'Generate PHP model classes from an OpenAPI spec')]
 class GenerateCommand extends Command
@@ -71,7 +72,7 @@ class GenerateCommand extends Command
 
         try {
             $config = $configLoader->load($configFile);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             $output->writeln('<error>Failed to load config: ' . $e->getMessage() . '</error>');
 
             return Command::FAILURE;
@@ -149,7 +150,7 @@ class GenerateCommand extends Command
                 return Command::FAILURE;
             }
             $output->writeln($validating ? '<info>Validation passed.</info>' : ($checking ? '<info>Generated output is up to date.</info>' : '<info>Done.</info>'));
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             $output->writeln('<error>' . ($validating ? 'Validation' : 'Generation') . ' failed: ' . OutputFormatter::escape($e->getMessage()) . '</error>');
             if ($output->isVerbose()) {
                 $output->writeln($e->getTraceAsString());

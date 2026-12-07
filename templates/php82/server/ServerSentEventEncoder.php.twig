@@ -1,0 +1,46 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+final class ServerSentEventEncoder
+{
+    public static function encode(ServerSentEvent $event): string
+    {
+        if (preg_match('/[\r\n]/', $event->event) === 1
+            || ($event->id !== null && preg_match('/[\x00\r\n]/', $event->id) === 1)
+            || ($event->retry !== null && $event->retry < 0)
+            || preg_match('//u', $event->event) !== 1
+            || ($event->id !== null && preg_match('//u', $event->id) !== 1)
+        ) {
+            throw new \UnexpectedValueException('Invalid server-sent event metadata.');
+        }
+        if (preg_match('//u', $event->data) !== 1) {
+            throw new \UnexpectedValueException('Server-sent event data must be valid UTF-8.');
+        }
+
+        $lines = [];
+        if ($event->event !== '' && $event->event !== 'message') {
+            $lines[] = 'event: ' . $event->event;
+        }
+        if ($event->id !== null) {
+            $lines[] = 'id: ' . $event->id;
+        }
+        if ($event->retry !== null) {
+            $lines[] = 'retry: ' . $event->retry;
+        }
+        $dataLines = preg_split('/\r\n|\r|\n/', $event->data);
+        if (!is_array($dataLines)) {
+            throw new \UnexpectedValueException('Unable to encode server-sent event data.');
+        }
+        foreach ($dataLines as $line) {
+            $lines[] = 'data: ' . $line;
+        }
+
+        return implode("\n", $lines) . "\n\n";
+    }
+}

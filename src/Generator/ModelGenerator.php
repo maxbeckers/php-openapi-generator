@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
@@ -16,6 +17,8 @@ use MaxBeckers\OpenApiGenerator\Plugin\Extension\SchemaExtensionContext;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\SchemaExtensionPluginInterface;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use InvalidArgumentException;
+use RuntimeException;
 
 /**
  * Main generator: builds GenerationContext objects for each schema and
@@ -34,11 +37,10 @@ class ModelGenerator implements GeneratorInterface
 
     public function __construct(
         private readonly GeneratorConfig $config,
-        private readonly NamingStrategy  $naming,
-        private readonly SchemaResolver  $resolver,
-        private readonly TemplateEngine  $templateEngine,
-    )
-    {
+        private readonly NamingStrategy $naming,
+        private readonly SchemaResolver $resolver,
+        private readonly TemplateEngine $templateEngine,
+    ) {
     }
 
     public function addPropertyPlugin(PropertyExtensionPluginInterface $plugin): void
@@ -104,13 +106,16 @@ class ModelGenerator implements GeneratorInterface
     public function buildContexts(Components $components, array $kinds, array $responseUnionRoots = []): array
     {
         $this->resolvePropertyNames($components);
+        $sharedDiscriminatorParents = $this->getSharedDiscriminatorParentNames($components);
         $unionWrapperRoots = $this->getUndiscriminatedUnionWrapperRoots($components);
+        $unionWrapperRoots += $this->getSharedDiscriminatorWrapperRoots($components, $unionWrapperRoots);
         foreach ($responseUnionRoots as $schemaName => $_) {
             $schema = $components->schemas[$schemaName] ?? null;
             if ($schema !== null && $this->isObjectReferenceUnion($schema, $components)) {
                 $unionWrapperRoots[$schemaName] = true;
             }
         }
+        $unionWrapperRoots = $this->addConflictingObjectUnionWrappers($components, $unionWrapperRoots);
         $contexts = [];
 
         foreach ($kinds as $schemaName => $kind) {
@@ -133,6 +138,29 @@ class ModelGenerator implements GeneratorInterface
             $contexts[] = new GenerationContext($this->config, $schemaContext);
         }
 
+        $contextsByName = [];
+        foreach ($contexts as $ctx) {
+            $contextsByName[$ctx->schema->schemaName] = $ctx->schema;
+        }
+        foreach ($sharedDiscriminatorParents as $rootName => $parentName) {
+            $root = $contextsByName[$rootName] ?? null;
+            $parentSchema = $components->schemas[$parentName] ?? null;
+            if ($root === null || $parentSchema === null) {
+                continue;
+            }
+            $sharedProperties = $this->buildConstructorProperties(
+                schemaName: $parentName,
+                schema: $parentSchema,
+                imports: $root->imports,
+                components: $components,
+            );
+            $root->properties = $this->mergeUniqueProperties($sharedProperties, $root->properties);
+            $root->constructorProperties = $this->mergeUniqueProperties(
+                $sharedProperties,
+                $root->constructorProperties,
+            );
+        }
+
         $interfaceMap = [];
         $baseParentMap = [];
         foreach ($contexts as $ctx) {
@@ -146,7 +174,7 @@ class ModelGenerator implements GeneratorInterface
                 $ifFqcn = $sc->namespace . '\\' . $sc->className;
                 foreach (array_merge($schema->oneOf, $schema->anyOf) as $sub) {
                     if ($sub->ref !== null) {
-                        $implName = $this->extractRefName($sub->ref);
+                        $implName = SchemaReference::lastSegment($sub->ref);
                         $interfaceMap[$implName][] = $ifFqcn;
                     }
                 }
@@ -162,6 +190,10 @@ class ModelGenerator implements GeneratorInterface
                     $baseParentMap[$childSchemaName] ??= [
                         'fqcn' => $baseFqcn,
                         'props' => $sc->constructorProperties,
+                        'sharedParent' => isset($sharedDiscriminatorParents[$sc->schemaName])
+                            ? $this->naming->modelNamespace() . '\\'
+                                . $this->generatedSchemaName($sharedDiscriminatorParents[$sc->schemaName])
+                            : null,
                     ];
                 }
             }
@@ -177,7 +209,11 @@ class ModelGenerator implements GeneratorInterface
                 }
             }
 
-            if (isset($baseParentMap[$sc->schemaName]) && $sc->parentClass === null) {
+            if (isset($baseParentMap[$sc->schemaName])
+                && ($sc->parentClass === null
+                    || ($baseParentMap[$sc->schemaName]['sharedParent'] !== null
+                        && strtolower($sc->parentClass) === strtolower($baseParentMap[$sc->schemaName]['sharedParent'])))
+            ) {
                 $baseParent = $baseParentMap[$sc->schemaName];
                 $sc->parentClass = $baseParent['fqcn'];
                 $sc->imports->add($baseParent['fqcn']);
@@ -207,9 +243,10 @@ class ModelGenerator implements GeneratorInterface
             $members = $sc->schema->oneOf !== [] ? $sc->schema->oneOf : $sc->schema->anyOf;
             foreach ($members as $member) {
                 if ($member->ref === null) {
+                    $sc->unionAssignable[] = false;
                     continue;
                 }
-                $child = $contextsByName[$this->extractRefName($member->ref)] ?? null;
+                $child = $contextsByName[SchemaReference::lastSegment($member->ref)] ?? null;
                 $expected = strtolower($sc->namespace . '\\' . $sc->className);
                 $visited = [];
                 $assignable = false;
@@ -219,7 +256,7 @@ class ModelGenerator implements GeneratorInterface
                         $assignable = true;
                         break;
                     }
-                    if (isset($visited[$class]) || $child->parentClass === null) {
+                    if (isset($visited[$class]) || $child->isUnionWrapper || $child->parentClass === null) {
                         break;
                     }
                     $visited[$class] = true;
@@ -228,8 +265,198 @@ class ModelGenerator implements GeneratorInterface
                 $sc->unionAssignable[] = $assignable;
             }
         }
+        foreach ($contexts as $ctx) {
+            $sc = $ctx->schema;
+            if ($sc->isUnionWrapper || $sc->schema->discriminator === null
+                || $sc->schema->discriminator->mapping !== []
+            ) {
+                continue;
+            }
+            $cases = [];
+            $ambiguous = [];
+            foreach ($sc->schema->oneOf ?: $sc->schema->anyOf as $member) {
+                if ($member->ref === null) {
+                    continue;
+                }
+                $name = SchemaReference::lastSegment($member->ref);
+                $child = $contextsByName[$name] ?? null;
+                $branch = $components->schemas[$name] ?? null;
+                $property = $branch?->properties[$sc->schema->discriminator->propertyName] ?? null;
+                if ($child === null || $branch === null || $property === null
+                    || $child->parentClass !== $sc->namespace . '\\' . $sc->className
+                ) {
+                    continue;
+                }
+                $values = $property->hasConst ? [$property->const] : ($property->enum ?? []);
+                foreach ($values as $value) {
+                    if (!is_string($value)) {
+                        continue;
+                    }
+                    if (isset($cases[$value]) || isset($ambiguous[$value])) {
+                        unset($cases[$value]);
+                        $ambiguous[$value] = true;
+                        continue;
+                    }
+                    $cases[$value] = $sc->imports->add($child->namespace . '\\' . $child->className);
+                }
+            }
+            $sc->discriminatorCases = $cases + $sc->discriminatorCases;
+        }
 
         return $contexts;
+    }
+
+    /**
+     * @param array<string, true> $wrappers
+     *
+     * @return array<string, true>
+     */
+    private function addConflictingObjectUnionWrappers(Components $components, array $wrappers): array
+    {
+        $inherited = [];
+        $discriminatorChildren = [];
+        foreach ($components->schemas as $name => $schema) {
+            foreach ($schema->allOf as $member) {
+                if ($member->ref !== null) {
+                    $inherited[SchemaReference::lastSegment($member->ref)] = true;
+                }
+            }
+            if ($schema->discriminator !== null && !isset($wrappers[$name])) {
+                foreach ($this->getDiscriminatorChildSchemaNames($schema) as $child) {
+                    $discriminatorChildren[$child] = true;
+                }
+            }
+        }
+
+        do {
+            $changed = false;
+            foreach ($components->schemas as $name => $schema) {
+                if (isset($wrappers[$name]) || isset($inherited[$name])
+                    || $this->resolver->getKind($name) !== SchemaKind::Object
+                    || $schema->discriminator !== null || $schema->properties !== []
+                    || $schema->required !== [] || $schema->allOf !== []
+                    || !in_array($schema->type, [null, 'object'], true)
+                    || array_diff($schema->types, ['object']) !== []
+                ) {
+                    continue;
+                }
+                $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+                $hasConflict = false;
+                foreach ($members as $member) {
+                    if ($member->ref === null) {
+                        continue 2;
+                    }
+                    $branchName = SchemaReference::lastSegment($member->ref);
+                    $branch = $components->schemas[$branchName] ?? null;
+                    if ($branch === null || $this->resolver->getKind($branchName) !== SchemaKind::Object
+                        || (isset($wrappers[$branchName]) && $this->hasScalarUnionBranch($branch, $components))
+                    ) {
+                        continue 2;
+                    }
+                    $hasConflict = $hasConflict || isset($wrappers[$branchName])
+                        || isset($discriminatorChildren[$branchName])
+                        || $this->resolveParentRefName($branch) !== null;
+                }
+                if ($hasConflict) {
+                    $wrappers[$name] = true;
+                    $changed = true;
+                }
+            }
+        } while ($changed);
+
+        return $wrappers;
+    }
+
+    /**
+     * @param array<string, true> $existingWrappers
+     *
+     * @return array<string, true>
+     */
+    private function getSharedDiscriminatorWrapperRoots(Components $components, array $existingWrappers): array
+    {
+        $owners = [];
+        $wrappers = [];
+        $inherited = [];
+        foreach ($components->schemas as $schema) {
+            foreach ([...$schema->allOf, ...$schema->oneOf, ...$schema->anyOf] as $member) {
+                if ($member->ref !== null) {
+                    $inherited[SchemaReference::lastSegment($member->ref)] = true;
+                }
+            }
+        }
+        foreach ($components->schemas as $name => $schema) {
+            if (isset($existingWrappers[$name]) || $this->resolver->getKind($name) !== SchemaKind::Object
+                || ($schema->oneOf === [] && $schema->anyOf === [])
+            ) {
+                continue;
+            }
+            $children = $this->getDiscriminatorChildSchemaNames($schema);
+            $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+            $canWrap = $schema->discriminator !== null
+                && $schema->properties === [] && $schema->allOf === [] && $children !== []
+                && !isset($inherited[$name]);
+            foreach ($members as $member) {
+                if ($member->ref === null
+                    || $this->resolver->getKind(SchemaReference::lastSegment($member->ref)) !== SchemaKind::Object
+                ) {
+                    $canWrap = false;
+                    break;
+                }
+            }
+            $conflict = false;
+            foreach ($children as $child) {
+                $branch = $components->schemas[$child] ?? null;
+                if ((isset($owners[$child]) && $owners[$child] !== $name)
+                    || ($branch !== null && $this->resolveParentRefName($branch) !== null)
+                ) {
+                    $conflict = true;
+                }
+            }
+            if ($canWrap && $conflict) {
+                $wrappers[$name] = true;
+                continue;
+            }
+            foreach ($children as $child) {
+                $owners[$child] ??= $name;
+            }
+        }
+
+        return $wrappers;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function getSharedDiscriminatorParentNames(Components $components): array
+    {
+        $parents = [];
+        foreach ($components->schemas as $rootName => $schema) {
+            if ($schema->discriminator === null || $this->resolveParentRefName($schema) !== null) {
+                continue;
+            }
+            $children = $this->getDiscriminatorChildSchemaNames($schema);
+            if (count($children) < 2) {
+                continue;
+            }
+
+            $sharedParent = null;
+            foreach ($children as $childName) {
+                $child = $components->schemas[$childName] ?? null;
+                $parent = $child === null ? null : $this->resolveParentRefName($child);
+                if ($parent === null || ($sharedParent !== null && $sharedParent !== $parent)) {
+                    continue 2;
+                }
+                $sharedParent = $parent;
+            }
+
+            if ($sharedParent !== $rootName
+                && !in_array($sharedParent, $children, true)
+            ) {
+                $parents[$rootName] = $sharedParent;
+            }
+        }
+
+        return $parents;
     }
 
     private function resolvePropertyNames(Components $components): void
@@ -267,11 +494,11 @@ class ModelGenerator implements GeneratorInterface
                 $group[$member] = true;
                 [$properties] = $this->flattenSchemaProperties($components->schemas[$member], $components, [$member => true]);
                 foreach ($properties as $wireName => $property) {
-                    $wireNames[(string)$wireName] = true;
+                    $wireNames[(string) $wireName] = true;
                     if (array_key_exists('x-php-name', $property->extensions)) {
                         $override = $this->naming->validateOverride($property->extensions['x-php-name'], false);
                         if (isset($overrides[$wireName]) && $overrides[$wireName] !== $override) {
-                            throw new \InvalidArgumentException(sprintf('Conflicting x-php-name overrides for inherited property "%s".', $wireName));
+                            throw new InvalidArgumentException(sprintf('Conflicting x-php-name overrides for inherited property "%s".', $wireName));
                         }
                         $overrides[$wireName] = $override;
                     }
@@ -286,13 +513,12 @@ class ModelGenerator implements GeneratorInterface
     }
 
     private function buildSchemaContext(
-        string     $schemaName,
-        Schema     $schema,
+        string $schemaName,
+        Schema $schema,
         SchemaKind $kind,
         Components $components,
         bool $isUnionWrapper = false,
-    ): SchemaContext
-    {
+    ): SchemaContext {
         $namespace = $this->naming->modelNamespace();
         $imports = new ImportManager($namespace);
 
@@ -310,6 +536,8 @@ class ModelGenerator implements GeneratorInterface
         $constructorProperties = $properties;
         $implementsInterfaces = [];
         $unionTypes = [];
+        $unionArrayItemTypes = [];
+        $hasRawArrayUnionBranch = false;
 
         $parentRefName = $this->resolveParentRefName($schema);
         if ($parentRefName !== null) {
@@ -330,13 +558,23 @@ class ModelGenerator implements GeneratorInterface
         }
 
         if (!empty($schema->oneOf) || !empty($schema->anyOf)) {
-            if ($schema->discriminator !== null) {
+            if ($schema->discriminator !== null && !$isUnionWrapper) {
             } else {
                 $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
                 foreach ($members as $sub) {
+                    $branch = $sub->ref !== null
+                        ? ($components->schemas[SchemaReference::lastSegment($sub->ref)] ?? null)
+                        : $sub;
+                    $unionArrayItemTypes[] = $isUnionWrapper && $branch !== null
+                        ? $this->unionArrayItemType($branch, $imports)
+                        : null;
+                    $hasRawArrayUnionBranch = $hasRawArrayUnionBranch
+                        || ($isUnionWrapper && $branch?->type === 'array');
                     if ($sub->ref !== null) {
-                        $refName = $this->extractRefName($sub->ref);
-                        if ($isUnionWrapper && $this->resolver->getKind($refName) === SchemaKind::Alias) {
+                        $refName = SchemaReference::lastSegment($sub->ref);
+                        if ($isUnionWrapper && ($this->resolver->getKind($refName) === SchemaKind::Alias
+                            || $this->isScalarUnionBranch($sub, $components))
+                        ) {
                             $unionTypes[] = null;
                             continue;
                         }
@@ -351,7 +589,7 @@ class ModelGenerator implements GeneratorInterface
 
         $discriminatorCases = $this->buildDiscriminatorCases($schemaName, $schema, $components, $imports);
 
-        $hasScalarUnionBranch = $isUnionWrapper && $this->hasScalarUnionBranch($schema);
+        $hasScalarUnionBranch = $isUnionWrapper && $this->hasScalarUnionBranch($schema, $components);
         $validationSchema = $this->buildValidationSchemaData($schema, $components);
         if ($hasScalarUnionBranch) {
             unset($validationSchema['type']);
@@ -371,6 +609,8 @@ class ModelGenerator implements GeneratorInterface
             discriminatorCases: $discriminatorCases,
             implementsInterfaces: $implementsInterfaces,
             unionTypes: $unionTypes,
+            unionArrayItemTypes: $unionArrayItemTypes,
+            hasRawArrayUnionBranch: $hasRawArrayUnionBranch,
             validationSchema: $validationSchema,
             validationSchemas: $validationSchemas,
             hasAdvancedValidationRules: $this->containsAdvancedValidationRules([$validationSchema, ...array_values($validationSchemas)]),
@@ -403,7 +643,7 @@ class ModelGenerator implements GeneratorInterface
                 $closedSets[] = array_map('strval', array_keys($current->properties));
             }
             if ($current->ref !== null) {
-                $refName = $this->extractRefName($current->ref);
+                $refName = SchemaReference::lastSegment($current->ref);
                 if ($refName !== '' && !isset($visitedRefs[$refName]) && isset($components->schemas[$refName])) {
                     $visitedRefs[$refName] = true;
                     $visit($components->schemas[$refName]);
@@ -475,22 +715,49 @@ class ModelGenerator implements GeneratorInterface
                         $hasRawValueBranch = true;
                         continue;
                     }
-                    if ($this->isScalarUnionBranch($member)
+                    if ($this->isScalarUnionBranch($member, $components)
                         && $schema->properties === []
                         && $schema->required === []
                     ) {
                         $hasRawValueBranch = true;
                         continue;
                     }
+                    if ($this->isNullUnionBranch($member) && $this->hasNullableObjectUnion($schema)) {
+                        $hasRawValueBranch = true;
+                        continue;
+                    }
+                    if ($member->type === 'array' && $this->isScalarArrayUnion($schema, $components)) {
+                        $hasRawValueBranch = true;
+                        continue;
+                    }
                     $allBranchesSupported = false;
                     continue;
                 }
-                $branchName = str_replace(['~1', '~0'], ['/', '~'], $this->extractRefName($member->ref));
+                $branchName = str_replace(['~1', '~0'], ['/', '~'], SchemaReference::lastSegment($member->ref));
                 $branch = $components->schemas[$branchName] ?? null;
-                if ($branch === null
-                    || ($branch->type !== 'object' && $branch->properties === [])
+                if ($branch === null) {
+                    $allBranchesSupported = false;
+                    continue;
+                }
+                if (in_array($this->resolver->getKind($branchName), [SchemaKind::Alias, SchemaKind::Enum], true)
+                    && $this->isScalarUnionBranch($member, $components)
+                    && $schema->properties === []
+                    && $schema->required === []
+                ) {
+                    $hasRawValueBranch = true;
+                    continue;
+                }
+                if ($this->resolver->getKind($branchName) === SchemaKind::Alias
+                    && $branch->type === 'array'
+                ) {
+                    $hasRawValueBranch = true;
+                    continue;
+                }
+                if ($branch->type !== 'object' && $branch->properties === []
+                    && $branch->oneOf === [] && $branch->anyOf === []
                 ) {
                     $allBranchesSupported = false;
+
                     continue;
                 }
                 $owners[$branchName][$rootName] = true;
@@ -523,30 +790,72 @@ class ModelGenerator implements GeneratorInterface
         if ($members === []) {
             return false;
         }
+        $hasObjectBranch = false;
         foreach ($members as $member) {
-            if ($member->ref === null || !str_starts_with($member->ref, '#/components/schemas/')) {
+            if ($member->ref === null) {
+                if ($member->type === 'object' || $member->properties !== []) {
+                    $hasObjectBranch = true;
+                    continue;
+                }
+
+                if ($member->type === 'array' && $this->isScalarArrayUnion($schema, $components)) {
+                    $hasObjectBranch = true;
+                    continue;
+                }
+
+                if ($this->isScalarUnionBranch($member, $components)) {
+                    continue;
+                }
+                if ($this->isNullUnionBranch($member) && $this->hasNullableObjectUnion($schema)) {
+                    continue;
+                }
+
                 return false;
             }
-            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($member->ref, strlen('#/components/schemas/'))));
+            if (!SchemaReference::isComponentSchema($member->ref)) {
+                return false;
+            }
+            $name = SchemaReference::componentName($member->ref);
             $branch = $components->schemas[$name] ?? null;
-            $isObject = $branch !== null
-                && ($branch->type === 'object' || $branch->properties !== [])
+            if ($branch === null) {
+                return false;
+            }
+            $isObject = ($branch->type === 'object' || $branch->properties !== [])
                 && $branch->allOf === [];
-            $isArrayAlias = $branch !== null
-                && $this->resolver->getKind($name) === SchemaKind::Alias
+            $isArrayAlias = $this->resolver->getKind($name) === SchemaKind::Alias
                 && $branch->type === 'array'
                 && $branch->items !== null
                 && ($branch->items->type === 'object'
                     || $branch->items->properties !== []
                     || ($branch->items->ref !== null
-                        && $this->resolver->getKind($this->extractRefName($branch->items->ref)) === SchemaKind::Object));
-            if (!$isObject && !$isArrayAlias
+                        && $this->resolver->getKind(SchemaReference::lastSegment($branch->items->ref)) === SchemaKind::Object));
+            if ($isObject || $isArrayAlias) {
+                $hasObjectBranch = true;
+                continue;
+            }
+            if (!in_array($this->resolver->getKind($name), [SchemaKind::Alias, SchemaKind::Enum], true)
+                || !$this->isScalarUnionBranch($branch, $components)
             ) {
                 return false;
             }
         }
 
-        return true;
+        return $hasObjectBranch;
+    }
+
+    private function unionArrayItemType(Schema $branch, ImportManager $imports): ?string
+    {
+        $item = $branch->type === 'array' ? $branch->items : null;
+        if ($item?->ref === null) {
+            return null;
+        }
+
+        $itemName = SchemaReference::lastSegment($item->ref);
+        if (!in_array($this->resolver->getKind($itemName), [SchemaKind::Object, SchemaKind::Interface], true)) {
+            return null;
+        }
+
+        return $imports->add($this->naming->modelNamespace() . '\\' . $this->generatedSchemaName($itemName));
     }
 
     private function isRequiredOnlyUnionBranch(Schema $schema): bool
@@ -561,7 +870,31 @@ class ModelGenerator implements GeneratorInterface
             && $schema->anyOf === [];
     }
 
-    private function hasScalarUnionBranch(Schema $schema): bool
+    private function isScalarArrayUnion(Schema $schema, Components $components): bool
+    {
+        if ($schema->type !== null || $schema->types !== []
+            || $schema->properties !== [] || $schema->required !== []
+        ) {
+            return false;
+        }
+
+        $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+        $hasArray = false;
+        $hasScalar = false;
+        foreach ($members as $member) {
+            if ($member->ref === null && $member->type === 'array' && $member->items !== null) {
+                $hasArray = true;
+            } elseif ($this->isScalarUnionBranch($member, $components)) {
+                $hasScalar = true;
+            } else {
+                return false;
+            }
+        }
+
+        return $hasArray && $hasScalar;
+    }
+
+    private function hasScalarUnionBranch(Schema $schema, Components $components): bool
     {
         if ($schema->properties !== [] || $schema->required !== []) {
             return false;
@@ -570,7 +903,9 @@ class ModelGenerator implements GeneratorInterface
         $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
 
         foreach ($members as $member) {
-            if ($this->isScalarUnionBranch($member)) {
+            if ($this->isScalarUnionBranch($member, $components)
+                || ($this->isNullUnionBranch($member) && $this->hasNullableObjectUnion($schema))
+            ) {
                 return true;
             }
         }
@@ -578,12 +913,72 @@ class ModelGenerator implements GeneratorInterface
         return false;
     }
 
-    private function isScalarUnionBranch(Schema $schema): bool
+    private function isNullUnionBranch(Schema $schema): bool
     {
-        $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+        return $schema->ref === null && $schema->type === 'null'
+            && ($schema->enum === null || in_array(null, $schema->enum, true))
+            && (!$schema->hasConst || $schema->const === null)
+            && $schema->properties === [] && $schema->allOf === []
+            && $schema->oneOf === [] && $schema->anyOf === []
+            && $schema->not === null && $schema->if === null;
+    }
 
-        return $schema->ref === null
-            && count($types) === 1
+    private function hasNullableObjectUnion(Schema $schema): bool
+    {
+        if ($schema->type !== null || $schema->types !== [] || $schema->properties !== []
+            || $schema->required !== [] || $schema->allOf !== [] || $schema->oneOf !== []
+            || $schema->discriminator !== null || $schema->not !== null || $schema->if !== null
+            || $schema->enum !== null || $schema->hasConst || count($schema->anyOf) !== 2
+        ) {
+            return false;
+        }
+
+        $objects = array_filter($schema->anyOf, static fn (Schema $branch): bool => $branch->ref === null
+            && $branch->type === 'object' && $branch->allOf === []
+            && $branch->oneOf === [] && $branch->anyOf === []);
+        $nulls = array_filter($schema->anyOf, fn (Schema $branch): bool => $this->isNullUnionBranch($branch));
+
+        return count($objects) === 1 && count($nulls) === 1;
+    }
+
+    /** @param array<string, true> $visited */
+    private function isScalarUnionBranch(Schema $schema, Components $components, array $visited = []): bool
+    {
+        if ($schema->ref !== null) {
+            if (!SchemaReference::isComponentSchema($schema->ref)) {
+                return false;
+            }
+            $name = SchemaReference::componentName($schema->ref);
+            if (isset($visited[$name]) || !in_array($this->resolver->getKind($name), [SchemaKind::Alias, SchemaKind::Enum], true)) {
+                return false;
+            }
+            $target = $components->schemas[$name] ?? null;
+            if ($target === null) {
+                return false;
+            }
+            $visited[$name] = true;
+
+            return $this->isScalarUnionBranch($target, $components, $visited);
+        }
+
+        $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+        if ($types === [] && $schema->properties === [] && $schema->oneOf === [] && $schema->anyOf === []) {
+            return false;
+        }
+        if ($types === [] && $schema->properties === [] && $schema->allOf === []) {
+            $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+            if ($members !== []) {
+                foreach ($members as $member) {
+                    if (!$this->isScalarUnionBranch($member, $components, $visited)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        return count($types) === 1
             && in_array($types[0], ['string', 'integer', 'number', 'boolean'], true)
             && $schema->properties === []
             && $schema->allOf === []
@@ -603,7 +998,7 @@ class ModelGenerator implements GeneratorInterface
 
         foreach ($schema->allOf as $member) {
             if ($member->ref !== null) {
-                $branchName = str_replace(['~1', '~0'], ['/', '~'], $this->extractRefName($member->ref));
+                $branchName = str_replace(['~1', '~0'], ['/', '~'], SchemaReference::lastSegment($member->ref));
                 $branch = $components->schemas[$branchName] ?? null;
                 if ($branch === null
                     || ($branch->type !== 'object' && $branch->properties === [])
@@ -635,22 +1030,21 @@ class ModelGenerator implements GeneratorInterface
      * @return PropertyContext[]
      */
     private function resolveProperties(
-        string        $schemaName,
-        Schema        $schema,
-        array         $circularProps,
+        string $schemaName,
+        Schema $schema,
+        array $circularProps,
         ImportManager $imports,
-        Components    $components,
-    ): array
-    {
+        Components $components,
+    ): array {
         $allProperties = [];
         $allRequired = $schema->required;
 
         $parentRefName = null;
         $parentPropertyNames = [];
         if (!empty($schema->allOf)) {
-            $refs = array_filter($schema->allOf, fn($s) => $s->ref !== null);
+            $refs = array_filter($schema->allOf, fn ($s) => $s->ref !== null);
             if (count($refs) === 1) {
-                $parentRefName = $this->extractRefName(reset($refs)->ref);
+                $parentRefName = SchemaReference::lastSegment(reset($refs)->ref);
                 $parentSchema = $components->schemas[$parentRefName] ?? null;
                 if ($parentSchema !== null) {
                     [$parentProperties] = $this->flattenSchemaProperties($parentSchema, $components, [$parentRefName => true]);
@@ -661,7 +1055,7 @@ class ModelGenerator implements GeneratorInterface
 
         foreach ($schema->allOf as $sub) {
             if ($sub->ref !== null) {
-                $refName = $this->extractRefName($sub->ref);
+                $refName = SchemaReference::lastSegment($sub->ref);
                 $refSchema = $components->schemas[$refName] ?? null;
                 if ($refSchema !== null) {
                     [$refProperties, $refRequired] = $this->flattenSchemaProperties($refSchema, $components, [$refName => true]);
@@ -704,7 +1098,7 @@ class ModelGenerator implements GeneratorInterface
         $contexts = [];
         $resolvedPropertyNames = $this->propertyNames[$schemaName];
         foreach ($allProperties as $wireName => $propSchema) {
-            $wireName = (string)$wireName;
+            $wireName = (string) $wireName;
             $propSchema = $this->resolvePropertyAlias($this->normalizeNullableModelReference($propSchema, $components), $components);
             if ($propSchema->items !== null) {
                 $propSchema = clone $propSchema;
@@ -714,14 +1108,20 @@ class ModelGenerator implements GeneratorInterface
             $required = in_array($wireName, $allRequired, true);
             $isCircular = in_array($wireName, $circularProps, true);
             $isEnum = $propSchema->ref !== null
-                && $this->resolver->getKind($this->extractRefName($propSchema->ref)) === SchemaKind::Enum;
+                && $this->resolver->getKind(SchemaReference::lastSegment($propSchema->ref)) === SchemaKind::Enum;
             $nullable = $propSchema->nullable;
             if ($propSchema->ref !== null) {
-                $targetSchema = $components->schemas[$this->extractRefName($propSchema->ref)] ?? null;
-                $nullable = $nullable || ($targetSchema !== null && $targetSchema->nullable);
+                $targetSchema = $components->schemas[SchemaReference::lastSegment($propSchema->ref)] ?? null;
+                $nullable = $nullable || ($targetSchema !== null && ($targetSchema->nullable
+                    || $this->hasNullableObjectUnion($targetSchema)));
             }
 
             $phpType = $this->resolvePhpType($propSchema, $imports, $components);
+            $enumDefaultType = $isEnum ? $phpType : null;
+            $enumDefaultCase = $isEnum && $propSchema->hasDefault
+                ? $this->enumCaseForDefault($propSchema, $components)
+                : null;
+            $objectDefaultType = $this->objectTypeForDefault($propSchema, $components, $phpType);
             if ($nullable) {
                 $phpType = $this->makeNullablePhpType($phpType);
             }
@@ -733,10 +1133,10 @@ class ModelGenerator implements GeneratorInterface
             }
             $unionArrayItemType = null;
             $nonNullTypes = $propSchema->types !== []
-                ? array_values(array_filter($propSchema->types, static fn(string $type): bool => $type !== 'null'))
+                ? array_values(array_filter($propSchema->types, static fn (string $type): bool => $type !== 'null'))
                 : [];
             if (count($nonNullTypes) > 1 && in_array('array', $nonNullTypes, true) && $propSchema->items?->ref !== null) {
-                $itemSchemaName = $this->extractRefName($propSchema->items->ref);
+                $itemSchemaName = SchemaReference::lastSegment($propSchema->items->ref);
                 if (in_array($this->resolver->getKind($itemSchemaName), [SchemaKind::Object, SchemaKind::Enum], true)) {
                     $unionArrayItemType = $this->resolvePhpType($propSchema->items, $imports, $components);
                 }
@@ -744,7 +1144,7 @@ class ModelGenerator implements GeneratorInterface
             $defaultSchema = $propSchema;
             $visitedDefaultRefs = [];
             while (!$defaultSchema->hasDefault && $defaultSchema->ref !== null) {
-                $refName = $this->extractRefName($defaultSchema->ref);
+                $refName = SchemaReference::lastSegment($defaultSchema->ref);
                 if (isset($visitedDefaultRefs[$refName]) || !isset($components->schemas[$refName])) {
                     break;
                 }
@@ -767,11 +1167,17 @@ class ModelGenerator implements GeneratorInterface
                 extensions: $propSchema->extensions,
                 schema: $propSchema,
                 isEnum: $isEnum,
+                isUnionWrapper: $propSchema->ref !== null
+                    && isset($components->schemas[SchemaReference::lastSegment($propSchema->ref)])
+                    && $this->isObjectReferenceUnion(
+                        $components->schemas[SchemaReference::lastSegment($propSchema->ref)],
+                        $components,
+                    ),
                 isArrayItemEnum: $propSchema->items?->ref !== null
-                    && $this->resolver->getKind($this->extractRefName($propSchema->items->ref)) === SchemaKind::Enum,
+                    && $this->resolver->getKind(SchemaReference::lastSegment($propSchema->items->ref)) === SchemaKind::Enum,
                 isArrayItemNullable: $propSchema->items?->nullable === true
                     || ($propSchema->items?->ref !== null
-                        && ($components->schemas[$this->extractRefName($propSchema->items->ref)]->nullable ?? false)),
+                        && ($components->schemas[SchemaReference::lastSegment($propSchema->items->ref)]->nullable ?? false)),
                 isInlineEnum: $propSchema->ref === null && !empty($propSchema->enum),
                 itemDiscriminatorCases: $propSchema->items !== null
                     ? $this->buildDiscriminatorCases($schemaName, $propSchema->items, $components, $imports)
@@ -779,6 +1185,9 @@ class ModelGenerator implements GeneratorInterface
                 unionArrayItemType: $unionArrayItemType,
                 hasFactoryDefault: $defaultSchema->hasDefault,
                 factoryDefault: $defaultSchema->default,
+                enumDefaultType: $enumDefaultCase !== null ? $enumDefaultType : null,
+                enumDefaultCase: $enumDefaultCase,
+                objectDefaultType: $objectDefaultType,
             );
 
             foreach ($this->propertyPlugins as $plugin) {
@@ -801,6 +1210,73 @@ class ModelGenerator implements GeneratorInterface
         return $contexts;
     }
 
+    private function enumCaseForDefault(Schema $propertySchema, Components $components): ?string
+    {
+        if ($propertySchema->ref === null || !$propertySchema->hasDefault || $propertySchema->default === null) {
+            return null;
+        }
+
+        $enumName = SchemaReference::lastSegment($propertySchema->ref);
+        $enum = $components->schemas[$enumName] ?? null;
+        foreach ($enum->enum ?? [] as $value) {
+            if ($value !== $propertySchema->default) {
+                continue;
+            }
+
+            return is_bool($value)
+                ? ($value ? 'TrueValue' : 'FalseValue')
+                : $this->naming->enumCaseName((string) $value);
+        }
+
+        return null;
+    }
+
+    private function objectTypeForDefault(Schema $propertySchema, Components $components, string $phpType): ?string
+    {
+        if ($propertySchema->ref === null || !$propertySchema->hasDefault || !is_array($propertySchema->default)) {
+            return null;
+        }
+
+        $typeName = SchemaReference::lastSegment($propertySchema->ref);
+        $schema = $components->schemas[$typeName] ?? null;
+        if ($this->resolver->getKind($typeName) !== SchemaKind::Object
+            || $schema === null
+            || $schema->required !== []
+            || $schema->allOf !== []
+            || $schema->oneOf !== []
+            || $schema->anyOf !== []
+        ) {
+            return null;
+        }
+        if ($propertySchema->default !== []
+            && !$this->defaultMatchesObjectPropertyDefaults($propertySchema->default, $schema)
+        ) {
+            return null;
+        }
+
+        return $phpType;
+    }
+
+    /**
+     * @param array<array-key, mixed> $default
+     */
+    private function defaultMatchesObjectPropertyDefaults(array $default, Schema $schema): bool
+    {
+        if (array_is_list($default) || count($default) !== count($schema->properties)) {
+            return false;
+        }
+
+        foreach ($schema->properties as $name => $property) {
+            if (!$property->hasDefault || !array_key_exists($name, $default)
+                || $default[$name] !== $property->default
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /**
      * Flatten direct and composed properties for a schema.
      *
@@ -809,17 +1285,16 @@ class ModelGenerator implements GeneratorInterface
      * @return array{0: array<string, Schema>, 1: string[]}
      */
     private function flattenSchemaProperties(
-        Schema     $schema,
+        Schema $schema,
         Components $components,
-        array      $visitedRefs = [],
-    ): array
-    {
+        array $visitedRefs = [],
+    ): array {
         $properties = [];
         $required = $schema->required;
 
         foreach ($schema->allOf as $sub) {
             if ($sub->ref !== null) {
-                $refName = $this->extractRefName($sub->ref);
+                $refName = SchemaReference::lastSegment($sub->ref);
                 if ($refName === '' || isset($visitedRefs[$refName])) {
                     continue;
                 }
@@ -864,13 +1339,12 @@ class ModelGenerator implements GeneratorInterface
      * @return PropertyContext[]
      */
     private function buildConstructorProperties(
-        string        $schemaName,
-        Schema        $schema,
+        string $schemaName,
+        Schema $schema,
         ImportManager $imports,
-        Components    $components,
-        array         $visited = [],
-    ): array
-    {
+        Components $components,
+        array $visited = [],
+    ): array {
         if (isset($visited[$schemaName])) {
             return [];
         }
@@ -911,12 +1385,12 @@ class ModelGenerator implements GeneratorInterface
             return null;
         }
 
-        $refs = array_filter($schema->allOf, fn($s) => $s->ref !== null);
+        $refs = array_filter($schema->allOf, fn ($s) => $s->ref !== null);
         if (count($refs) !== 1) {
             return null;
         }
 
-        return $this->extractRefName(reset($refs)->ref);
+        return SchemaReference::lastSegment(reset($refs)->ref);
     }
 
     /**
@@ -938,7 +1412,7 @@ class ModelGenerator implements GeneratorInterface
 
         usort(
             $merged,
-            static fn(PropertyContext $a, PropertyContext $b): int => (int)$b->required <=> (int)$a->required,
+            static fn (PropertyContext $a, PropertyContext $b): int => (int) $b->required <=> (int) $a->required,
         );
 
         return $merged;
@@ -948,12 +1422,11 @@ class ModelGenerator implements GeneratorInterface
      * @return array<string, string> map discriminator value => generated class short name
      */
     private function buildDiscriminatorCases(
-        string        $schemaName,
-        Schema        $schema,
-        Components    $components,
+        string $schemaName,
+        Schema $schema,
+        Components $components,
         ImportManager $imports,
-    ): array
-    {
+    ): array {
         if ($schema->discriminator === null || $schema->discriminator->propertyName === '') {
             return [];
         }
@@ -967,7 +1440,7 @@ class ModelGenerator implements GeneratorInterface
                 continue;
             }
             $fqcn = $this->naming->modelNamespace() . '\\' . $this->generatedSchemaName($refName);
-            $cases[(string)$discValue] = $imports->add($fqcn);
+            $cases[(string) $discValue] = $imports->add($fqcn);
         }
 
         // If parent discriminator has no explicit mapping, infer from extending allOf schemas.
@@ -1015,7 +1488,7 @@ class ModelGenerator implements GeneratorInterface
 
         foreach (array_merge($schema->oneOf, $schema->anyOf) as $sub) {
             if ($sub->ref !== null) {
-                $name = $this->extractRefName($sub->ref);
+                $name = SchemaReference::lastSegment($sub->ref);
                 if ($name !== '') {
                     $names[] = $name;
                 }
@@ -1052,7 +1525,7 @@ class ModelGenerator implements GeneratorInterface
         }
 
         foreach (array_merge($schema->oneOf, $schema->anyOf) as $member) {
-            if ($member->ref !== null && $this->extractRefName($member->ref) === $targetName) {
+            if ($member->ref !== null && SchemaReference::lastSegment($member->ref) === $targetName) {
                 return $value;
             }
         }
@@ -1063,7 +1536,7 @@ class ModelGenerator implements GeneratorInterface
     private function normalizeDiscriminatorTargetName(string $target): string
     {
         if (str_contains($target, '/')) {
-            return $this->extractRefName($target);
+            return SchemaReference::lastSegment($target);
         }
 
         return $target;
@@ -1082,7 +1555,7 @@ class ModelGenerator implements GeneratorInterface
             return '';
         }
 
-        return strtolower((string)preg_replace('/(?<!^)[A-Z]/', '_$0', $base));
+        return strtolower((string) preg_replace('/(?<!^)[A-Z]/', '_$0', $base));
     }
 
     private function extractTrailingWord(string $name): string
@@ -1111,9 +1584,10 @@ class ModelGenerator implements GeneratorInterface
             if ($plain->ref !== null) {
                 $ref = $plain->ref;
                 $plain->ref = null;
-                $name = $this->extractRefName($ref);
+                $name = SchemaReference::lastSegment($ref);
                 if ($reference !== null || $plain != new Schema()
-                    || !isset($components->schemas[$name]) || $this->resolver->getKind($name) !== SchemaKind::Object
+                    || !isset($components->schemas[$name])
+                    || !in_array($this->resolver->getKind($name), [SchemaKind::Object, SchemaKind::Enum], true)
                 ) {
                     return $schema;
                 }
@@ -1157,12 +1631,12 @@ class ModelGenerator implements GeneratorInterface
     {
         $seen = [];
         while ($schema->ref !== null) {
-            $name = $this->extractRefName($schema->ref);
+            $name = SchemaReference::lastSegment($schema->ref);
             if ($this->resolver->getKind($name) !== SchemaKind::Alias) {
                 break;
             }
             if (isset($seen[$name]) || !isset($components->schemas[$name])) {
-                throw new \RuntimeException('Unable to resolve property schema alias: ' . $schema->ref);
+                throw new RuntimeException('Unable to resolve property schema alias: ' . $schema->ref);
             }
             $seen[$name] = true;
             $target = clone $components->schemas[$name];
@@ -1186,14 +1660,14 @@ class ModelGenerator implements GeneratorInterface
     {
         // $ref
         if ($propSchema->ref !== null) {
-            $refName = $this->extractRefName($propSchema->ref);
+            $refName = SchemaReference::lastSegment($propSchema->ref);
             $kind = $this->resolver->getKind($refName);
             $fqcn = $this->naming->modelNamespace() . '\\' . $this->naming->generatedSchemaName($refName, $kind);
 
             return $imports->add($fqcn);
         }
 
-        $types = $propSchema->types !== [] ? array_values(array_filter($propSchema->types, static fn(string $type): bool => $type !== 'null')) : ($propSchema->type !== null ? [$propSchema->type] : []);
+        $types = $propSchema->types !== [] ? array_values(array_filter($propSchema->types, static fn (string $type): bool => $type !== 'null')) : ($propSchema->type !== null ? [$propSchema->type] : []);
         if (count($types) > 1) {
             $phpTypes = [];
             foreach ($types as $type) {
@@ -1282,7 +1756,7 @@ class ModelGenerator implements GeneratorInterface
     {
         $definition = [];
         if ($schema->ref !== null) {
-            $name = $this->extractRefName($schema->ref);
+            $name = SchemaReference::lastSegment($schema->ref);
             if (isset($components->schemas[$name])) {
                 if ($schema->nullable && $schema->type === null && $schema->types === []
                     && $schema->anyOf === [] && $schema->oneOf === []
@@ -1391,12 +1865,11 @@ class ModelGenerator implements GeneratorInterface
     }
 
     private function resolveSinglePhpType(
-        string        $type,
-        Schema        $schema,
+        string $type,
+        Schema $schema,
         ImportManager $imports,
-        Components    $components,
-    ): string
-    {
+        Components $components,
+    ): string {
         if ($type === 'array' && $schema->items !== null) {
             // Resolve item references so their imports are available to mapping code and PHPDoc.
             $this->resolvePhpType($schema->items, $imports, $components);
@@ -1466,14 +1939,14 @@ class ModelGenerator implements GeneratorInterface
     private function renderEnum(GenerationContext $context): array
     {
         $sc = $context->schema;
-        $enumValues = array_values(array_filter($sc->schema->enum ?? [], static fn(mixed $value): bool => $value !== null));
+        $enumValues = array_values(array_filter($sc->schema->enum ?? [], static fn (mixed $value): bool => $value !== null));
         $isIntEnum = $enumValues !== [] && is_int($enumValues[0]);
         $isBooleanEnum = $enumValues !== [] && is_bool($enumValues[0]);
 
         // Pre-process enum cases so the template gets [{caseName, value}] pairs.
         $enumCases = array_map(
-            fn($v) => [
-                'caseName' => $isBooleanEnum ? ($v ? 'TrueValue' : 'FalseValue') : $this->naming->enumCaseName((string)$v),
+            fn ($v) => [
+                'caseName' => $isBooleanEnum ? ($v ? 'TrueValue' : 'FalseValue') : $this->naming->enumCaseName((string) $v),
                 'value' => $v,
             ],
             $enumValues,
@@ -1508,8 +1981,4 @@ class ModelGenerator implements GeneratorInterface
         return [$file => $content];
     }
 
-    private function extractRefName(string $ref): string
-    {
-        return (string)array_reverse(explode('/', $ref))[0];
-    }
 }

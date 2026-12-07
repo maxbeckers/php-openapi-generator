@@ -1,0 +1,241 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+/**
+ * @implements \IteratorAggregate<int, ServerSentEvent>
+ *
+ * Lazily parses an HTTP response as server-sent events.
+ */
+final class ServerSentEventStream implements \IteratorAggregate
+{
+    private const MAX_EVENT_BYTES = 1_048_576;
+
+    private bool $cancelled = false;
+
+    private bool $started = false;
+
+    /**
+     * @param \Closure(): iterable<string> $readChunks
+     * @param \Closure(): void             $cancelResponse
+     */
+    public function __construct(
+        private \Closure $readChunks,
+        private \Closure $cancelResponse,
+    ) {}
+
+    /**
+     * @return \Traversable<int, ServerSentEvent>
+     */
+    public function getIterator(): \Traversable
+    {
+        if ($this->started) {
+            throw new \LogicException('A server-sent event stream can only be consumed once.');
+        }
+        if ($this->cancelled) {
+            throw new \LogicException('A cancelled server-sent event stream cannot be consumed.');
+        }
+
+        $this->started = true;
+
+        return $this->events();
+    }
+
+    public function cancel(): void
+    {
+        if ($this->cancelled) {
+            return;
+        }
+
+        $this->cancelled = true;
+        ($this->cancelResponse)();
+    }
+
+    /**
+     * @return \Generator<int, ServerSentEvent>
+     */
+    private function events(): \Generator
+    {
+        /** @var array{event: ?string, data: list<string>, dataBytes: int, hasData: bool, id: ?string, retry: ?int} $state */
+        $state = ['event' => null, 'data' => [], 'dataBytes' => 0, 'hasData' => false, 'id' => null, 'retry' => null];
+        $line = '';
+        $skipLineFeed = false;
+        $firstLine = true;
+
+        try {
+            if ($this->cancelled) {
+                return;
+            }
+            foreach (($this->readChunks)() as $content) {
+                if ($this->cancelled) {
+                    return;
+                }
+                if (!is_string($content)) {
+                    throw new \UnexpectedValueException('The response stream yielded a non-string chunk.');
+                }
+
+                for ($index = 0, $length = strlen($content); $index < $length; $index++) {
+                    $character = $content[$index];
+                    if ($skipLineFeed) {
+                        $skipLineFeed = false;
+                        if ($character === "\n") {
+                            continue;
+                        }
+                    }
+
+                    if ($character === "\r" || $character === "\n") {
+                        if ($firstLine) {
+                            $line = str_starts_with($line, "\xEF\xBB\xBF") ? substr($line, 3) : $line;
+                            $firstLine = false;
+                        }
+                        $event = $this->consumeLine($this->decodeUtf8($line), $state);
+                        $line = '';
+                        $skipLineFeed = $character === "\r";
+                        if ($event !== null) {
+                            yield $event;
+                            if ($this->isCancelled()) {
+                                return;
+                            }
+                        }
+                        continue;
+                    }
+
+                    $line .= $character;
+                    if (strlen($line) > self::MAX_EVENT_BYTES) {
+                        throw new \UnexpectedValueException('Server-sent event line exceeds the maximum supported size.');
+                    }
+                }
+            }
+        } finally {
+            $this->cancel();
+        }
+    }
+
+    private function isCancelled(): bool
+    {
+        return $this->cancelled;
+    }
+
+    private function decodeUtf8(string $line): string
+    {
+        if (preg_match('//u', $line) === 1) {
+            return $line;
+        }
+
+        $decoded = '';
+        $length = strlen($line);
+        for ($index = 0; $index < $length;) {
+            $start = $index;
+            $first = ord($line[$index++]);
+            if ($first < 0x80) {
+                $decoded .= $line[$start];
+                continue;
+            }
+
+            if ($first >= 0xC2 && $first <= 0xDF) {
+                $remaining = 1;
+            } elseif ($first >= 0xE0 && $first <= 0xEF) {
+                $remaining = 2;
+            } elseif ($first >= 0xF0 && $first <= 0xF4) {
+                $remaining = 3;
+            } else {
+                $decoded .= "\xEF\xBF\xBD";
+                continue;
+            }
+
+            $lower = $first === 0xE0 ? 0xA0 : ($first === 0xF0 ? 0x90 : 0x80);
+            $upper = $first === 0xED ? 0x9F : ($first === 0xF4 ? 0x8F : 0xBF);
+            while ($remaining > 0 && $index < $length) {
+                $next = ord($line[$index]);
+                if ($next < $lower || $next > $upper) {
+                    break;
+                }
+                $index++;
+                $remaining--;
+                $lower = 0x80;
+                $upper = 0xBF;
+            }
+            $decoded .= $remaining === 0 ? substr($line, $start, $index - $start) : "\xEF\xBF\xBD";
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * @param array{event: ?string, data: list<string>, dataBytes: int, hasData: bool, id: ?string, retry: ?int} $state
+     */
+    private function consumeLine(string $line, array &$state): ?ServerSentEvent
+    {
+        if ($line === '') {
+            if (!$state['hasData']) {
+                $state['event'] = null;
+                return null;
+            }
+
+            $event = new ServerSentEvent(
+                $state['event'] !== null && $state['event'] !== '' ? $state['event'] : 'message',
+                implode("\n", $state['data']),
+                $state['id'],
+                $state['retry'],
+            );
+            $state['event'] = null;
+            $state['data'] = [];
+            $state['dataBytes'] = 0;
+            $state['hasData'] = false;
+
+            return $event;
+        }
+
+        if ($line[0] === ':') {
+            return null;
+        }
+
+        $separator = strpos($line, ':');
+        $field = $separator === false ? $line : substr($line, 0, $separator);
+        $value = $separator === false ? '' : substr($line, $separator + 1);
+        if (str_starts_with($value, ' ')) {
+            $value = substr($value, 1);
+        }
+
+        switch ($field) {
+            case 'data':
+                $separatorBytes = $state['hasData'] ? 1 : 0;
+                if ($state['dataBytes'] + $separatorBytes + strlen($value) > self::MAX_EVENT_BYTES) {
+                    throw new \UnexpectedValueException('Server-sent event data exceeds the maximum supported size.');
+                }
+                $state['data'][] = $value;
+                $state['dataBytes'] += $separatorBytes + strlen($value);
+                $state['hasData'] = true;
+                break;
+
+            case 'event':
+                $state['event'] = $value;
+                break;
+
+            case 'id':
+                if (!str_contains($value, "\0")) {
+                    $state['id'] = $value;
+                }
+                break;
+
+            case 'retry':
+                if ($value !== '' && strspn($value, '0123456789') === strlen($value)) {
+                    $digits = ltrim($value, '0');
+                    $maximum = (string) PHP_INT_MAX;
+                    if (strlen($digits) < strlen($maximum)
+                        || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) <= 0)
+                    ) {
+                        $state['retry'] = $digits === '' ? 0 : (int) $digits;
+                    }
+                }
+                break;
+        }
+
+        return null;
+    }
+}

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
@@ -180,6 +181,10 @@ class SchemaResolver
             return SchemaKind::Object;
         }
 
+        if ($this->isScalarComposition($schema)) {
+            return SchemaKind::Alias;
+        }
+
         // Undiscriminated oneOf / anyOf components are generated as object models.
         if (!empty($schema->oneOf) || !empty($schema->anyOf)) {
             $all = array_merge($schema->oneOf, $schema->anyOf);
@@ -222,6 +227,55 @@ class SchemaResolver
         return SchemaKind::Alias;
     }
 
+    /** @param array<string, true> $visited */
+    private function isScalarComposition(Schema $schema, array $visited = []): bool
+    {
+        $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+        if ($members === [] || $schema->allOf !== [] || $schema->properties !== []) {
+            return false;
+        }
+
+        foreach ($members as $member) {
+            if ($member->ref !== null) {
+                if (!SchemaReference::isComponentSchema($member->ref)) {
+                    return false;
+                }
+                $name = SchemaReference::componentName($member->ref);
+                if (isset($visited[$name]) || !isset($this->schemas[$name])) {
+                    return false;
+                }
+                $visited[$name] = true;
+                if (!$this->isScalarComposition($this->schemas[$name], $visited)
+                    && !$this->isScalarSchema($this->schemas[$name])
+                ) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (!$this->isScalarSchema($member)
+                && !$this->isScalarComposition($member, $visited)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function isScalarSchema(Schema $schema): bool
+    {
+        $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+
+        return count($types) === 1
+            && in_array($types[0], ['string', 'integer', 'number', 'boolean'], true)
+            && $schema->properties === []
+            && $schema->allOf === []
+            && $schema->oneOf === []
+            && $schema->anyOf === [];
+    }
+
     /**
      * Visit referenced schemas reachable from composition lists.
      *
@@ -237,7 +291,7 @@ class SchemaResolver
     private function visitSchemaRef(Schema $schema): void
     {
         if ($schema->ref !== null) {
-            $refName = $this->extractRefName($schema->ref);
+            $refName = SchemaReference::lastSegment($schema->ref);
             if ($refName !== '' && isset($this->schemas[$refName])) {
                 $this->visit($refName);
             }
@@ -251,7 +305,7 @@ class SchemaResolver
         }
 
         foreach ($schema->discriminator->mapping as $target) {
-            $name = $this->extractRefName($target);
+            $name = SchemaReference::lastSegment($target);
             if ($name !== '' && isset($this->schemas[$name])) {
                 $this->visit($name);
             }
@@ -269,9 +323,9 @@ class SchemaResolver
             $targetName = null;
 
             if ($propSchema->ref !== null) {
-                $targetName = $this->extractRefName($propSchema->ref);
+                $targetName = SchemaReference::lastSegment($propSchema->ref);
             } elseif ($propSchema->type === 'array' && $propSchema->items?->ref !== null) {
-                $targetName = $this->extractRefName($propSchema->items->ref);
+                $targetName = SchemaReference::lastSegment($propSchema->items->ref);
             }
 
             if ($targetName !== null && ($this->state[$targetName] ?? self::UNVISITED) === self::IN_PROGRESS) {
@@ -313,7 +367,7 @@ class SchemaResolver
 
                 // Replace the inline schema with a $ref
                 $refSchema = new Schema();
-                $refSchema->ref = '#/components/schemas/' . $hoistedName;
+                $refSchema->ref = SchemaReference::COMPONENT_SCHEMA_PREFIX . $hoistedName;
                 $refSchema->extensions = $propSchema->extensions;
                 $schema->properties[$propName] = $refSchema;
             } elseif ($propSchema->type === 'array'
@@ -330,7 +384,7 @@ class SchemaResolver
                 $this->hoistInlineObjects($hoistedName, $propSchema->items);
 
                 $refSchema = new Schema();
-                $refSchema->ref = '#/components/schemas/' . $hoistedName;
+                $refSchema->ref = SchemaReference::COMPONENT_SCHEMA_PREFIX . $hoistedName;
                 $propSchema->items = $refSchema;
             }
         }
@@ -355,8 +409,4 @@ class SchemaResolver
     // Helpers
     // -------------------------------------------------------------------------
 
-    private function extractRefName(string $ref): string
-    {
-        return (string) (array_reverse(explode('/', $ref))[0] ?? '');
-    }
 }

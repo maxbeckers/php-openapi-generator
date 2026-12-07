@@ -18,6 +18,10 @@ use PHPUnit\Framework\TestCase;
 use Twig\Error\Error;
 use Twig\Error\SyntaxError;
 use Twig\Source;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
 
 final class CorpusSupportTest extends TestCase
 {
@@ -47,7 +51,7 @@ final class CorpusSupportTest extends TestCase
 
     public function testCorruptedCacheIsRejectedRatherThanTrustedOrSilentlyReplaced(): void
     {
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Checksum mismatch');
 
         CorpusSupport::download('https://invalid.example/not-contacted', $this->file, str_repeat('0', 64));
@@ -56,7 +60,7 @@ final class CorpusSupportTest extends TestCase
     public function testOfflineChecksRejectMissingInputs(): void
     {
         unlink($this->file);
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Run composer corpus:download first');
 
         CorpusSupport::verifyInput($this->file, hash('sha256', 'pinned input'));
@@ -78,7 +82,7 @@ final class CorpusSupportTest extends TestCase
     {
         $bag = new DiagnosticBag();
         $bag->add(new Diagnostic('document.unreadable', 'error', '', 'Parsing failed.', 'Fix.'));
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('must parse successfully');
 
         CorpusSupport::snapshot($bag);
@@ -88,7 +92,7 @@ final class CorpusSupportTest extends TestCase
     #[DataProvider('changedSnapshots')]
     public function testBothRegressionsAndSupportImprovementsRequireReview(array $actual): void
     {
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Corpus diagnostics changed');
 
         CorpusSupport::assertSnapshot(['error reference.invalid /a'], $actual);
@@ -177,16 +181,25 @@ final class CorpusSupportTest extends TestCase
             try {
                 CorpusSupport::checkGeneratedCorpus($directory, $root, $config);
                 self::fail('Invalid generated PHP must fail the syntax check.');
-            } catch (\RuntimeException $exception) {
+            } catch (RuntimeException $exception) {
                 self::assertStringContainsString('PHP syntax: Invalid.php failed', $exception->getMessage());
                 self::assertStringContainsString('Model' . DIRECTORY_SEPARATOR . 'Invalid.php', $exception->getMessage());
                 self::assertStringContainsString('Possible template groups: model, shared', $exception->getMessage());
             }
+
+            file_put_contents($directory . '/Model/Invalid.php', '<?php function invalid(): void { return 1; }');
+            try {
+                CorpusSupport::checkGeneratedCorpus($directory, $root, $config);
+                self::fail('Compile-time errors in generated PHP must fail the syntax check.');
+            } catch (RuntimeException $exception) {
+                self::assertStringContainsString('PHP syntax: Invalid.php failed', $exception->getMessage());
+            }
+
             file_put_contents($directory . '/Model/Invalid.php', '<?php function wrongReturn(): int { return "string"; }');
             try {
                 CorpusSupport::checkGeneratedCorpus($directory, $root, $config);
                 self::fail('PHPStan errors in generated PHP must fail the check.');
-            } catch (\RuntimeException $exception) {
+            } catch (RuntimeException $exception) {
                 self::assertStringContainsString('PHPStan level 8:', $exception->getMessage());
                 self::assertStringContainsString('failed with exit code', $exception->getMessage());
                 self::assertStringContainsString('Possible template groups: model, server, shared', $exception->getMessage());
@@ -196,16 +209,16 @@ final class CorpusSupportTest extends TestCase
             try {
                 CorpusSupport::checkGeneratedAutoload($config, $root, 'fixture@revision / server-contracts');
                 self::fail('A declaration with the wrong namespace must fail the autoload check.');
-            } catch (\RuntimeException $exception) {
+            } catch (RuntimeException $exception) {
                 self::assertStringContainsString('Generated autoload: fixture@revision / server-contracts failed', $exception->getMessage());
                 self::assertStringContainsString('Possible template groups: model, server, shared', $exception->getMessage());
             }
 
         } finally {
             if (is_dir($directory)) {
-                $iterator = new \RecursiveIteratorIterator(
-                    new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
-                    \RecursiveIteratorIterator::CHILD_FIRST,
+                $iterator = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
+                    RecursiveIteratorIterator::CHILD_FIRST,
                 );
                 foreach ($iterator as $item) {
                     $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
@@ -215,20 +228,63 @@ final class CorpusSupportTest extends TestCase
         }
     }
 
+    public function testCorpusCheckCanSkipPhpStanWithoutSkippingSyntax(): void
+    {
+        $directory = $this->file . '-syntax';
+        mkdir($directory);
+
+        try {
+            file_put_contents($directory . '/Example.php', '<?php function wrongReturn(): int { return "string"; }');
+            CorpusSupport::checkGeneratedCorpus($directory, dirname(__DIR__, 2), skipPhpStan: true);
+
+            file_put_contents($directory . '/Example.php', '<?php function broken( {');
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('PHP syntax: Example.php failed');
+            CorpusSupport::checkGeneratedCorpus($directory, dirname(__DIR__, 2), skipPhpStan: true);
+        } finally {
+            unlink($directory . '/Example.php');
+            rmdir($directory);
+        }
+    }
+
+    public function testAutoloadCheckPassesItsMemoryLimitToTheSubprocess(): void
+    {
+        $directory = $this->file . '-autoload';
+        mkdir($directory);
+        mkdir($directory . '/Model');
+        file_put_contents(
+            $directory . '/Model/Example.php',
+            '<?php namespace Generated\MemoryCheck\Model; if (ini_get("memory_limit") !== "256M") { throw new \RuntimeException("Wrong limit"); } class Example {}',
+        );
+        $config = new GeneratorConfig();
+        $config->outputDir = $directory;
+        $config->modelNamespace = 'Generated\\MemoryCheck\\Model';
+        $config->modelOutputDir = 'Model';
+
+        try {
+            CorpusSupport::checkGeneratedAutoload($config, dirname(__DIR__, 2), 'memory-check', '256M');
+            self::assertTrue(true);
+        } finally {
+            unlink($directory . '/Model/Example.php');
+            rmdir($directory . '/Model');
+            rmdir($directory);
+        }
+    }
+
     public function testTemplateAttributionUsesTwigSourceAndOtherwiseReportsOnlyPossibleGroups(): void
     {
         $config = new GeneratorConfig();
         $config->generationTarget = GenerationTarget::Client;
         $source = new Source('', 'model/macros/validation.php.twig', 'templates/custom/model/macros/validation.php.twig');
         $twigError = new SyntaxError('Broken template', 17, $source);
-        $wrapped = new \RuntimeException('Generation failed', 0, $twigError);
+        $wrapped = new RuntimeException('Generation failed', 0, $twigError);
         self::assertSame(
             'Twig source template: templates/custom/model/macros/validation.php.twig:17.',
             CorpusSupport::templateAttribution($wrapped, $config),
         );
         self::assertSame(
             'Template attribution unavailable.',
-            CorpusSupport::templateAttribution(new \RuntimeException('failed'), null),
+            CorpusSupport::templateAttribution(new RuntimeException('failed'), null),
         );
         try {
             $engine = new TemplateEngine(dirname(__DIR__, 2) . '/templates', '8.2');
@@ -252,7 +308,7 @@ final class CorpusSupportTest extends TestCase
         $config->outputDir = $directory;
         $config->apiOutputDir = 'Api';
         try {
-            $failure = new \RuntimeException('failed');
+            $failure = new RuntimeException('failed');
             self::assertSame('Possible template groups: model, shared (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config, $modelFile));
             self::assertSame('Possible template groups: client, shared (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config, $apiFile));
             self::assertSame('Possible template groups: model, client, shared (exact source unavailable).', CorpusSupport::templateAttribution($failure, $config));
@@ -397,7 +453,7 @@ final class CorpusSupportTest extends TestCase
 
     public function testApisGuruSelectionRejectsAnUnboundedLimit(): void
     {
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('must be between 1 and 10');
 
         CorpusSupport::parseApisGuruSelection('11');
@@ -408,21 +464,21 @@ final class CorpusSupportTest extends TestCase
         try {
             CorpusSupport::parseApisGuruSelection('1,1');
             self::fail('Repeated indexes should be rejected.');
-        } catch (\RuntimeException $exception) {
+        } catch (RuntimeException $exception) {
             self::assertStringContainsString('unique', $exception->getMessage());
         }
 
         try {
             CorpusSupport::parseApisGuruSelection('0,10');
             self::fail('Index 10 is outside the zero-based pool.');
-        } catch (\RuntimeException $exception) {
+        } catch (RuntimeException $exception) {
             self::assertStringContainsString('indexes range from 0 to 9', $exception->getMessage());
         }
     }
 
     public function testApisGuruSelectionRejectsMissingSpecifications(): void
     {
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('missing the selected API');
 
         CorpusSupport::selectApisGuruSpecs([], [0]);
@@ -443,7 +499,7 @@ final class CorpusSupportTest extends TestCase
             ],
         ];
 
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('not OpenAPI 3.x');
 
         CorpusSupport::selectApisGuruSpecs($catalog, [0]);
@@ -479,7 +535,7 @@ final class CorpusSupportTest extends TestCase
         self::assertNotContains('composer check-corpus-apis-guru-all', array_column($workflow['jobs']['corpus']['steps'], 'run'));
     }
 
-    public function testManifestUsesPinnedRedistributableInputsWithExplicitExpectations(): void
+    public function testManifestUsesPinnedRedistributableInputsWithExplicitSupport(): void
     {
         $manifest = json_decode(CorpusSupport::readFile(__DIR__ . '/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame(['github', 'openai', 'adyen'], array_keys($manifest));
@@ -490,21 +546,8 @@ final class CorpusSupportTest extends TestCase
             self::assertStringContainsString('/' . $entry['revision'] . '/', $entry['licenseUrl']);
             self::assertStringStartsWith('https://raw.githubusercontent.com/', $entry['url']);
             self::assertSame('MIT', $entry['license']);
-            self::assertContains($entry['support'], ['supported', 'unsupported']);
+            self::assertSame($id === 'adyen' ? 'supported' : 'configured', $entry['support']);
             self::assertNotEmpty($entry['reason']);
-            if ($entry['support'] === 'unsupported') {
-                $expectedFile = __DIR__ . '/expected/' . $id . '.json';
-                self::assertFileExists($expectedFile);
-                $rows = json_decode(CorpusSupport::readFile($expectedFile), true, 512, JSON_THROW_ON_ERROR);
-                self::assertNotEmpty($rows);
-                $snapshots = array_is_list($rows) ? ['server-contracts' => $rows] : $rows;
-                foreach ($snapshots as $snapshot) {
-                    self::assertIsArray($snapshot);
-                    $sorted = $snapshot;
-                    sort($sorted, SORT_STRING);
-                    self::assertSame($sorted, $snapshot);
-                }
-            }
         }
     }
 

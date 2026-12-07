@@ -22,6 +22,7 @@ final class Psr15Router implements RequestHandlerInterface
     private const ROUTES = [
         0 => [
             'path' => '/catalog/items',
+            'template' => '/catalog/items',
             'pattern' => '~^/catalog/items$~D',
             'names' => [],
             'method' => 'GET',
@@ -29,12 +30,35 @@ final class Psr15Router implements RequestHandlerInterface
         ],
         1 => [
             'path' => '/orders',
+            'template' => '/orders',
             'pattern' => '~^/orders$~D',
             'names' => [],
             'method' => 'POST',
             'id' => '0_0',
         ],
     ];
+
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
 
     public function __construct(
         private readonly ResponseFactoryInterface $responseFactory,
@@ -48,12 +72,16 @@ final class Psr15Router implements RequestHandlerInterface
         $path = $request->getUri()->getPath();
         $method = strtoupper($request->getMethod());
         $matchedPath = null;
+        $matchedTemplate = null;
         $allowed = [];
         foreach (self::ROUTES as $route) {
-            if (($matchedPath !== null && $matchedPath !== $route['path']) || preg_match($route['pattern'], $path, $matches) !== 1) {
+            if (preg_match($route['pattern'], $path, $matches) !== 1
+                || ($matchedTemplate !== null && $matchedTemplate !== $route['template'])
+            ) {
                 continue;
             }
             $matchedPath = $route['path'];
+            $matchedTemplate ??= $route['template'];
             $allowed[] = $route['method'];
             if ($method === $route['method']) {
                 $parameters = [];
@@ -103,7 +131,9 @@ final class Psr15Router implements RequestHandlerInterface
         $this->validateNativeResponsePayload($result);
         $status = 201;
 
-        return $this->jsonResponse($result, $status);
+        $jsonContentTypes = [201 => 'application/json'];
+
+        return $this->jsonResponse($result, $status, self::jsonContentTypeHeaders($jsonContentTypes, $status));
     }
 
     /**
@@ -116,7 +146,9 @@ final class Psr15Router implements RequestHandlerInterface
         $this->validateNativeResponsePayload($result);
         $status = 200;
 
-        return $this->jsonResponse($result, $status);
+        $jsonContentTypes = [200 => 'application/json'];
+
+        return $this->jsonResponse($result, $status, self::jsonContentTypeHeaders($jsonContentTypes, $status));
     }
 
     private function validateNativeRequestPayload(mixed $value): void
@@ -184,7 +216,8 @@ final class Psr15Router implements RequestHandlerInterface
         return $this->jsonResponse(['error' => $message], $status);
     }
 
-    private function jsonResponse(mixed $value, int $status): ResponseInterface
+    /** @param array<string, string|list<string>> $headers */
+    private function jsonResponse(mixed $value, int $status, array $headers = []): ResponseInterface
     {
         $normalize = static function (mixed $item) use (&$normalize): mixed {
             if ($item instanceof \BackedEnum) {
@@ -203,6 +236,9 @@ final class Psr15Router implements RequestHandlerInterface
             return $item;
         };
         $response = $this->responseFactory->createResponse($status)->withHeader('Content-Type', 'application/json');
+        foreach ($headers as $name => $headerValue) {
+            $response = $response->withHeader($name, $headerValue);
+        }
         $response->getBody()->write(json_encode($normalize($value), JSON_THROW_ON_ERROR));
 
         return $response;

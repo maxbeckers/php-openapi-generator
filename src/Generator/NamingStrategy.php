@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyNaming;
+use InvalidArgumentException;
 
 /**
  * Derives PHP names (classes, interfaces, enums, properties) from OpenAPI names.
@@ -191,7 +192,7 @@ class NamingStrategy
             || ($className && $this->escapeClassName($name) !== $name)
             || (!$className && $name === 'this')
         ) {
-            throw new \InvalidArgumentException('x-php-name / x-php-class-name must be a non-reserved ASCII PHP identifier.');
+            throw new InvalidArgumentException('x-php-name / x-php-class-name must be a non-reserved ASCII PHP identifier.');
         }
 
         return $name;
@@ -302,10 +303,10 @@ class NamingStrategy
         foreach ($overrides as $source => $name) {
             $this->validateOverride($name, $caseInsensitive);
             if (isset($reserved[$key($name)])) {
-                throw new \InvalidArgumentException(sprintf('x-php-name override "%s" is already reserved.', $name));
+                throw new InvalidArgumentException(sprintf('x-php-name override "%s" is already reserved.', $name));
             }
             if (isset($fixed[$key($name)])) {
-                throw new \InvalidArgumentException(sprintf('Conflicting x-php-name / x-php-class-name overrides for "%s" and "%s": "%s".', $fixed[$key($name)], $source, $name));
+                throw new InvalidArgumentException(sprintf('Conflicting x-php-name / x-php-class-name overrides for "%s" and "%s": "%s".', $fixed[$key($name)], $source, $name));
             }
             $fixed[$key($name)] = $source;
             $candidates[$source] = $name;
@@ -369,7 +370,7 @@ class NamingStrategy
             }
         }
 
-        throw new \InvalidArgumentException('Unable to derive unique generated names.');
+        throw new InvalidArgumentException('Unable to derive unique generated names.');
     }
 
     /** @return list<string> */

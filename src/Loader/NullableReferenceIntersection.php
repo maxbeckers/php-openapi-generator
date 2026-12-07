@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
@@ -23,10 +24,10 @@ final class NullableReferenceIntersection
             }
             $reference = $part;
         }
-        if ($reference === null || !str_starts_with($reference, '#/components/schemas/')) {
+        if ($reference === null || !SchemaReference::isComponentSchema($reference)) {
             return false;
         }
-        $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($reference, strlen('#/components/schemas/'))));
+        $name = SchemaReference::componentName($reference);
         $target = $components[$name] ?? null;
 
         return is_array($target) && ($target['type'] ?? null) === 'object' && ($target['nullable'] ?? false) !== true
@@ -77,10 +78,10 @@ final class NullableReferenceIntersection
             [$reference, $allowsNull] = $part;
             $nullable = $nullable && $allowsNull;
         }
-        if ($reference === null || !str_starts_with($reference, '#/components/schemas/')) {
+        if ($reference === null || !SchemaReference::isComponentSchema($reference)) {
             return null;
         }
-        $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($reference, strlen('#/components/schemas/'))));
+        $name = SchemaReference::componentName($reference);
         $target = $components->schemas[$name] ?? null;
         if ($target === null || $target->type !== 'object' || $target->nullable
             || $target->ref !== null || $target->oneOf !== [] || $target->anyOf !== []
@@ -110,11 +111,13 @@ final class NullableReferenceIntersection
         if ($plain->ref !== null) {
             $ref = $plain->ref;
             $plain->ref = null;
+
             return $plain == new Schema() ? [$ref, false] : null;
         }
         if (count($plain->allOf) === 1) {
             $member = $plain->allOf[0];
             $plain->allOf = [];
+
             return $plain == new Schema() ? self::schemaPart($member) : null;
         }
         if (count($plain->anyOf) !== 2) {
@@ -133,9 +136,11 @@ final class NullableReferenceIntersection
             $simpleNull->types = [];
             if ($branches[$i] == $null || $branches[$i] == $simpleNull) {
                 $part = self::schemaPart($branches[1 - $i]);
+
                 return $part !== null && !$part[1] ? [$part[0], true] : null;
             }
         }
+
         return null;
     }
 }

@@ -39,7 +39,7 @@ class OrphanSchema
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): OrphanSchema
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): OrphanSchema
     {
         return OrphanSchema::fromArray($data);
     }

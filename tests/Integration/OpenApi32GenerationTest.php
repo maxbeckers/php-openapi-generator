@@ -9,6 +9,7 @@ use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
 final class OpenApi32GenerationTest extends TestCase
 {
@@ -71,7 +72,7 @@ final class OpenApi32GenerationTest extends TestCase
             if ($target === FrameworkTarget::Symfony) {
                 $routes = new \Symfony\Component\Routing\RouteCollection();
                 foreach ($cases as [$action]) {
-                    $attribute = (new \ReflectionMethod($controller, $action))
+                    $attribute = (new ReflectionMethod($controller, $action))
                         ->getAttributes(\Symfony\Component\Routing\Attribute\Route::class)[0]->newInstance();
                     $routes->add($action, new \Symfony\Component\Routing\Route($attribute->path, requirements: $attribute->requirements, methods: $attribute->methods));
                 }
@@ -165,7 +166,7 @@ final class OpenApi32GenerationTest extends TestCase
                 ->willReturn($resultClass::fromArray(['value' => 'matched']));
 
             if ($target === FrameworkTarget::Symfony) {
-                $attribute = (new \ReflectionMethod($controllerClass, 'searchAction'))
+                $attribute = (new ReflectionMethod($controllerClass, 'searchAction'))
                     ->getAttributes(\Symfony\Component\Routing\Attribute\Route::class)[0]->newInstance();
                 $routes = new \Symfony\Component\Routing\RouteCollection();
                 $routes->add('search', new \Symfony\Component\Routing\Route($attribute->path, methods: $attribute->methods));

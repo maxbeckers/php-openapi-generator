@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info:
+  title: Inline response round trip
+  version: 1.0.0
+paths:
+  /records/{id}:
+    get:
+      operationId: getRecord
+      tags: [Records]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A record
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [name]
+                properties:
+                  name:
+                    type: string
+                    minLength: 1
+        '204':
+          description: No record
+  /empty:
+    get:
+      operationId: getEmpty
+      tags: [Records]
+      responses:
+        '200':
+          description: An empty object
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+  /unmodeled:
+    get:
+      operationId: getUnmodeled
+      tags: [Records]
+      responses:
+        '200':
+          description: A nested object response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties:
+                  tasks:
+                    type: array
+                    items:
+                      type: object
+                      required: [id]
+                      properties:
+                        id:
+                          type: string
+                        metadata:
+                          type: object
+                          additionalProperties: true

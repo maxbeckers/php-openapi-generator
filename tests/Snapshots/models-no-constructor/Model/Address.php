@@ -48,7 +48,7 @@ class Address
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): Address
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Address
     {
         return Address::fromArray($data);
     }

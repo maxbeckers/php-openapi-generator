@@ -14,9 +14,19 @@ namespace Generated\Model;
 
 class OrphanSchema
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public ?string $value = null,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['value'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
@@ -25,6 +35,7 @@ class OrphanSchema
     {
         $instance = new OrphanSchema(
             value: $data['value'] ?? null,
+            additionalProperties: array_diff_key($data, array_fill_keys(['value'], true)),
         );
 
         return $instance;
@@ -41,7 +52,7 @@ class OrphanSchema
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): OrphanSchema
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): OrphanSchema
     {
         return OrphanSchema::fromArray($data);
     }
@@ -51,7 +62,7 @@ class OrphanSchema
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         if ($this->value !== null) {
             $data['value'] = $this->value;
         }

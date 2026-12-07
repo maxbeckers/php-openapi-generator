@@ -41,13 +41,3 @@ requirements when the generated client validation hooks are enabled.
 
 Typed response wrappers and typed client error exceptions add no runtime
 Composer dependencies of their own.
-
-## Verification
-
-`DependencyVerificationTest` generates each client adapter and server framework
-target, checks their emitted external symbols, and runs plain PHP server
-contracts and models in a child PHP process with a generated-code-only
-autoloader. That process does not load Composer autoload or generator
-development packages. It retains the PHP installation's normal extensions;
-native string-length validation therefore relies on `ext-mbstring` as listed
-above.

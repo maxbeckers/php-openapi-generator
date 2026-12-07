@@ -70,7 +70,7 @@ readonly class PluginTestSchema
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): PluginTestSchema
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): PluginTestSchema
     {
         return PluginTestSchema::fromArray($data);
     }

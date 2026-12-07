@@ -29,7 +29,7 @@ final class DiagnosticBag
     public function hasErrors(): bool
     {
         foreach ($this->diagnostics as $diagnostic) {
-            if ($diagnostic->severity === 'error') {
+            if ($diagnostic->severity === Diagnostic::ERROR) {
                 return true;
             }
 

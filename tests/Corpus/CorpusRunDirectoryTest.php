@@ -6,6 +6,10 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Corpus;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
 
 final class CorpusRunDirectoryTest extends TestCase
 {
@@ -15,15 +19,15 @@ final class CorpusRunDirectoryTest extends TestCase
     {
         $this->root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-retention-test-' . bin2hex(random_bytes(8));
         if (!mkdir($this->root)) {
-            throw new \RuntimeException('Unable to create test directory.');
+            throw new RuntimeException('Unable to create test directory.');
         }
     }
 
     protected function tearDown(): void
     {
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($this->root, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($iterator as $item) {
             $item->isLink() || !$item->isDir() ? unlink($item->getPathname()) : rmdir($item->getPathname());
@@ -123,7 +127,7 @@ final class CorpusRunDirectoryTest extends TestCase
         try {
             $run->cleanup();
             self::fail('Cleanup must reject a replaced directory.');
-        } catch (\RuntimeException $exception) {
+        } catch (RuntimeException $exception) {
             self::assertStringContainsString('Refusing to clean', $exception->getMessage());
         }
         self::assertSame('replacement', file_get_contents($directory . DIRECTORY_SEPARATOR . 'keep.txt'));

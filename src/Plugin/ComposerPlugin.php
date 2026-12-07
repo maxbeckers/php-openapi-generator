@@ -15,6 +15,7 @@ use MaxBeckers\OpenApiGenerator\Loader\ConfigFileLoader;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use Symfony\Component\Console\Formatter\OutputFormatter;
+use Throwable;
 
 class ComposerPlugin implements PluginInterface, EventSubscriberInterface
 {
@@ -57,7 +58,7 @@ class ComposerPlugin implements PluginInterface, EventSubscriberInterface
 
         try {
             $config = $configLoader->load($configFile);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             $this->io->writeError('<warning>[openapi-generator] Failed to load config: ' . $e->getMessage() . '</warning>');
 
             return;
@@ -76,7 +77,7 @@ class ComposerPlugin implements PluginInterface, EventSubscriberInterface
                 $this->io->writeError(OutputFormatter::escape('[openapi-generator] ' . $diagnostic));
             }
             $this->io->write('<info>[openapi-generator] Done.</info>');
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             $this->io->writeError('<error>[openapi-generator] Generation failed: ' . OutputFormatter::escape($e->getMessage()) . '</error>');
         }
     }

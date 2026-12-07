@@ -12,6 +12,7 @@ use Illuminate\Translation\ArrayLoader;
 use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory as ValidationFactory;
 use Illuminate\Validation\ValidationException;
+use MaxBeckers\OpenApiGenerator\Config\EnumUnknownDefault;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
@@ -27,6 +28,18 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
+use BackedEnum;
+use BadMethodCallException;
+use Closure;
+use DateTimeImmutable;
+use DateTimeInterface;
+use InvalidArgumentException;
+use ReflectionClass;
+use ReflectionMethod;
+use ReflectionNamedType;
+use ReflectionType;
+use ReflectionUnionType;
+use UnexpectedValueException;
 
 /**
  * Executes generated Symfony and Laravel controller actions with real framework request objects.
@@ -37,7 +50,7 @@ final class GeneratedServerRuntimeTest extends TestCase
 
     private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
-    private ?\Closure $autoloader = null;
+    private ?Closure $autoloader = null;
     private string $namespace;
     private FrameworkTarget $framework;
 
@@ -114,6 +127,32 @@ final class GeneratedServerRuntimeTest extends TestCase
         }
     }
 
+    #[DataProvider('frameworks')]
+    public function testPathOnlyControllerDeclaresItsResponseAndQueryMapHelpers(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            ValidationStrategy::NativeMethod,
+            fixture: 'inline-json-path-only.yaml',
+            api: 'Records',
+            typedResponses: true,
+        );
+
+        self::assertTrue(method_exists($controller, 'contentTypeForStatus'));
+        self::assertTrue(method_exists($controller, 'validateQueryMap'));
+
+        $method = new ReflectionMethod($controller, 'parseObjectParameter');
+        self::assertSame(['key' => 'value'], $method->invoke($controller, ['key' => 'value'], 'filter', false, null, [], [
+            'minProperties' => 1,
+            'maxProperties' => 1,
+            'minKeyLength' => null,
+            'maxKeyLength' => null,
+            'minValueLength' => null,
+            'maxValueLength' => null,
+        ]));
+    }
+
     #[DataProvider('frameworksAndTypedResponses')]
     public function testJsonResponseObjectShapes(FrameworkTarget $framework, bool $typed): void
     {
@@ -150,6 +189,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $empty = $this->namespace . '\\Model\\EmptyObject';
         $state = $this->namespace . '\\Model\\BooleanState';
         foreach ([
+            ['postEmpty', '/empty', '{}'],
             ['postObjects', '/objects', '[{},{"name":"Ada"}]'],
             ['postBooleanState', '/boolean-state', 'false'],
             ['postBooleanStates', '/boolean-states', '[false,true]'],
@@ -167,6 +207,9 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::assertTrue(true);
         }
         foreach ([
+            ['postEmpty', '/empty', '[]'],
+            ['postEmpty', '/empty', '[{"name":"Ada"}]'],
+            ['postUnion', '/union', '[]'],
             ['postObjects', '/objects', '{}'],
             ['postObjects', '/objects', '[[]]'],
             ['postBooleanState', '/boolean-state', '"false"'],
@@ -251,9 +294,9 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame(['big', 'round'], $arguments[5]);
         self::assertSame(['x', 'y'], $arguments[6]);
         self::assertSame($this->enum('WidgetStatus', 'archived'), $arguments[7]);
-        self::assertInstanceOf(\DateTimeImmutable::class, $arguments[8]);
+        self::assertInstanceOf(DateTimeImmutable::class, $arguments[8]);
         self::assertSame('2026-01-02 00:00:00', $arguments[8]->format('Y-m-d H:i:s'));
-        self::assertSame('2026-01-02T03:04:05+00:00', $arguments[9]->format(\DateTimeInterface::RFC3339));
+        self::assertSame('2026-01-02T03:04:05+00:00', $arguments[9]->format(DateTimeInterface::RFC3339));
         self::assertSame('req-1', $arguments[10]);
         self::assertSame(['trace-a', 'trace-b'], $arguments[11]);
         self::assertSame('abc', $arguments[12]);
@@ -423,11 +466,11 @@ final class GeneratedServerRuntimeTest extends TestCase
         try {
             $this->call($controller, 'fetchWidget', '/widgets/{id}', Request::create('/widgets/w1'));
             self::fail('Undocumented success statuses must be rejected.');
-        } catch (\UnexpectedValueException $exception) {
+        } catch (UnexpectedValueException $exception) {
             self::assertStringContainsString('Undocumented success status 202', $exception->getMessage());
         }
         $controller->results['fetchWidget'] = new $responseClass(304, null);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->call($controller, 'fetchWidget', '/widgets/{id}', Request::create('/widgets/w1'));
     }
 
@@ -464,6 +507,66 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::assertStringContainsString('does not match the declared schema types', $exception->getMessage());
         }
         self::assertSame(['3', 'request'], $controller->calls['echoUnion']);
+    }
+
+    #[DataProvider('frameworks')]
+    public function testOptionalJsonBodiesDistinguishOmissionFromNull(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController($framework, [], fixture: 'optional-json-request-bodies.yaml', api: 'Bodies');
+        foreach ([
+            ['optionalObject', '/object', '', null],
+            ['optionalObject', '/object', '{"key":"value"}', ['key' => 'value']],
+            ['optionalObject', '/object', 'null', null],
+            ['optionalObject', '/object', '42', 42],
+            ['optionalString', '/string', '', null],
+            ['optionalString', '/string', '"value"', 'value'],
+            ['optionalNullable', '/nullable', '', null],
+            ['optionalNullable', '/nullable', 'null', null],
+            ['optionalAny', '/any', '', null],
+            ['optionalAny', '/any', '42', 42],
+            ['optionalAny', '/any', 'null', null],
+            ['optionalList', '/list', '', null],
+            ['optionalList', '/list', '["value"]', ['value']],
+            ['integerList', '/integers', '[1,2]', [1, 2]],
+            ['numberList', '/numbers', '[1,1.5]', [1, 1.5]],
+            ['booleanList', '/booleans', '[true,false]', [true, false]],
+        ] as [$operation, $path, $body, $expected]) {
+            $response = $this->call($controller, $operation, $path, $this->jsonRequest($path, 'POST', $body));
+            self::assertSame(204, $response->getStatusCode());
+            self::assertSame([$expected], $controller->calls[$operation]);
+        }
+
+        try {
+            $this->call($controller, 'optionalString', '/string', $this->jsonRequest('/string', 'POST', 'null'));
+            self::fail('Explicit JSON null must not be accepted for a non-nullable body.');
+        } catch (BadRequestHttpException $exception) {
+            self::assertStringContainsString('does not match the declared schema types', $exception->getMessage());
+        }
+        self::assertSame(['value'], $controller->calls['optionalString']);
+
+        foreach (['null', '{}', '{"0":"value"}', '[42]'] as $body) {
+            try {
+                $this->call($controller, 'optionalList', '/list', $this->jsonRequest('/list', 'POST', $body));
+                self::fail('An invalid JSON list body must be rejected.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+            self::assertSame([['value']], $controller->calls['optionalList']);
+        }
+        foreach ([
+            ['integerList', '/integers', '', [1, 2]],
+            ['integerList', '/integers', '[1.5]', [1, 2]],
+            ['numberList', '/numbers', '["1"]', [1, 1.5]],
+            ['booleanList', '/booleans', '[0]', [true, false]],
+        ] as [$operation, $path, $body, $previous]) {
+            try {
+                $this->call($controller, $operation, $path, $this->jsonRequest($path, 'POST', $body));
+                self::fail('An invalid JSON list body must be rejected.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+            self::assertSame([$previous], $controller->calls[$operation]);
+        }
     }
 
     #[DataProvider('frameworks')]
@@ -543,7 +646,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         [$day, $kind, $since, $asOf] = $controller->calls['getReport'];
         self::assertSame('2026-03-04', $day->format('Y-m-d'));
         self::assertSame($this->enum('WidgetStatus', 'active'), $kind);
-        self::assertSame('2026-03-04T05:06:07+02:00', $since->format(\DateTimeInterface::RFC3339));
+        self::assertSame('2026-03-04T05:06:07+02:00', $since->format(DateTimeInterface::RFC3339));
         self::assertSame('2026-01-31', $asOf->format('Y-m-d'));
     }
 
@@ -675,16 +778,24 @@ final class GeneratedServerRuntimeTest extends TestCase
     public function testOpenAiLiveModelIsParsedAndValidated(FrameworkTarget $framework): void
     {
         $controller = $this->createController(
-            $framework, [], ValidationStrategy::NativeMethod, fixture: 'openai-live-model-id.yaml', api: 'Live',
+            $framework,
+            [],
+            ValidationStrategy::NativeMethod,
+            fixture: 'openai-live-model-id.yaml',
+            api: 'Live',
         );
         $response = $this->call($controller, 'acceptCall', '/live/calls/accept', $this->jsonRequest(
-            '/live/calls/accept', 'POST', '{"model":"custom-live"}',
+            '/live/calls/accept',
+            'POST',
+            '{"model":"custom-live"}',
         ));
         self::assertSame(204, $response->getStatusCode());
         self::assertSame('custom-live', $controller->calls['acceptCall'][0]->model);
         $this->expectException(UnprocessableEntityHttpException::class);
         $this->call($controller, 'acceptCall', '/live/calls/accept', $this->jsonRequest(
-            '/live/calls/accept', 'POST', '{"model":""}',
+            '/live/calls/accept',
+            'POST',
+            '{"model":""}',
         ));
     }
 
@@ -697,7 +808,10 @@ final class GeneratedServerRuntimeTest extends TestCase
         file_put_contents($file, 'file bytes');
         try {
             $request = static fn (mixed $value): Request => Request::create(
-                '/files', 'POST', ['purpose' => 'batch', 'expires_after' => $value], [],
+                '/files',
+                'POST',
+                ['purpose' => 'batch', 'expires_after' => $value],
+                [],
                 ['file' => new UploadedFile($file, 'input.jsonl', 'application/octet-stream', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -707,7 +821,10 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::assertSame('file bytes', $body->file);
             self::assertSame('{"extra":{"nested":{}},"values":[null,2],"anchor":"created_at","seconds":3600}', json_encode($body->expiresAfter->toRequestArray(), JSON_THROW_ON_ERROR));
             $emptyDetails = Request::create(
-                '/files', 'POST', ['purpose' => 'batch', 'details' => '{}'], [],
+                '/files',
+                'POST',
+                ['purpose' => 'batch', 'details' => '{}'],
+                [],
                 ['file' => new UploadedFile($file, 'input.jsonl', 'application/octet-stream', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -732,12 +849,247 @@ final class GeneratedServerRuntimeTest extends TestCase
         }
     }
 
+    public static function nullableMultipartEnumFixtures(): iterable
+    {
+        yield 'explicit JSON' => ['multipart-nullable-json-enum.yaml', false];
+        yield 'assumed JSON' => ['multipart-assumed-json-enum.yaml', true];
+    }
+
+    #[DataProvider('frameworks')]
+    public function testServerCompatibilityInfersRawMultipartHandling(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            fixture: 'multipart-assumed-json-enum.yaml',
+            api: 'Images',
+            autoEnableServerCompatibility: true,
+        );
+        $file = tempnam(sys_get_temp_dir(), 'image-');
+        self::assertNotFalse($file);
+        file_put_contents($file, 'bytes');
+        try {
+            $request = Request::create(
+                '/images',
+                'POST',
+                ['response_format' => 'null'],
+                [],
+                ['image' => new UploadedFile($file, 'image.png', 'image/png', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            self::assertSame(204, $this->call($controller, 'createImage', '/images', $request)->getStatusCode());
+            self::assertSame(['image' => 'bytes', 'response_format' => null], $controller->calls['createImage'][0]->toRequestArray());
+        } finally {
+            unlink($file);
+        }
+    }
+
+    #[DataProvider('frameworks')]
+    public function testFrameworkRawMultipartRepeatedFiles(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            ValidationStrategy::NativeMethod,
+            fixture: 'multipart-anyof-single-or-array-file.yaml',
+            api: 'Images',
+            symfonyRawMultipart: true,
+        );
+        $part = static fn (string $name, string $value, ?string $filename = null): string => "--test-boundary\r\nContent-Disposition: form-data; name=\"{$name}\""
+            . ($filename !== null ? "; filename=\"{$filename}\"" : '')
+            . "\r\nContent-Type: " . ($filename === null ? 'text/plain' : 'image/png') . "\r\n\r\n"
+            . $value . "\r\n";
+        $request = static fn (string $body): Request => Request::create(
+            '/images',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test-boundary'],
+            $body,
+        );
+        $ending = "--test-boundary--\r\n";
+        foreach ([
+            [$part('image', "\x00\xFFone\r\n--test-boundaryXYZ", 'one.png') . $ending, "\x00\xFFone\r\n--test-boundaryXYZ"],
+            [$part('image', "\x00\xFFone", 'one.png') . $part('image', 'two', 'two.png') . $part('prompt', 'edit') . $ending, ["\x00\xFFone", 'two']],
+        ] as [$body, $expected]) {
+            self::assertSame(204, $this->call($controller, 'editImages', '/images', $request($body))->getStatusCode());
+            self::assertSame($expected, $controller->calls['editImages'][0]->toRequestArray()['image']);
+        }
+        self::assertSame('edit', $controller->calls['editImages'][0]->toRequestArray()['prompt']);
+        $lastBody = $controller->calls['editImages'][0];
+        foreach ([
+            $part('image', 'one', 'one.png'),
+            $part('image', 'one') . $ending,
+            $part('image', 'one', 'one.png') . $part('prompt', 'a') . $part('prompt', 'b') . $ending,
+            $part('image', 'one', 'one.png') . $part('prompt', 'a', 'not-a-file.png') . $ending,
+            str_repeat($part('image', 'x', 'one.png'), 17) . $ending,
+            "--test-boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"one.png\"\r\nContent-Disposition: form-data; name=\"image\"\r\n\r\nx\r\n" . $ending,
+        ] as $body) {
+            try {
+                $this->call($controller, 'editImages', '/images', $request($body));
+                self::fail('Invalid raw multipart request was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+            self::assertSame($lastBody, $controller->calls['editImages'][0]);
+        }
+        try {
+            $this->call($controller, 'editImages', '/images', Request::create(
+                '/images',
+                'POST',
+                ['prompt' => 'already parsed'],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test-boundary'],
+            ));
+            self::fail('A request already parsed by PHP was accepted.');
+        } catch (BadRequestHttpException $exception) {
+            self::assertStringContainsString('enable_post_data_reading', $exception->getMessage());
+        }
+    }
+
+    public function testSymfonyRawMultipartEnforcesByteLimits(): void
+    {
+        $part = static fn (string $content): string => "--limit\r\nContent-Disposition: form-data; name=\"image\"; filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n"
+            . $content . "\r\n--limit--\r\n";
+        $body = $part('abc');
+        $controller = $this->createController(
+            FrameworkTarget::Symfony,
+            [],
+            ValidationStrategy::NativeMethod,
+            fixture: 'multipart-anyof-single-or-array-file.yaml',
+            api: 'Images',
+            symfonyRawMultipart: true,
+            rawMultipartMaxBytes: strlen($body) + 1,
+            rawMultipartMaxFileBytes: 3,
+        );
+        $request = static fn (string $content): Request => Request::create(
+            '/images',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=limit'],
+            $content,
+        );
+        self::assertSame(204, $this->call($controller, 'editImages', '/images', $request($body))->getStatusCode());
+        $atLimit = str_replace('filename="image.png"', 'filename="images.png"', $body);
+        self::assertSame(strlen($body) + 1, strlen($atLimit));
+        self::assertSame(204, $this->call($controller, 'editImages', '/images', $request($atLimit))->getStatusCode());
+        $previous = $controller->calls['editImages'][0];
+        foreach ([$part('abcd'), $body . 'xx'] as $tooLarge) {
+            try {
+                $this->call($controller, 'editImages', '/images', $request($tooLarge));
+                self::fail('Oversized raw multipart input was accepted.');
+            } catch (HttpExceptionInterface $exception) {
+                self::assertSame(413, $exception->getStatusCode());
+            }
+            self::assertSame($previous, $controller->calls['editImages'][0]);
+        }
+    }
+
+    #[DataProvider('nullableMultipartEnumFixtures')]
+    public function testSymfonyNullableMultipartJsonEnum(string $fixture, bool $assumeJson): void
+    {
+        $controller = $this->createController(FrameworkTarget::Symfony, [], ValidationStrategy::NativeMethod, fixture: $fixture, api: 'Images', sentinel: true, assumeJsonMultipartNullableScalars: $assumeJson, strictEnumValues: $assumeJson);
+        $file = tempnam(sys_get_temp_dir(), 'image-');
+        self::assertNotFalse($file);
+        file_put_contents($file, 'bytes');
+        try {
+            $request = static fn (array $fields): Request => Request::create(
+                '/images',
+                'POST',
+                $fields,
+                [],
+                ['image' => new UploadedFile($file, 'image.png', 'image/png', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            foreach ([
+                [[], ['image' => 'bytes']],
+                [['response_format' => 'null'], ['image' => 'bytes', 'response_format' => null]],
+                [['response_format' => '"url"'], ['image' => 'bytes', 'response_format' => 'url']],
+                [['response_format' => '"b64_json"'], ['image' => 'bytes', 'response_format' => 'b64_json']],
+            ] as [$fields, $expected]) {
+                self::assertSame(204, $this->call($controller, 'createImage', '/images', $request($fields))->getStatusCode());
+                self::assertSame($expected, $controller->calls['createImage'][0]->toRequestArray());
+            }
+            $lastBody = $controller->calls['createImage'][0];
+            try {
+                $this->call($controller, 'createImage', '/images', $request(['response_format' => '"invalid"']));
+                self::fail('An invalid enum value was accepted.');
+            } catch (UnprocessableEntityHttpException $exception) {
+                self::assertSame(422, $exception->getStatusCode());
+            }
+            self::assertSame($lastBody, $controller->calls['createImage'][0]);
+            try {
+                $this->call($controller, 'createImage', '/images', $request(['response_format' => 'url']));
+                self::fail('Malformed JSON was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString('response_format', $exception->getMessage());
+            }
+            self::assertSame($lastBody, $controller->calls['createImage'][0]);
+            foreach (['null' => null, '1' => 1, '10' => 10] as $wire => $n) {
+                self::assertSame(204, $this->call($controller, 'createImage', '/images', $request(['n' => (string) $wire]))->getStatusCode());
+                self::assertSame(['image' => 'bytes', 'n' => $n], $controller->calls['createImage'][0]->toRequestArray());
+            }
+            foreach (['0', '11'] as $wire) {
+                try {
+                    $this->call($controller, 'createImage', '/images', $request(['n' => $wire]));
+                    self::fail('An out-of-range value was accepted.');
+                } catch (UnprocessableEntityHttpException $exception) {
+                    self::assertSame(422, $exception->getStatusCode());
+                }
+            }
+            foreach (['null' => null, '"dall-e-2"' => 'dall-e-2', '"custom-model"' => 'custom-model'] as $wire => $model) {
+                self::assertSame(204, $this->call($controller, 'createImage', '/images', $request(['model' => $wire]))->getStatusCode());
+                self::assertSame(['image' => 'bytes', 'model' => $model], $controller->calls['createImage'][0]->toRequestArray());
+            }
+            if ($assumeJson) {
+                foreach ([
+                    ['frame_count', 'null', null],
+                    ['frame_count', '2', 2],
+                    ['complexity', 'null', null],
+                    ['complexity', '"low"', 'low'],
+                    ['stream', 'null', null],
+                    ['stream', 'false', false],
+                    ['stream', 'true', true],
+                    ['output_format', 'null', null],
+                    ['output_format', '"png"', 'png'],
+                    ['partial_images', 'null', null],
+                    ['partial_images', '3', 3],
+                    ['background', 'null', null],
+                    ['background', '"transparent"', 'transparent'],
+                    ['quality', 'null', null],
+                    ['quality', '"high"', 'high'],
+                ] as [$name, $wire, $value]) {
+                    self::assertSame(204, $this->call($controller, 'createImage', '/images', $request([$name => $wire]))->getStatusCode());
+                    self::assertSame(['image' => 'bytes', $name => $value], $controller->calls['createImage'][0]->toRequestArray());
+                }
+                foreach ([['frame_count' => '1'], ['complexity' => '"invalid"'], ['output_format' => '"invalid"'], ['partial_images' => '4'], ['background' => '"invalid"'], ['quality' => '"invalid"']] as $invalid) {
+                    try {
+                        $this->call($controller, 'createImage', '/images', $request($invalid));
+                        self::fail('An invalid referenced nullable scalar was accepted.');
+                    } catch (BadRequestHttpException|UnprocessableEntityHttpException $exception) {
+                        self::assertNotSame('', $exception->getMessage());
+                    }
+                }
+            }
+        } finally {
+            unlink($file);
+        }
+    }
+
     #[DataProvider('nullableMultipartScalarFrameworks')]
     public function testNullableMultipartJsonScalarsPreserveNullAndOmission(FrameworkTarget $framework, string $fixture): void
     {
         $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: $fixture, api: 'Values', sentinel: true);
         $request = static fn (array $fields): Request => Request::create(
-            '/values', 'POST', ['marker' => 'present', ...$fields], [], [],
+            '/values',
+            'POST',
+            ['marker' => 'present', ...$fields],
+            [],
+            [],
             ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         );
         self::assertSame(204, $this->call($controller, 'sendValues', '/values', $request([
@@ -771,7 +1123,11 @@ final class GeneratedServerRuntimeTest extends TestCase
         $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: $fixture, api: 'Values', sentinel: true);
         $json = $this->jsonRequest('/both', 'POST', '{"marker":"present","text":null}');
         $multipart = Request::create(
-            '/both', 'POST', ['marker' => 'present', 'text' => 'null'], [], [],
+            '/both',
+            'POST',
+            ['marker' => 'present', 'text' => 'null'],
+            [],
+            [],
             ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         );
         foreach ([$json, $multipart] as $request) {
@@ -787,7 +1143,12 @@ final class GeneratedServerRuntimeTest extends TestCase
         $nulls = ['text' => 'null', 'count' => 'null', 'amount' => 'null', 'enabled' => 'null'];
         $values = ['text' => '"null"', 'count' => '0', 'amount' => '1.5', 'enabled' => 'false'];
         $request = static fn (array $fields): Request => Request::create(
-            '/required', 'POST', $fields, [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            '/required',
+            'POST',
+            $fields,
+            [],
+            [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         );
         foreach ([
             [$nulls, ['text' => null, 'count' => null, 'amount' => null, 'enabled' => null]],
@@ -829,7 +1190,11 @@ final class GeneratedServerRuntimeTest extends TestCase
                 self::assertSame(204, $this->call($controller, $method, $path, $json)->getStatusCode());
                 self::assertSame($this->namespace . '\\Model\\VideoReference', $controller->calls[$method][0]::class);
                 self::assertSame(['id' => 'video-1'], $controller->calls[$method][0]->toRequestArray());
-                $multipart = Request::create($path, 'POST', ['caption' => 'ok'], [],
+                $multipart = Request::create(
+                    $path,
+                    'POST',
+                    ['caption' => 'ok'],
+                    [],
                     ['file' => new UploadedFile($file, 'video.bin', 'application/octet-stream', null, true)],
                     ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
                 );
@@ -837,7 +1202,11 @@ final class GeneratedServerRuntimeTest extends TestCase
                 self::assertSame($this->namespace . '\\Model\\VideoUpload', $controller->calls[$method][0]::class);
                 self::assertSame(['file' => "\x00\xFF", 'caption' => 'ok'], $controller->calls[$method][0]->toRequestArray());
             }
-            $unknown = Request::create('/required', 'POST', ['unknown' => 'x'], [],
+            $unknown = Request::create(
+                '/required',
+                'POST',
+                ['unknown' => 'x'],
+                [],
                 ['file' => new UploadedFile($file, 'video.bin', 'application/octet-stream', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -900,6 +1269,106 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::fail('Invalid JSON model accepted.');
         } catch (UnprocessableEntityHttpException $exception) {
             self::assertSame(422, $exception->getStatusCode());
+        }
+    }
+
+    public function testSymfonyMultipartBinaryOrObjectPartIsParsedByRepresentation(): void
+    {
+        $controller = $this->createController(
+            FrameworkTarget::Symfony,
+            [],
+            ValidationStrategy::NativeMethod,
+            fixture: 'multipart-binary-object-choice.yaml',
+            api: 'Videos',
+            sentinel: true,
+        );
+        $json = $this->jsonRequest('/videos', 'POST', '{"prompt":"A sample video","input_reference":{"file_id":"image-123"},"custom":{"preserved":true}}');
+        self::assertSame(204, $this->call($controller, 'createVideo', '/videos', $json)->getStatusCode());
+        self::assertSame(
+            ['custom' => ['preserved' => true], 'prompt' => 'A sample video', 'input_reference' => ['file_id' => 'image-123']],
+            $controller->calls['createVideo'][0]->toRequestArray(),
+        );
+
+        $objectPart = Request::create(
+            '/videos',
+            'POST',
+            ['prompt' => 'A sample video', 'input_reference' => '{"file_id":"image-123"}', 'custom' => 'extra'],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+        );
+        self::assertSame(204, $this->call($controller, 'createVideo', '/videos', $objectPart)->getStatusCode());
+        self::assertSame(
+            ['custom' => 'extra', 'prompt' => 'A sample video', 'input_reference' => ['file_id' => 'image-123']],
+            $controller->calls['createVideo'][0]->toRequestArray(),
+        );
+
+        $file = tempnam(sys_get_temp_dir(), 'video-reference-');
+        self::assertNotFalse($file);
+        file_put_contents($file, "\x00\xFFimage-bytes");
+        try {
+            $filePart = Request::create(
+                '/videos',
+                'POST',
+                ['prompt' => 'A sample video'],
+                [],
+                ['input_reference' => new UploadedFile($file, 'reference.png', 'image/png', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            self::assertSame(204, $this->call($controller, 'createVideo', '/videos', $filePart)->getStatusCode());
+            self::assertSame(
+                ['prompt' => 'A sample video', 'input_reference' => "\x00\xFFimage-bytes"],
+                $controller->calls['createVideo'][0]->toRequestArray(),
+            );
+            $lastValidCall = $controller->calls['createVideo'];
+            $ambiguousPart = Request::create(
+                '/videos',
+                'POST',
+                ['prompt' => 'A sample video', 'input_reference' => '{"file_id":"image-123"}'],
+                [],
+                ['input_reference' => new UploadedFile($file, 'reference.png', 'image/png', null, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            try {
+                $this->call($controller, 'createVideo', '/videos', $ambiguousPart);
+                self::fail('A multipart field with both alternatives was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString('input_reference', $exception->getMessage());
+                self::assertSame($lastValidCall, $controller->calls['createVideo']);
+            }
+            $failedUpload = Request::create(
+                '/videos',
+                'POST',
+                ['prompt' => 'A sample video'],
+                [],
+                ['input_reference' => new UploadedFile($file, 'reference.png', 'image/png', UPLOAD_ERR_PARTIAL, true)],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            try {
+                $this->call($controller, 'createVideo', '/videos', $failedUpload);
+                self::fail('A failed upload was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        } finally {
+            unlink($file);
+        }
+
+        foreach (['not-json', '[]', 'null', '"image-123"', ['file_id' => 'image-123']] as $invalid) {
+            $invalidPart = Request::create(
+                '/videos',
+                'POST',
+                ['prompt' => 'A sample video', 'input_reference' => $invalid],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            );
+            try {
+                $this->call($controller, 'createVideo', '/videos', $invalidPart);
+                self::fail('An invalid multipart object alternative was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
         }
     }
 
@@ -987,7 +1456,11 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertNotFalse($file);
         file_put_contents($file, "\x00\xFF");
         try {
-            $upload = Request::create('/calls', 'POST', ['sdp' => 'offer'], [],
+            $upload = Request::create(
+                '/calls',
+                'POST',
+                ['sdp' => 'offer'],
+                [],
                 ['file' => new UploadedFile($file, 'input.bin', 'application/octet-stream', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -997,7 +1470,11 @@ final class GeneratedServerRuntimeTest extends TestCase
             unlink($file);
         }
         self::assertSame(204, $this->call($controller, 'createCall', '/calls', Request::create(
-            '/calls', 'POST', ['sdp' => 'offer', 'composed' => '{}'], [], [],
+            '/calls',
+            'POST',
+            ['sdp' => 'offer', 'composed' => '{}'],
+            [],
+            [],
             ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         ))->getStatusCode());
         self::assertSame(['sdp' => 'offer', 'composed' => []], $controller->calls['createCall'][0]->toRequestArray());
@@ -1020,17 +1497,32 @@ final class GeneratedServerRuntimeTest extends TestCase
                 self::assertNotSame('', $exception->getMessage());
             }
             self::assertSame(204, $this->call($controller, 'createCall', '/calls', Request::create(
-                '/calls', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/sdp'], '',
+                '/calls',
+                'POST',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'application/sdp'],
+                '',
             ))->getStatusCode());
             self::assertSame('', $controller->calls['createCall'][0]);
             self::assertSame(204, $this->call($controller, 'createEmpty', '/empty', Request::create(
-                '/empty', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+                '/empty',
+                'POST',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ))->getStatusCode());
             self::assertSame([], $controller->calls['createEmpty'][0]->toRequestArray());
         }
         try {
             $this->call($controller, 'createCall', '/calls', Request::create(
-                '/calls', 'POST', ['sdp' => 'offer', 'session' => '{"model":"x"}'], [], [],
+                '/calls',
+                'POST',
+                ['sdp' => 'offer', 'session' => '{"model":"x"}'],
+                [],
+                [],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ));
             self::fail('Invalid session was accepted.');
@@ -1039,7 +1531,11 @@ final class GeneratedServerRuntimeTest extends TestCase
         }
         try {
             $this->call($controller, 'createCall', '/calls', Request::create(
-                '/calls', 'POST', ['sdp' => 'offer', 'composed' => '{"model":"x"}'], [], [],
+                '/calls',
+                'POST',
+                ['sdp' => 'offer', 'composed' => '{"model":"x"}'],
+                [],
+                [],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ));
             self::fail('An invalid composed session was accepted.');
@@ -1053,7 +1549,12 @@ final class GeneratedServerRuntimeTest extends TestCase
     {
         $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-string-bounds' . $versionSuffix . '.yaml', api: 'Values', sentinel: true);
         $request = static fn (array $fields): Request => Request::create(
-            '/values', 'POST', $fields, [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            '/values',
+            'POST',
+            $fields,
+            [],
+            [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         );
         $accent = "\u{00E9}";
         foreach ([
@@ -1101,7 +1602,11 @@ final class GeneratedServerRuntimeTest extends TestCase
     {
         $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'multipart-nullable-json-bounds' . $versionSuffix . '.yaml', api: 'Values', sentinel: true);
         $request = static fn (array $fields): Request => Request::create(
-            '/values', 'POST', ['marker' => 'present', ...$fields], [], [],
+            '/values',
+            'POST',
+            ['marker' => 'present', ...$fields],
+            [],
+            [],
             ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         );
         foreach ([
@@ -1145,7 +1650,10 @@ final class GeneratedServerRuntimeTest extends TestCase
         file_put_contents($file, "\x00\xFFfile");
         try {
             $request = static fn (array $fields): Request => Request::create(
-                '/files', 'POST', $fields, [],
+                '/files',
+                'POST',
+                $fields,
+                [],
                 ['file' => new UploadedFile($file, 'input.jsonl', 'application/octet-stream', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -1190,7 +1698,10 @@ final class GeneratedServerRuntimeTest extends TestCase
         }
         try {
             $request = static fn (string $policy): Request => Request::create(
-                '/files', 'POST', ['purpose' => 'batch', 'expires_after' => $policy], [],
+                '/files',
+                'POST',
+                ['purpose' => 'batch', 'expires_after' => $policy],
+                [],
                 ['file' => new UploadedFile($file, 'input.jsonl', 'application/octet-stream', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -1241,20 +1752,28 @@ final class GeneratedServerRuntimeTest extends TestCase
         file_put_contents($file, "\x00\xFFaudio");
         try {
             $response = $this->call($controller, 'createTranslation', '/audio/translations', Request::create(
-                '/audio/translations', 'POST',
+                '/audio/translations',
+                'POST',
                 ['model' => 'custom-whisper', 'prompt' => 'hello', 'response_format' => 'text', 'temperature' => '0.5', 'count' => '7', 'enabled' => 'false', 'weights' => ['1.5', '2.5']],
-                [], ['file' => new UploadedFile($file, 'audio.mp3', 'audio/mpeg', null, true)],
+                [],
+                ['file' => new UploadedFile($file, 'audio.mp3', 'audio/mpeg', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ));
             $body = $controller->calls['createTranslation'][0];
             $minimal = $this->call($controller, 'createTranslation', '/audio/translations', Request::create(
-                '/audio/translations', 'POST', ['model' => 'whisper-1'], [],
+                '/audio/translations',
+                'POST',
+                ['model' => 'whisper-1'],
+                [],
                 ['file' => new UploadedFile($file, 'audio.mp3', 'audio/mpeg', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ));
             $minimalBody = $controller->calls['createTranslation'][0];
             $empty = $this->call($controller, 'createTranslation', '/audio/translations', Request::create(
-                '/audio/translations', 'POST', ['model' => ''], [],
+                '/audio/translations',
+                'POST',
+                ['model' => ''],
+                [],
                 ['file' => new UploadedFile($file, 'audio.mp3', 'audio/mpeg', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ));
@@ -1281,8 +1800,12 @@ final class GeneratedServerRuntimeTest extends TestCase
         foreach (['temperature' => 'not-a-number', 'count' => '1.5', 'enabled' => 'maybe', 'weights' => ['1.5', 'bad']] as $name => $value) {
             try {
                 $this->call($controller, 'createTranslation', '/audio/translations', Request::create(
-                    '/audio/translations', 'POST', ['model' => 'whisper-1', $name => $value],
-                    [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+                    '/audio/translations',
+                    'POST',
+                    ['model' => 'whisper-1', $name => $value],
+                    [],
+                    [],
+                    ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
                 ));
                 self::fail('Invalid multipart scalar was accepted: ' . $name);
             } catch (BadRequestHttpException $exception) {
@@ -1292,8 +1815,12 @@ final class GeneratedServerRuntimeTest extends TestCase
         foreach (['1.5', [], ['first' => '1.5']] as $invalidWeights) {
             try {
                 $this->call($controller, 'createTranslation', '/audio/translations', Request::create(
-                    '/audio/translations', 'POST', ['model' => 'whisper-1', 'weights' => $invalidWeights],
-                    [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+                    '/audio/translations',
+                    'POST',
+                    ['model' => 'whisper-1', 'weights' => $invalidWeights],
+                    [],
+                    [],
+                    ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
                 ));
                 self::fail('Invalid multipart scalar array was accepted.');
             } catch (BadRequestHttpException $exception) {
@@ -1308,12 +1835,23 @@ final class GeneratedServerRuntimeTest extends TestCase
         $controller = $this->createController($framework, [], ValidationStrategy::NativeMethod, fixture: 'json-multipart-request.yaml', api: 'Containers');
         $path = '/containers/c1/files';
         $response = $this->call($controller, 'createContainerFile', '/containers/{container_id}/files', Request::create(
-            $path, 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], '{"file_id":"file-1"}',
+            $path,
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/json'],
+            '{"file_id":"file-1"}',
         ));
         self::assertSame(204, $response->getStatusCode());
         self::assertSame('file-1', $controller->calls['createContainerFile'][1]->fileId);
         $empty = $this->call($controller, 'createContainerFile', '/containers/{container_id}/files', Request::create(
-            $path, 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            $path,
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         ));
         self::assertSame(204, $empty->getStatusCode());
         self::assertNull($controller->calls['createContainerFile'][1]->fileId);
@@ -1335,12 +1873,22 @@ final class GeneratedServerRuntimeTest extends TestCase
             }
         }
         self::assertSame(204, $this->call($controller, 'optionalUpload', '/optional', Request::create(
-            '/optional', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+            '/optional',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         ))->getStatusCode());
         self::assertNotNull($controller->calls['optionalUpload'][0]);
         try {
             $this->call($controller, 'requiredUpload', '/required', Request::create(
-                '/required', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
+                '/required',
+                'POST',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ));
             self::fail('Expected required multipart field to be rejected.');
         } catch (BadRequestHttpException $exception) {
@@ -1352,7 +1900,11 @@ final class GeneratedServerRuntimeTest extends TestCase
         file_put_contents($file, "\x00\xFFdata");
         try {
             $response = $this->call($controller, 'createContainerFile', '/containers/{container_id}/files', Request::create(
-                $path, 'POST', [], [], ['file' => new UploadedFile($file, 'data.bin', 'application/octet-stream', null, true)],
+                $path,
+                'POST',
+                [],
+                [],
+                ['file' => new UploadedFile($file, 'data.bin', 'application/octet-stream', null, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             ));
             self::assertSame(204, $response->getStatusCode());
@@ -1364,7 +1916,13 @@ final class GeneratedServerRuntimeTest extends TestCase
         foreach ([['text/plain', '{}'], ['application/json', '[]'], ['application/json', '{'], ['', '{}']] as [$type, $content]) {
             try {
                 $this->call($controller, 'createContainerFile', '/containers/{container_id}/files', Request::create(
-                    $path, 'POST', [], [], [], ['CONTENT_TYPE' => $type], $content,
+                    $path,
+                    'POST',
+                    [],
+                    [],
+                    [],
+                    ['CONTENT_TYPE' => $type],
+                    $content,
                 ));
                 self::fail('Expected invalid request to be rejected.');
             } catch (BadRequestHttpException) {
@@ -1431,6 +1989,15 @@ final class GeneratedServerRuntimeTest extends TestCase
             );
             self::assertSame(204, $this->call($controller, 'createSkill', '/skills', $request)->getStatusCode());
             self::assertSame(["\x00\xFFfirst", "\x00\xFFsecond"], $controller->calls['createSkill'][0]->files);
+            $lastValidCall = $controller->calls['createSkill'];
+            $request->request->set('files', [2 => 'unexpected']);
+            try {
+                $this->call($controller, 'createSkill', '/skills', $request);
+                self::fail('A multipart file list with a form value was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString('files', $exception->getMessage());
+                self::assertSame($lastValidCall, $controller->calls['createSkill']);
+            }
 
             $singleFile = new UploadedFile($first, 'skill.zip', 'application/zip', UPLOAD_ERR_OK, true);
             $request = Request::create(
@@ -1445,6 +2012,15 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::assertSame(204, $this->call($controller, 'createSkill', '/skills', $request)->getStatusCode());
             self::assertSame("\x00\xFFfirst", $controller->calls['createSkill'][0]->files);
             $lastValidCall = $controller->calls['createSkill'];
+
+            $request->request->set('files', 'unexpected');
+            try {
+                $this->call($controller, 'createSkill', '/skills', $request);
+                self::fail('A multipart field with both a form value and a file was accepted.');
+            } catch (BadRequestHttpException $exception) {
+                self::assertStringContainsString('files', $exception->getMessage());
+                self::assertSame($lastValidCall, $controller->calls['createSkill']);
+            }
 
             $request = Request::create(
                 '/skills',
@@ -1482,7 +2058,11 @@ final class GeneratedServerRuntimeTest extends TestCase
     {
         $controller = $this->createController($framework, [], fixture: 'request-representations.yaml');
         $request = Request::create(
-            '/uploads', 'POST', ['purpose' => 'fine-tune'], [], [],
+            '/uploads',
+            'POST',
+            ['purpose' => 'fine-tune'],
+            [],
+            [],
             ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
         );
         try {
@@ -1496,7 +2076,10 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertNotFalse($file);
         try {
             $request = Request::create(
-                '/uploads', 'POST', [], [],
+                '/uploads',
+                'POST',
+                [],
+                [],
                 ['file' => new UploadedFile($file, 'empty.pdf', 'application/pdf', UPLOAD_ERR_OK, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -1509,7 +2092,10 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::assertArrayNotHasKey('uploadMultipart', $controller->calls);
 
             $request = Request::create(
-                '/uploads', 'POST', ['purpose' => ''], [],
+                '/uploads',
+                'POST',
+                ['purpose' => ''],
+                [],
                 ['file' => new UploadedFile($file, 'empty.pdf', 'application/pdf', UPLOAD_ERR_OK, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -1530,7 +2116,10 @@ final class GeneratedServerRuntimeTest extends TestCase
         file_put_contents($file, 'partial upload');
         try {
             $request = Request::create(
-                '/uploads', 'POST', ['purpose' => 'fine-tune'], [],
+                '/uploads',
+                'POST',
+                ['purpose' => 'fine-tune'],
+                [],
                 ['file' => new UploadedFile($file, 'source.pdf', 'application/pdf', UPLOAD_ERR_PARTIAL, true)],
                 ['CONTENT_TYPE' => 'multipart/form-data; boundary=test'],
             );
@@ -1687,7 +2276,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame('', $response->getContent());
         self::assertSame('"abc"', $response->headers->get('ETag'));
         $controller->results['renderRaw'] = new $responseClass(304, 'invalid');
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->call($controller, 'renderRaw', '/markdown/raw', $request);
     }
 
@@ -1697,7 +2286,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $controller = $this->createController($framework, [], fixture: 'github-markdown-typed.yaml', api: 'Markdown', typedResponses: true);
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $controller->results['renderRaw'] = new $responseClass(200, '<p>Hello</p>', ['Content-Type' => 'application/json']);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('incompatible Content-Type');
         $this->call(
             $controller,
@@ -1721,7 +2310,13 @@ final class GeneratedServerRuntimeTest extends TestCase
         $this->assertAllGeneratedFilesLint($this->generatedCodeOutputDir);
 
         $rendered = $this->call($controller, 'renderRaw', '/markdown/raw', Request::create(
-            '/markdown/raw', 'POST', [], [], [], ['CONTENT_TYPE' => 'text/x-markdown'], 'Hello',
+            '/markdown/raw',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'text/x-markdown'],
+            'Hello',
         ));
         self::assertSame(200, $rendered->getStatusCode());
         self::assertSame('text/html', $rendered->headers->get('Content-Type'));
@@ -1763,6 +2358,9 @@ final class GeneratedServerRuntimeTest extends TestCase
         foreach ([
             ['downloadFile', '/file', []],
             ['downloadFile', '/file', ['Content-Type' => '*/*']],
+            ['downloadFile', '/file', ['Content-Type' => []]],
+            ['downloadFile', '/file', ['Content-Type' => [1 => 'image/png']]],
+            ['downloadFile', '/file', ['Content-Type' => [123]]],
             ['downloadImage', '/image', ['Content-Type' => 'application/json']],
             ['downloadImage', '/image', ['Content-Type' => ['image/png', 'image/jpeg']]],
         ] as [$operation, $path, $headers]) {
@@ -1770,7 +2368,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, $operation, $path, Request::create($path));
                 self::fail('Invalid wildcard response Content-Type was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertStringContainsString('Content-Type', $exception->getMessage());
             }
         }
@@ -1797,7 +2395,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame('yes', $response->headers->get('X-Empty'));
 
         $controller->results['downloadFile'] = new $responseClass(200, 'bytes', ['Content-Type' => 'application/json']);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('incompatible Content-Type');
         $this->call($controller, 'downloadFile', '/file', Request::create('/file'));
     }
@@ -1822,7 +2420,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $controller = $this->createController($framework, [], fixture: 'raw-server-responses.yaml', api: 'Raw', typedResponses: true);
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $controller->results['downloadFile'] = new $responseClass(200, 42);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('Raw response body must be a string');
         $this->call($controller, 'downloadFile', '/file', Request::create('/file'));
     }
@@ -1875,7 +2473,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         try {
             $this->call($controller, 'getError', '/error', Request::create('/error'));
             self::fail('Bodyless errors must reject a body.');
-        } catch (\UnexpectedValueException $exception) {
+        } catch (UnexpectedValueException $exception) {
             self::assertStringContainsString('without content', $exception->getMessage());
         }
         $controller->results['getStars'] = new $responseClass(200, [$commit::fromArray(['id' => 'ab'])], [
@@ -1919,7 +2517,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, $operation, $path, Request::create($path));
                 self::fail('Incompatible response alternative was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -1927,11 +2525,11 @@ final class GeneratedServerRuntimeTest extends TestCase
         try {
             $this->call($controller, 'getError', '/error', Request::create('/error'));
             self::fail('A mismatched error model was accepted.');
-        } catch (\UnexpectedValueException $exception) {
+        } catch (UnexpectedValueException $exception) {
             self::assertNotSame('', $exception->getMessage());
         }
         $controller->results['getCommit'] = new $responseClass(200, $commit::fromArray(['id' => 'x']), ['Content-Type' => 'application/json']);
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->call($controller, 'getCommit', '/commit', Request::create('/commit'));
     }
 
@@ -1978,7 +2576,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'getReversed', '/reversed', Request::create('/reversed'));
                 self::fail('An incompatible SCIM error representation was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -2027,7 +2625,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $unionClass::fromResponseArray($invalidPayload);
                 self::fail('An invalid response branch was accepted.');
-            } catch (\InvalidArgumentException $exception) {
+            } catch (InvalidArgumentException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -2040,7 +2638,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         try {
             $this->call($controller, 'getContent', '/content', Request::create('/content'));
             self::fail('The typed server accepted a response union with an invalid branch.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertNotSame('', $exception->getMessage());
         }
 
@@ -2053,7 +2651,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'getContent', '/content', Request::create('/content'));
                 self::fail('An incompatible or missing response media type was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -2076,7 +2674,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $unionClass::fromResponseArray($body);
                 self::fail('A response matching zero or multiple oneOf branches was accepted.');
-            } catch (\InvalidArgumentException $exception) {
+            } catch (InvalidArgumentException $exception) {
                 self::assertStringContainsString('oneOf', $exception->getMessage());
             }
         }
@@ -2112,7 +2710,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $controller->results['createTranslation'] = new $responseClass(200, $translationClass::fromArray(['text' => 'hello']), ['Content-Type' => 'application/json']);
         $response = $this->call($controller, 'createTranslation', '/translations', Request::create('/translations', 'POST'));
         self::assertSame('{"text":"hello"}', $response->getContent());
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $translationClass::fromArray(['text' => 'hello', 'duration' => 1.5]);
     }
 
@@ -2199,7 +2797,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             $treeClass::fromArray(['sha' => 'tree-sha', 'tree' => []]),
             ['Content-Type' => 'application/json'],
         );
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->call($controller, 'getTree', '/tree', Request::create('/tree'));
     }
 
@@ -2227,8 +2825,28 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame('application/vnd.example.object', $response->headers->get('Content-Type'));
         self::assertSame('{"sha":"tree"}', $response->getContent());
         $controller->results['getContent'] = new $responseClass(200, $treeClass::fromArray(['sha' => 'tree']), ['Content-Type' => 'application/json']);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->call($controller, 'getContent', '/content', Request::create('/content'));
+    }
+
+    #[DataProvider('frameworks')]
+    public function testServerCompatibilityInfersVendorJsonAndTypedResponses(FrameworkTarget $framework): void
+    {
+        $controller = $this->createController(
+            $framework,
+            [],
+            fixture: 'custom-json-media-alternatives.yaml',
+            api: 'Content',
+            autoEnableServerCompatibility: true,
+        );
+        $responseClass = $this->namespace . '\\Api\\ApiResponse';
+        $treeClass = $this->namespace . '\\Model\\ContentTree';
+        $controller->results['getContent'] = new $responseClass(200, $treeClass::fromArray(['sha' => 'tree']), ['Content-Type' => 'application/vnd.example.object']);
+
+        $response = $this->call($controller, 'getContent', '/content', Request::create('/content'));
+
+        self::assertSame('application/vnd.example.object', $response->headers->get('Content-Type'));
+        self::assertSame('{"sha":"tree"}', $response->getContent());
     }
 
     #[DataProvider('frameworks')]
@@ -2274,7 +2892,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'getRecord', '/records', Request::create('/records'));
                 self::fail('A response body must match its documented status.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertStringContainsString('response model', $exception->getMessage());
             }
         }
@@ -2282,11 +2900,11 @@ final class GeneratedServerRuntimeTest extends TestCase
         try {
             $this->call($controller, 'getRecord', '/records', Request::create('/records'));
             self::fail('A JSON response must use its declared content type.');
-        } catch (\UnexpectedValueException $exception) {
+        } catch (UnexpectedValueException $exception) {
             self::assertStringContainsString('Content-Type', $exception->getMessage());
         }
         $controller->results['getRecord'] = new $responseClass(201, $created::fromArray(['id' => 'example']), ['Content-Type' => 'text/vnd.example.pending+json']);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->call($controller, 'getRecord', '/records', Request::create('/records'));
     }
 
@@ -2342,7 +2960,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'getDocument', '/document', Request::create('/document'));
                 self::fail('An invalid response representation was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -2354,7 +2972,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::assertSame($expected, $response->getContent());
         }
         $controller->results['getSingle'] = new $responseClass(201, 'wrong', ['Content-Type' => 'application/json']);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->call($controller, 'getSingle', '/single', Request::create('/single'));
     }
 
@@ -2387,12 +3005,12 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'getRecord', '/records', Request::create('/records'));
                 self::fail('An invalid response was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
         $controller->results['getRecord'] = new $responseClass(200, $model::fromArray(['id' => 'INVALID']));
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->call($controller, 'getRecord', '/records', Request::create('/records'));
     }
 
@@ -2405,7 +3023,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $controller->results['getRecord'] = new $responseClass(202, 'bytes');
         self::assertSame('bytes', $this->call($controller, 'getRecord', '/records', Request::create('/records'))->getContent());
         $controller->results['getRecord'] = new $responseClass(200, $model::fromArray(['id' => 'INVALID']));
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->call($controller, 'getRecord', '/records', Request::create('/records'));
     }
 
@@ -2438,7 +3056,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'createSpeech', '/speech', Request::create('/speech', 'POST'));
                 self::fail('Invalid audio response was accepted.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -2476,7 +3094,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'translate', '/translate', Request::create('/translate', 'POST'));
                 self::fail('Expected invalid error representation to be rejected.');
-            } catch (\UnexpectedValueException) {
+            } catch (UnexpectedValueException) {
                 self::assertTrue(true);
             }
         }
@@ -2489,7 +3107,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $model = $this->namespace . '\\Model\\Problem';
         $controller->results['translate'] = new $responseClass(401, $model::fromArray(['message' => 'x']), ['Content-Type' => 'application/json']);
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->call($controller, 'translate', '/translate', Request::create('/translate', 'POST'));
     }
 
@@ -2503,7 +3121,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             $responseClass = $this->namespace . '\\Api\\ApiResponse';
             $model = $this->namespace . '\\Model\\Problem';
             $controller->results['translate'] = new $responseClass(401, $model::fromArray(['message' => 'x']), ['Content-Type' => 'application/json']);
-            $this->expectException(\InvalidArgumentException::class);
+            $this->expectException(InvalidArgumentException::class);
             $this->call($controller, 'translate', '/translate', Request::create('/translate', 'POST'));
         } finally {
             Facade::clearResolvedInstances();
@@ -2559,7 +3177,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             try {
                 $this->call($controller, 'createSession', '/sessions', Request::create('/sessions', 'POST'));
                 self::fail('Expected invalid error response to be rejected.');
-            } catch (\UnexpectedValueException $exception) {
+            } catch (UnexpectedValueException $exception) {
                 self::assertNotSame('', $exception->getMessage());
             }
         }
@@ -2671,8 +3289,16 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(['name' => 'example'], json_decode((string) $response->getContent(), true));
 
+        $controller->results['getErrorOnly'] = new $responseClass(200, null);
+        try {
+            $this->call($controller, 'getErrorOnly', '/error-only', Request::create('/error-only'));
+            self::fail('An undocumented success response must be rejected.');
+        } catch (UnexpectedValueException $exception) {
+            self::assertStringContainsString('Undocumented success status 200', $exception->getMessage());
+        }
+
         $controller->results['getErrorOnly'] = new $responseClass(400, 'not a model', ['Content-Type' => 'application/problem+json']);
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->call($controller, 'getErrorOnly', '/error-only', Request::create('/error-only'));
     }
 
@@ -2683,7 +3309,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         $responseClass = $this->namespace . '\\Api\\ApiResponse';
         $commit = $this->namespace . '\\Model\\Commit';
         $controller->results['getError'] = new $responseClass(400, $commit::fromArray(['id' => 'x']), ['Content-Type' => 'application/json']);
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->call($controller, 'getError', '/error', Request::create('/error'));
     }
 
@@ -2692,15 +3318,21 @@ final class GeneratedServerRuntimeTest extends TestCase
     {
         $controller = $this->createController($framework, ['createWidget' => ['id' => 'w1', 'name' => 'Gizmo']], $strategy);
 
-        foreach (['{"name":"x"}', '{}'] as $content) {
-            try {
-                $this->call($controller, 'createWidget', '/widgets', $this->jsonRequest('/widgets', 'POST', $content));
-                self::fail('Expected an unprocessable entity exception for ' . $content);
-            } catch (UnprocessableEntityHttpException $exception) {
-                self::assertSame(422, $exception->getStatusCode());
-                self::assertInstanceOf(\InvalidArgumentException::class, $exception->getPrevious());
-                self::assertStringContainsString('name', $exception->getMessage());
-            }
+        try {
+            $this->call($controller, 'createWidget', '/widgets', $this->jsonRequest('/widgets', 'POST', '{"name":"x"}'));
+            self::fail('Expected an unprocessable entity exception for a constraint violation.');
+        } catch (UnprocessableEntityHttpException $exception) {
+            self::assertSame(422, $exception->getStatusCode());
+            self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
+            self::assertStringContainsString('name', $exception->getMessage());
+        }
+        try {
+            $this->call($controller, 'createWidget', '/widgets', $this->jsonRequest('/widgets', 'POST', '{}'));
+            self::fail('Expected a bad request exception for a missing required property.');
+        } catch (BadRequestHttpException $exception) {
+            self::assertSame(400, $exception->getStatusCode());
+            self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
+            self::assertStringContainsString('name', $exception->getMessage());
         }
         self::assertArrayNotHasKey('createWidget', $controller->calls);
 
@@ -2730,7 +3362,7 @@ final class GeneratedServerRuntimeTest extends TestCase
             self::assertSame(201, $response->getStatusCode());
 
             $controller->results['createWidget'] = ['id' => 'w1', 'name' => 'x'];
-            $this->expectException(\InvalidArgumentException::class);
+            $this->expectException(InvalidArgumentException::class);
             $this->call($controller, 'createWidget', '/widgets', $this->jsonRequest('/widgets', 'POST', '{"name":"Gizmo"}'));
         } finally {
             Facade::clearResolvedInstances();
@@ -2746,7 +3378,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         try {
             $this->call($controller, 'getWidget', '/widgets/{widgetId}', Request::create('/widgets/w1', 'GET', [], ['session' => 's'], [], ['HTTP_X_REQUEST_ID' => 'r']));
             self::fail('Expected response validation to fail.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             self::assertNotInstanceOf(HttpExceptionInterface::class, $exception);
             self::assertStringContainsString('name', $exception->getMessage());
         }
@@ -2757,7 +3389,7 @@ final class GeneratedServerRuntimeTest extends TestCase
     {
         $controller = $this->createController($framework, [], ValidationStrategy::None, false);
 
-        $this->expectException(\BadMethodCallException::class);
+        $this->expectException(BadMethodCallException::class);
         $this->expectExceptionMessage('Override createWidget() or createWidgetAction() to implement this operation.');
 
         $this->call($controller, 'createWidget', '/widgets', $this->jsonRequest('/widgets', 'POST', '{"name":"Gizmo"}'));
@@ -2801,9 +3433,9 @@ final class GeneratedServerRuntimeTest extends TestCase
         return array_map('rawurldecode', array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY));
     }
 
-    private function enum(string $name, string $value): \BackedEnum
+    private function enum(string $name, string $value): BackedEnum
     {
-        /** @var class-string<\BackedEnum> $class */
+        /** @var class-string<BackedEnum> $class */
         $class = $this->namespace . '\\Model\\' . $name;
 
         return $class::from($value);
@@ -2825,6 +3457,12 @@ final class GeneratedServerRuntimeTest extends TestCase
         bool $typedResponses = false,
         bool $sentinel = false,
         array $jsonResponseMediaTypes = [],
+        bool $assumeJsonMultipartNullableScalars = false,
+        bool $symfonyRawMultipart = false,
+        bool $strictEnumValues = false,
+        int $rawMultipartMaxBytes = 67108864,
+        int $rawMultipartMaxFileBytes = 52428800,
+        bool $autoEnableServerCompatibility = false,
     ): object {
         $this->framework = $framework;
         $this->namespace = 'Generated\\ServerRuntime' . bin2hex(random_bytes(6));
@@ -2844,7 +3482,15 @@ final class GeneratedServerRuntimeTest extends TestCase
         $config->validateServerRequest = $strategy !== ValidationStrategy::None;
         $config->validateServerResponse = $strategy !== ValidationStrategy::None;
         $config->typedResponses = $typedResponses;
+        $config->autoEnableServerCompatibility = $autoEnableServerCompatibility;
         $config->jsonResponseMediaTypes = $jsonResponseMediaTypes;
+        $config->assumeJsonMultipartNullableScalars = $assumeJsonMultipartNullableScalars;
+        $config->symfonyRawMultipart = $symfonyRawMultipart;
+        if ($strictEnumValues) {
+            $config->enumUnknownDefault = EnumUnknownDefault::Throw;
+        }
+        $config->symfonyRawMultipartMaxBytes = $rawMultipartMaxBytes;
+        $config->symfonyRawMultipartMaxFileBytes = $rawMultipartMaxFileBytes;
         if ($sentinel) {
             $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
         }
@@ -2866,7 +3512,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         spl_autoload_register($this->autoloader);
 
         $controllerClass = $this->namespace . '\\Api\\' . $api . 'ApiController';
-        $interface = new \ReflectionClass($this->namespace . '\\Api\\' . $api . 'ApiInterface');
+        $interface = new ReflectionClass($this->namespace . '\\Api\\' . $api . 'ApiInterface');
         $methods = [];
         foreach ($overrideOperations ? $interface->getMethods() : [] as $method) {
             $parameters = [];
@@ -2915,13 +3561,13 @@ final class GeneratedServerRuntimeTest extends TestCase
         return $controller;
     }
 
-    private function renderType(?\ReflectionType $type): string
+    private function renderType(?ReflectionType $type): string
     {
-        if ($type instanceof \ReflectionUnionType) {
-            return implode('|', array_map(fn (\ReflectionType $inner): string => $this->renderType($inner), $type->getTypes()));
+        if ($type instanceof ReflectionUnionType) {
+            return implode('|', array_map(fn (ReflectionType $inner): string => $this->renderType($inner), $type->getTypes()));
         }
 
-        if (!$type instanceof \ReflectionNamedType) {
+        if (!$type instanceof ReflectionNamedType) {
             return (string) $type;
         }
 

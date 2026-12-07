@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Discriminator;
 use MaxBeckers\OpenApiGenerator\Spec\Info;
@@ -21,6 +22,7 @@ use MaxBeckers\OpenApiGenerator\Spec\Tag;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\StructureValidator;
+use InvalidArgumentException;
 
 class OpenApiLoader
 {
@@ -52,10 +54,10 @@ class OpenApiLoader
         $this->inspectedDocument = [];
         try {
             $raw = $resolver->resolveWithDiagnostics($path, $diagnostics);
-        } catch (ReferenceResolutionException | \InvalidArgumentException $exception) {
+        } catch (ReferenceResolutionException | InvalidArgumentException $exception) {
             $diagnostics->add(new Diagnostic(
                 'document.unreadable',
-                'error',
+                Diagnostic::ERROR,
                 '',
                 $exception->getMessage(),
                 'Provide a readable YAML or JSON OpenAPI document.',
@@ -75,17 +77,7 @@ class OpenApiLoader
         }
 
         if ($allowNullableObjectIntersection && preg_match('/^3\.[12]\.\d+$/', (string) ($raw['openapi'] ?? '')) === 1) {
-            foreach ((new NullableObjectIntersectionCompatibility())->normalize($raw) as $pointer) {
-                [$document, $sourcePointer] = $resolver->sourceLocation($pointer);
-                $diagnostics->add(new Diagnostic(
-                    'schema.nullable-object-compatibility',
-                    'warning',
-                    $sourcePointer,
-                    'A null-only intersection with an object reference was interpreted as a nullable object.',
-                    'Disable allowNullableObjectIntersection to enforce the original schema.',
-                    $document,
-                ));
-            }
+            (new NullableObjectIntersectionCompatibility())->normalize($raw);
         }
         $this->inspectedDocument = $raw;
 
@@ -255,6 +247,11 @@ class OpenApiLoader
     public function loadSchema(array $data): Schema
     {
         $data = RedundantStringUnion::simplify($data);
+        if (!$this->supportsOpenApi30Nullable) {
+            $data = NullableBooleanUnion::simplify($data);
+            $data = NullableBoundedIntegerUnion::simplify($data);
+            $data = NullableStringEnumUnion::simplify($data);
+        }
         $schema = new Schema();
         $schema->requiredPropertyUnion = RequiredPropertyUnion::matches($data);
         $schema->openScalarObject = OpenScalarObject::matches($data);
@@ -514,7 +511,7 @@ class OpenApiLoader
     private function loadParameterOrRef(array $data, Components $components): Parameter
     {
         if (isset($data['$ref'])) {
-            $name = $this->extractRefName($data['$ref']);
+            $name = SchemaReference::lastSegment($data['$ref']);
             if (isset($components->parameters[$name])) {
                 return $components->parameters[$name];
             }
@@ -548,7 +545,7 @@ class OpenApiLoader
     private function loadRequestBodyOrRef(array $data, Components $components): RequestBody
     {
         if (isset($data['$ref'])) {
-            $name = $this->extractRefName($data['$ref']);
+            $name = SchemaReference::lastSegment($data['$ref']);
             if (isset($components->requestBodies[$name])) {
                 return $components->requestBodies[$name];
             }
@@ -578,7 +575,7 @@ class OpenApiLoader
     private function loadResponseOrRef(array $data, Components $components): Response
     {
         if (isset($data['$ref'])) {
-            $name = $this->extractRefName($data['$ref']);
+            $name = SchemaReference::lastSegment($data['$ref']);
             if (isset($components->responses[$name])) {
                 return $components->responses[$name];
             }
@@ -638,10 +635,6 @@ class OpenApiLoader
         return $ss;
     }
 
-    private function extractRefName(string $ref): string
-    {
-        return (string) (array_reverse(explode('/', $ref))[0] ?? '');
-    }
 
     /**
      * @param array<string, mixed> $data

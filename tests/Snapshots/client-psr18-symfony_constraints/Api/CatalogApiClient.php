@@ -96,7 +96,7 @@ final class CatalogApiClient implements CatalogApiClientInterface
             }
             $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
             $encoding = $mediaType === 'application/json'
-                || (str_starts_with($mediaType, 'application/') && str_ends_with($mediaType, '+json'))
+                || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'))
                 ? 'json'
                 : (str_starts_with($mediaType, 'text/') ? 'text' : 'binary');
         }
@@ -194,7 +194,7 @@ final class CatalogApiClient implements CatalogApiClientInterface
             if (!is_array($item) || !$jsonShape[$index] instanceof \stdClass) {
                 throw new \UnexpectedValueException('Expected each listCatalogItems response item to be a JSON object.');
             }
-            $result[] = CatalogItem::fromResponseArray($item);
+            $result[] = CatalogItem::fromResponseArray($item, $jsonShape[$index]);
         }
         $this->validateSymfonyResponsePayload($result);
 

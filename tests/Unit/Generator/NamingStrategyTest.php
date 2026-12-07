@@ -9,6 +9,7 @@ use MaxBeckers\OpenApiGenerator\Config\PropertyNaming;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use InvalidArgumentException;
 
 class NamingStrategyTest extends TestCase
 {
@@ -170,7 +171,7 @@ class NamingStrategyTest extends TestCase
 
     public function testConflictingOverridesAreRejected(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Conflicting x-php-name');
         $this->makeNaming(PropertyNaming::CamelCase)->propertyNames(['a', 'b'], ['a' => 'same', 'b' => 'same']);
     }
@@ -178,7 +179,7 @@ class NamingStrategyTest extends TestCase
     #[DataProvider('invalidOverrides')]
     public function testInvalidOverrideIsRejected(mixed $name, bool $className): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->makeNaming(PropertyNaming::CamelCase)->validateOverride($name, $className);
     }
 

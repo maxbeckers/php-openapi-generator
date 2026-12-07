@@ -1,0 +1,26 @@
+openapi: 3.1.0
+info:
+  title: Server-sent event alternatives
+  version: 1.0.0
+paths:
+  /events:
+    get:
+      operationId: eventsOrSnapshot
+      tags: [Events]
+      responses:
+        '200':
+          description: Event stream or snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+            text/event-stream:
+              schema:
+                type: string
+components:
+  schemas:
+    Snapshot:
+      type: object
+      properties:
+        status:
+          type: string

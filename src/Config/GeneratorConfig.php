@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Config;
 
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionPluginInterface;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\SchemaExtensionPluginInterface;
+use DateTimeImmutable;
 
 /**
  * Configuration for the OpenAPI code generator.
@@ -70,10 +71,10 @@ class GeneratorConfig
     public PropertyPresenceMode $propertyPresenceMode = PropertyPresenceMode::Null;
 
     /** Fully-qualified class to use for date-time properties (must implement DateTimeInterface). */
-    public string $dateTimeClass = \DateTimeImmutable::class;
+    public string $dateTimeClass = DateTimeImmutable::class;
 
     /** Fully-qualified class to use for date-only properties. */
-    public string $dateClass = \DateTimeImmutable::class;
+    public string $dateClass = DateTimeImmutable::class;
 
     /**
      * Custom type mappings: maps OAS format strings to PHP type strings.
@@ -154,6 +155,33 @@ class GeneratorConfig
 
     /** Reinterpret null-only intersections with one object reference as nullable objects. */
     public bool $allowNullableObjectIntersection = false;
+
+    /** Encode supported nullable multipart scalars as JSON when their part encoding is unspecified. */
+    public bool $assumeJsonMultipartNullableScalars = false;
+
+    /** Encode supported nullable string-or-object multipart unions as JSON parts. */
+    public bool $assumeJsonMultipartNullableUnions = false;
+
+    /** Use bracketed fields for supported nullable nested multipart objects. */
+    public bool $assumeBracketedMultipartObjects = false;
+
+    /** Enable raw multipart parsing and repeated unbracketed scalar arrays for clients and Symfony/Laravel servers. */
+    public bool $symfonyRawMultipart = false;
+
+    /** Maximum bytes in a raw multipart request. */
+    public int $symfonyRawMultipartMaxBytes = 67108864;
+
+    /** Maximum bytes in a raw multipart file part. */
+    public int $symfonyRawMultipartMaxFileBytes = 52428800;
+
+    /** Infer response and multipart settings required by complex Symfony APIs. */
+    public bool $autoEnableSymfonyCompatibility = false;
+
+    /** Infer response and multipart settings required by complex client APIs. */
+    public bool $autoEnableClientCompatibility = false;
+
+    /** Infer response and multipart settings required by complex server APIs. */
+    public bool $autoEnableServerCompatibility = false;
 
     /** Strategy for generating validation code. */
     public ValidationStrategy $validationStrategy = ValidationStrategy::None;

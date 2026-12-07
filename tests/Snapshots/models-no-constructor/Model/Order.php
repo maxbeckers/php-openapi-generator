@@ -49,7 +49,7 @@ class Order
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): Order
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Order
     {
         return Order::fromArray($data);
     }

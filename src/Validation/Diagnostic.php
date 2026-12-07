@@ -6,6 +6,9 @@ namespace MaxBeckers\OpenApiGenerator\Validation;
 
 final readonly class Diagnostic
 {
+    public const ERROR = 'error';
+    public const WARNING = 'warning';
+
     /** @param array{source: string, pointer: string, line: ?int, column: ?int}|null $origin */
     public function __construct(
         public string $code,

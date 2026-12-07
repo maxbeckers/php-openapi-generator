@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Scalar and array union
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Request:
+      type: object
+      required: [input]
+      properties:
+        input:
+          $ref: '#/components/schemas/Input'
+    Input:
+      oneOf:
+        - type: string
+        - type: array
+          items:
+            $ref: '#/components/schemas/Item'
+    Item:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        options:
+          type: object
+          additionalProperties:
+            type: string
+    AmbiguousInput:
+      oneOf:
+        - type: string
+        - type: array
+          items:
+            oneOf:
+              - type: object
+                properties:
+                  first:
+                    type: string
+              - type: object
+                properties:
+                  second:
+                    type: string

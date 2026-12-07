@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 use MaxBeckers\OpenApiGenerator\Spec\Response;
@@ -129,10 +130,10 @@ final class ResponseRepresentationRules
 
         foreach ($response->content as $media) {
             $ref = $media->schema?->ref;
-            if ($ref === null || !str_starts_with($ref, '#/components/schemas/')) {
+            if ($ref === null || !SchemaReference::isComponentSchema($ref)) {
                 return false;
             }
-            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($ref, strlen('#/components/schemas/'))));
+            $name = SchemaReference::componentName($ref);
             $schema = $components->schemas[$name] ?? null;
             if ($schema === null || $schema->ref !== null || $schema->enum !== null
                 || ($schema->type !== 'object' && $schema->properties === [])
@@ -154,7 +155,7 @@ final class ResponseRepresentationRules
             if ($reference === null || !$this->isPlainModelReference($reference, $components)) {
                 return false;
             }
-            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($reference->ref, strlen('#/components/schemas/'))));
+            $name = SchemaReference::componentName($reference->ref);
             $model = $components->schemas[$name];
             if ($model->nullable || in_array('null', $model->types, true)
                 || $model->oneOf !== [] || $model->anyOf !== []
@@ -183,7 +184,7 @@ final class ResponseRepresentationRules
         ) {
             return false;
         }
-        $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($reference->ref, strlen('#/components/schemas/'))));
+        $name = SchemaReference::componentName($reference->ref);
         $model = $components->schemas[$name];
 
         return !$model->nullable && !in_array('null', $model->types, true)
@@ -259,13 +260,27 @@ final class ResponseRepresentationRules
             && ($openJsonObjects === 0 || ($openJsonObjects === 1 && $modelRepresentations === 1 && $rawStrings === 0));
     }
 
-    public function supportsServerSuccessAlternatives(Operation $operation, string $status, Components $components): bool
-    {
+    public function supportsServerSuccessAlternatives(
+        Operation $operation,
+        string $status,
+        Components $components,
+        bool $allowServerSentEventAlternative = false,
+    ): bool {
         if (in_array($status, ['204', '205'], true)
             || preg_match('/^2[0-9]{2}$/', $status) !== 1
             || !isset($operation->responses[$status])
         ) {
             return false;
+        }
+        if ($allowServerSentEventAlternative
+            && $this->supportsServerSentEventJsonAlternative($operation, $status, $components)
+        ) {
+            return true;
+        }
+        if ($allowServerSentEventAlternative
+            && $this->supportsServerSentEventBinaryAlternatives($operation, $status)
+        ) {
+            return true;
         }
         if ($operation->responses[$status]->content !== []
             && $this->supportsStatusSpecificModelStringSuccess($operation, $components)
@@ -314,7 +329,7 @@ final class ResponseRepresentationRules
             )) {
                 return false;
             }
-            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($reference->ref, strlen('#/components/schemas/'))));
+            $name = SchemaReference::componentName($reference->ref);
             $model = $components->schemas[$name];
             if ($model->nullable || in_array('null', $model->types, true)) {
                 return false;
@@ -322,6 +337,158 @@ final class ResponseRepresentationRules
         }
 
         return true;
+    }
+
+    private function supportsServerSentEventBinaryAlternatives(Operation $operation, string $status): bool
+    {
+        if (preg_match('/^2[0-9]{2}$/', $status) !== 1
+            || !$this->hasSingleBodySuccess($operation, $status)
+        ) {
+            return false;
+        }
+
+        $response = $operation->responses[$status] ?? null;
+        if ($response === null || count($response->content) < 2) {
+            return false;
+        }
+
+        $streamCount = 0;
+        $binaryCount = 0;
+        $seen = [];
+        foreach ($response->content as $mediaType => $media) {
+            $normalized = $this->normalize($mediaType);
+            if (str_contains($normalized, '*') || isset($seen[$normalized]) || $media->schema === null) {
+                return false;
+            }
+            $seen[$normalized] = true;
+
+            if ($normalized === 'text/event-stream') {
+                ++$streamCount;
+                continue;
+            }
+
+            if ($this->kind($mediaType) !== 'binary' || !$this->isPlainString($media->schema, false)) {
+                return false;
+            }
+            ++$binaryCount;
+        }
+
+        return $streamCount === 1 && $binaryCount > 0;
+    }
+
+    public function supportsServerSentEventJsonAlternative(
+        Operation $operation,
+        string $status,
+        Components $components,
+    ): bool {
+        if (preg_match('/^2[0-9]{2}$/', $status) !== 1
+            || !$this->hasSingleBodySuccess($operation, $status)
+        ) {
+            return false;
+        }
+
+        $response = $operation->responses[$status] ?? null;
+        if ($response === null || count($response->content) !== 2) {
+            return false;
+        }
+
+        $streamCount = 0;
+        $jsonResponse = new Response();
+        foreach ($response->content as $mediaType => $media) {
+            if ($this->normalize($mediaType) === 'text/event-stream') {
+                if ($media->schema === null) {
+                    return false;
+                }
+                ++$streamCount;
+                continue;
+            }
+            if ($this->kind($mediaType) !== 'json' || $media->schema === null) {
+                return false;
+            }
+            $jsonResponse->content[$mediaType] = $media;
+        }
+
+        return $streamCount === 1
+            && count($jsonResponse->content) === 1
+            && $this->supportsSingleServerJsonObjectModel($jsonResponse, $components);
+    }
+
+    private function supportsSingleServerJsonObjectModel(Response $response, Components $components): bool
+    {
+        if (count($response->content) !== 1) {
+            return false;
+        }
+
+        $type = (string) array_key_first($response->content);
+        $reference = $response->content[$type]->schema;
+        if (str_contains($type, '*') || $this->kind($type) !== 'json'
+            || $reference === null || !$this->isBareComponentReference($reference) || $reference->ref === null
+        ) {
+            return false;
+        }
+
+        $name = SchemaReference::componentName($reference->ref);
+        $schema = $components->schemas[$name] ?? null;
+
+        return $schema !== null && $this->isGeneratedObjectModel($schema, $components, [$name => true]);
+    }
+
+    /**
+     * @param array<string, true> $activeReferences
+     */
+    private function isGeneratedObjectModel(Schema $schema, Components $components, array $activeReferences): bool
+    {
+        if ($schema->nullable || in_array('null', $schema->types, true)
+            || !in_array($schema->types, [[], ['object']], true)
+            || ($schema->type !== null && $schema->type !== 'object')
+            || $schema->enum !== null || $schema->hasConst || $schema->oneOf !== [] || $schema->anyOf !== []
+        ) {
+            return false;
+        }
+
+        if ($schema->ref !== null) {
+            $reference = $schema->ref;
+            if (!$this->isBareComponentReference($schema)) {
+                return false;
+            }
+
+            $name = SchemaReference::componentName($reference);
+            if (isset($activeReferences[$name]) || !isset($components->schemas[$name])) {
+                return false;
+            }
+
+            $activeReferences[$name] = true;
+
+            return $this->isGeneratedObjectModel($components->schemas[$name], $components, $activeReferences);
+        }
+
+        if ($schema->allOf !== []) {
+            foreach ($schema->allOf as $member) {
+                if (!$this->isGeneratedObjectModel($member, $components, $activeReferences)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $schema->type === 'object' || $schema->properties !== [];
+    }
+
+    private function isBareComponentReference(Schema $reference): bool
+    {
+        return $reference->ref !== null && SchemaReference::isComponentSchema($reference->ref)
+            && $reference->type === null && $reference->types === [] && $reference->format === null
+            && !$reference->nullable && $reference->enum === null && !$reference->hasConst
+            && $reference->properties === [] && $reference->required === []
+            && $reference->additionalProperties === null && $reference->propertyNames === null
+            && $reference->minProperties === null && $reference->maxProperties === null
+            && $reference->minItems === null && $reference->maxItems === null && $reference->items === null
+            && $reference->minLength === null && $reference->maxLength === null && $reference->pattern === null
+            && $reference->patterns === [] && $reference->minimum === null && $reference->maximum === null
+            && !$reference->exclusiveMinimum && !$reference->exclusiveMaximum && $reference->multipleOf === null
+            && $reference->allOf === [] && $reference->oneOf === [] && $reference->anyOf === []
+            && $reference->not === null && $reference->if === null && $reference->then === null && $reference->else === null;
     }
 
     public function supportsRawSuccessAlternatives(Response $response): bool
@@ -413,8 +580,8 @@ final class ResponseRepresentationRules
             if (!$this->isPlainModelReference($branch, $components)) {
                 return false;
             }
-            $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($branch->ref, strlen('#/components/schemas/'))));
-            if ($branch->ref !== '#/components/schemas/' . $name) {
+            $name = SchemaReference::componentName($branch->ref);
+            if ($branch->ref !== SchemaReference::COMPONENT_SCHEMA_PREFIX . $name) {
                 return false;
             }
             $model = $components->schemas[$name];
@@ -432,7 +599,7 @@ final class ResponseRepresentationRules
     public function isArrayObjectUnion(Schema $schema, Components $components): bool
     {
         if ($schema->ref !== null) {
-            if (!str_starts_with($schema->ref, '#/components/schemas/')
+            if (!SchemaReference::isComponentSchema($schema->ref)
                 || $schema->type !== null || $schema->types !== [] || $schema->nullable
                 || $schema->properties !== [] || $schema->required !== []
                 || $schema->items !== null || $schema->allOf !== []
@@ -441,11 +608,7 @@ final class ResponseRepresentationRules
                 return false;
             }
 
-            $name = str_replace(
-                ['~1', '~0'],
-                ['/', '~'],
-                rawurldecode(substr($schema->ref, strlen('#/components/schemas/'))),
-            );
+            $name = SchemaReference::componentName($schema->ref);
             $schema = $components->schemas[$name] ?? null;
             if ($schema === null) {
                 return false;
@@ -479,11 +642,7 @@ final class ResponseRepresentationRules
                 return false;
             }
 
-            $name = str_replace(
-                ['~1', '~0'],
-                ['/', '~'],
-                rawurldecode(substr($branch->ref, strlen('#/components/schemas/'))),
-            );
+            $name = SchemaReference::componentName($branch->ref);
             $target = $components->schemas[$name] ?? null;
             if ($target === null) {
                 return false;
@@ -511,7 +670,7 @@ final class ResponseRepresentationRules
 
     private function isPlainComponentReference(Schema $schema): bool
     {
-        return $schema->ref !== null && str_starts_with($schema->ref, '#/components/schemas/')
+        return $schema->ref !== null && SchemaReference::isComponentSchema($schema->ref)
             && $schema->type === null && $schema->types === [] && !$schema->nullable
             && $schema->format === null && $schema->enum === null && !$schema->hasConst
             && $schema->properties === [] && $schema->required === []
@@ -531,15 +690,11 @@ final class ResponseRepresentationRules
         if ($schema->type === 'object' || $schema->properties !== []) {
             return true;
         }
-        if ($schema->ref === null || !str_starts_with($schema->ref, '#/components/schemas/')) {
+        if ($schema->ref === null || !SchemaReference::isComponentSchema($schema->ref)) {
             return false;
         }
 
-        $name = str_replace(
-            ['~1', '~0'],
-            ['/', '~'],
-            rawurldecode(substr($schema->ref, strlen('#/components/schemas/'))),
-        );
+        $name = SchemaReference::componentName($schema->ref);
         $target = $components->schemas[$name] ?? null;
 
         return $target !== null && ($target->type === 'object' || $target->properties !== []);
@@ -548,7 +703,7 @@ final class ResponseRepresentationRules
     private function isPlainObjectUnionReference(Schema $reference, Components $components): bool
     {
         $ref = $reference->ref;
-        if ($ref === null || !str_starts_with($ref, '#/components/schemas/')
+        if ($ref === null || !SchemaReference::isComponentSchema($ref)
             || $reference->type !== null || $reference->types !== [] || $reference->format !== null
             || $reference->nullable || $reference->enum !== null || $reference->hasConst
             || $reference->properties !== [] || $reference->required !== []
@@ -564,7 +719,7 @@ final class ResponseRepresentationRules
             return false;
         }
 
-        $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($ref, strlen('#/components/schemas/'))));
+        $name = SchemaReference::componentName($ref);
         $schema = $components->schemas[$name] ?? null;
         if ($schema === null || $schema->discriminator !== null || $schema->allOf !== []
             || $schema->properties !== [] || !in_array($schema->type, [null, 'object'], true)
@@ -588,23 +743,11 @@ final class ResponseRepresentationRules
     private function isPlainModelReference(Schema $reference, Components $components): bool
     {
         $ref = $reference->ref;
-        if ($ref === null || !str_starts_with($ref, '#/components/schemas/')
-            || $reference->type !== null || $reference->types !== [] || $reference->format !== null
-            || $reference->nullable || $reference->enum !== null || $reference->hasConst
-            || $reference->properties !== [] || $reference->required !== []
-            || $reference->additionalProperties !== null || $reference->propertyNames !== null
-            || $reference->minProperties !== null || $reference->maxProperties !== null
-            || $reference->minItems !== null || $reference->maxItems !== null || $reference->items !== null
-            || $reference->minLength !== null || $reference->maxLength !== null || $reference->pattern !== null
-            || $reference->patterns !== [] || $reference->minimum !== null || $reference->maximum !== null
-            || $reference->exclusiveMinimum || $reference->exclusiveMaximum || $reference->multipleOf !== null
-            || $reference->allOf !== [] || $reference->oneOf !== [] || $reference->anyOf !== []
-            || $reference->not !== null || $reference->if !== null || $reference->then !== null || $reference->else !== null
-        ) {
+        if (!$this->isBareComponentReference($reference) || $ref === null) {
             return false;
         }
 
-        $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($ref, strlen('#/components/schemas/'))));
+        $name = SchemaReference::componentName($ref);
         $schema = $components->schemas[$name] ?? null;
 
         return $schema !== null && $schema->ref === null && $schema->enum === null
@@ -658,7 +801,7 @@ final class ResponseRepresentationRules
             }
             if ($this->kind($type) === 'json') {
                 $ref = $media->schema->ref;
-                $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode(substr($ref, strlen('#/components/schemas/'))));
+                $name = SchemaReference::componentName($ref);
                 $model = $components->schemas[$name];
                 if ($model->nullable || in_array('null', $model->types, true)) {
                     return false;
@@ -692,6 +835,13 @@ final class ResponseRepresentationRules
         }
 
         return str_starts_with($normalized, 'text/') ? 'text' : 'binary';
+    }
+
+    public function isInferredObjectJson(string $mediaType): bool
+    {
+        $normalized = $this->normalize($mediaType);
+
+        return preg_match('/^application\/vnd\.[a-z0-9!#$&^_.+-]+\.object$/', $normalized) === 1;
     }
 
     public function singleRawErrorContentType(Response $response): ?string

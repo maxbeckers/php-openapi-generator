@@ -56,12 +56,13 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 
 {% endif %}
 {% if hasEncodedRequestBodies %}
+{% set multipartMetadataType = 'array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, repeatedScalarArray?: bool, binaryChoice?: bool, repeatedBinaryChoice?: bool, maxItems?: int, binaryObjectChoice?: bool, json?: bool, jsonScalar?: bool, jsonStringObject?: bool, bracketedObject?: bool}>' %}
     /**
      * Encodes multipart fields as bytes so every HTTP adapter sends identical content.
      *
-     * @param array<array-key, mixed>                                                                                                                             $fields
-     * @param array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, binaryChoice?: bool, json?: bool, jsonScalar?: bool}> $metadata
-     * @param array<array-key, mixed>                                                                                                                             $files
+     * @param {{ ('%-' ~ multipartMetadataType|length ~ 's')|format('array<array-key, mixed>') }} $fields
+     * @param {{ multipartMetadataType }} $metadata
+     * @param {{ ('%-' ~ multipartMetadataType|length ~ 's')|format('array<array-key, mixed>') }} $files
      *
      * @return array{body: string, contentType: string}
      */
@@ -73,10 +74,15 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             ) {
                 throw new \InvalidArgumentException(sprintf('Multipart file metadata refers to an absent or unknown file field "%s".', $name));
             }
+            if (($metadata[$name]['binaryObjectChoice'] ?? false) && !is_string($fields[$name])) {
+                throw new \InvalidArgumentException(sprintf('Multipart file metadata refers to the object alternative for "%s".', $name));
+            }
             $isArray = ($metadata[$name]['array'] ?? false)
                 || (($metadata[$name]['binaryChoice'] ?? false) && is_array($fields[$name]));
+            if (($metadata[$name]['repeatedBinaryChoice'] ?? false) && $fields[$name] === []) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $name));
+            }
             if ($isArray && (!is_array($fields[$name]) || !array_is_list($fields[$name])
-                || (!(($metadata[$name]['binaryChoice'] ?? false)) && $fields[$name] === [])
                 || !is_array($options) || !array_is_list($options) || count($options) !== count($fields[$name]))) {
                 throw new \InvalidArgumentException(sprintf('Multipart file metadata for "%s" must match the file list.', $name));
             }
@@ -102,12 +108,48 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             }
         }
 
+{% if config.assumeBracketedMultipartObjects %}
+        foreach ($metadata as $name => $field) {
+            if (!($field['bracketedObject'] ?? false) || !array_key_exists($name, $fields)) {
+                continue;
+            }
+            $object = $fields[$name];
+            unset($fields[$name]);
+            if ($object === null) {
+                $fields[$name] = null;
+                $metadata[$name]['jsonScalar'] = true;
+                $metadata[$name]['contentType'] = 'application/json';
+                continue;
+            }
+            if (!is_array($object) || $object === [] || array_is_list($object)
+                || array_diff(array_keys($object), ['model', 'reasoning']) !== []
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart object "%s" must have supported non-empty fields.', $name));
+            }
+            if (array_key_exists('model', $object)) {
+                $fields[$name . '[model]'] = $object['model'];
+                $metadata[$name . '[model]'] = ['binary' => false, 'contentType' => null];
+            }
+            if (array_key_exists('reasoning', $object)) {
+                $reasoning = $object['reasoning'];
+                if ($reasoning === null) {
+                    $fields[$name . '[reasoning]'] = null;
+                    $metadata[$name . '[reasoning]'] = ['binary' => false, 'contentType' => 'application/json', 'jsonScalar' => true];
+                } elseif (is_array($reasoning) && array_keys($reasoning) === ['effort']) {
+                    $fields[$name . '[reasoning][effort]'] = $reasoning['effort'];
+                    $metadata[$name . '[reasoning][effort]'] = ['binary' => false, 'contentType' => null];
+                } else {
+                    throw new \InvalidArgumentException(sprintf('Multipart object "%s[reasoning]" must have supported non-empty fields.', $name));
+                }
+            }
+        }
+{% endif %}
         $boundary = '--------------------------' . bin2hex(random_bytes(12));
         $parts = [];
         foreach ($fields as $name => $value) {
             $fieldName = (string) $name;
             $fieldMetadata = $metadata[$fieldName] ?? ['binary' => false, 'contentType' => null];
-            if ($value === null && !($fieldMetadata['jsonScalar'] ?? false)) {
+            if ($value === null && !($fieldMetadata['jsonScalar'] ?? false) && !($fieldMetadata['jsonStringObject'] ?? false)) {
                 continue;
             }
 
@@ -116,21 +158,58 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
             if (($fieldMetadata['binaryChoice'] ?? false) && $isArray && !array_is_list($value)) {
                 throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a list.', $fieldName));
             }
+            if (($fieldMetadata['repeatedBinaryChoice'] ?? false) && $isArray && $value === []) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $fieldName));
+            }
+            if (($fieldMetadata['repeatedBinaryChoice'] ?? false) && $isArray
+                && isset($fieldMetadata['maxItems']) && count($value) > $fieldMetadata['maxItems']
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" contains too many files.', $fieldName));
+            }
             if (($fieldMetadata['array'] ?? false) && (!is_array($value) || !array_is_list($value) || $value === [])) {
                 throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $fieldName));
             }
-            if (($fieldMetadata['scalarArray'] ?? false) && (!is_array($value) || !array_is_list($value) || $value === [])) {
+            if ((($fieldMetadata['scalarArray'] ?? false) || ($fieldMetadata['repeatedScalarArray'] ?? false))
+                && (!is_array($value) || !array_is_list($value) || $value === [])) {
                 throw new \InvalidArgumentException(sprintf('Multipart field "%s" must be a non-empty list.', $fieldName));
             }
             $values = is_array($value) && (!$fieldMetadata['binary'] || ($fieldMetadata['array'] ?? false)
-                || ($fieldMetadata['binaryChoice'] ?? false)) && !($fieldMetadata['json'] ?? false) ? $value : [$value];
+                || ($fieldMetadata['binaryChoice'] ?? false)) && !($fieldMetadata['json'] ?? false)
+                && !($fieldMetadata['jsonStringObject'] ?? false) ? $value : [$value];
             foreach ($values as $index => $item) {
-                $isBinary = $fieldMetadata['binary'];
-                if ($isBinary) {
+                $isObjectAlternative = ($fieldMetadata['binaryObjectChoice'] ?? false) && !is_string($item);
+                $isBinary = $fieldMetadata['binary'] && !$isObjectAlternative;
+                if ($isObjectAlternative) {
+                    if (is_object($item) && method_exists($item, 'toArray')) {
+                        $item = $item->toArray();
+                    } elseif ($item instanceof \stdClass) {
+                        $item = get_object_vars($item);
+                    }
+                    if (!is_array($item) || ($item !== [] && array_is_list($item))) {
+                        throw new \InvalidArgumentException(sprintf('Multipart object field "%s" must be an object.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode((object) $item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
+                } elseif ($isBinary) {
                     if (!is_string($item)) {
                         throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be supplied as a byte string.', $fieldName));
                     }
                     $contents = $item;
+                } elseif ($fieldMetadata['jsonStringObject'] ?? false) {
+                    if (is_array($item) && ($item === [] || !array_is_list($item))) {
+                        $item = (object) $item;
+                    }
+                    if ($item !== null && !is_string($item) && !$item instanceof \stdClass) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be a string, object or null.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode($item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
                 } elseif ($fieldMetadata['jsonScalar'] ?? false) {
                     if ($item !== null && !is_scalar($item)) {
                         throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be a scalar or null.', $fieldName));
@@ -166,7 +245,8 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                     $contents = (string) $item;
                 }
 
-                $partName = $fieldName . ($isArray || ($fieldMetadata['scalarArray'] ?? false) ? '[]' : '');
+                $partName = $fieldName . (($isArray && !($fieldMetadata['repeatedBinaryChoice'] ?? false))
+                    || ($fieldMetadata['scalarArray'] ?? false) ? '[]' : '');
                 $safeName = str_replace(['\\', '"', "\r", "\n"], ['\\\\', '\\"', '', ''], $partName);
                 $part = '--' . $boundary . "\r\n";
                 $part .= 'Content-Disposition: form-data; name="' . $safeName . '"';
@@ -177,7 +257,8 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
                     $part .= '; filename="' . $safeFilename . '"';
                 }
                 $part .= "\r\n";
-                $contentType = ($isBinary ? ($fileOptions['contentType'] ?? null) : null) ?? $fieldMetadata['contentType'] ?? ($isBinary ? 'application/octet-stream' : (($fieldMetadata['json'] ?? false) ? 'application/json' : 'text/plain'));
+                $contentType = ($isBinary ? ($fileOptions['contentType'] ?? null) : null) ?? $fieldMetadata['contentType']
+                    ?? ($isBinary ? 'application/octet-stream' : (($fieldMetadata['json'] ?? false) || $isObjectAlternative ? 'application/json' : 'text/plain'));
                 $part .= 'Content-Type: ' . $contentType . "\r\n\r\n";
                 $parts[] = $part . $contents . "\r\n";
             }
@@ -536,7 +617,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% endif %}
 
 {% if hasResponsePayloads %}
-{% if group.operations|filter(op => op.hasStatusSpecificResponseContentTypes() and op.clientStatusMediaResponses is empty)|length > 0 %}
+{% if group.operations|filter(op => op.hasStatusSpecificResponseContentTypes() and op.clientStatusMediaResponses is empty and op.returnType != 'void')|length > 0 %}
     /**
      * @param array<int|string, list<string>> $contentTypesByStatus
      *
@@ -654,6 +735,14 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     }
 
 {% endif %}
+{% if config.typedResponses and config.httpClient.value in ['guzzle', 'psr18'] and group.operations|filter(op => op.hasClientServerSentEventSuccessResponse())|length > 0 %}
+    /** @phpstan-impure */
+    private static function responseStreamIsAtEof(\Psr\Http\Message\StreamInterface $stream): bool
+    {
+        return $stream->eof();
+    }
+
+{% endif %}
 {% if needsSymfonyValidator %}
     private readonly ValidatorInterface $validator;
 
@@ -702,7 +791,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% endif %}
 {% for op in group.operations %}
 
-{{ operation.renderDocblock(op, '    ', true, config.typedResponses, true) }}{% set signature = operation.renderSignature(op, config.typedResponses, true)|trim("\n\r") %}
+{{ operation.renderDocblock(op, '    ', true, config.typedResponses, true, op.hasClientServerSentEventSuccessResponse()) }}{% set signature = operation.renderSignature(op, config.typedResponses, true)|trim("\n\r") %}
     {{ signature }}
     {
 {% if op.hasMultipartFiles() and not op.requestBodyRequired %}

@@ -48,7 +48,7 @@ class DeprecatedSchema
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): DeprecatedSchema
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): DeprecatedSchema
     {
         return DeprecatedSchema::fromArray($data);
     }

@@ -1,11 +1,52 @@
 {% if config.typedResponses %}
+{% set directStreamStatuses = op.serverSentEventSuccessStatuses()|filter(status => status not in op.serverSentEventMediaSelectionStatuses()) %}
+{% if config.frameworkTarget.value in ['symfony', 'laravel'] and directStreamStatuses is not empty %}
+        if (in_array($result->statusCode, {{ directStreamStatuses|php_export_inline|raw }}, true)) {
+            if (!is_iterable($result->body)) {
+                throw new \UnexpectedValueException('Server-sent event response body must be iterable.');
+            }
+            $headers = $result->headers;
+            $contentType = null;
+            foreach ($headers as $name => $value) {
+                if (!is_string($name)) {
+                    throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid response header name.');
+                }
+                if (strtolower($name) === 'content-type') {
+                    if ($contentType !== null) {
+                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid Content-Type.');
+                    }
+                    $contentType = self::responseContentType($value, '{{ op.operationId }}');
+                    if ($contentType !== 'text/event-stream') {
+                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
+                    }
+                    unset($headers[$name]);
+                    $headers['Content-Type'] = $value;
+                }
+            }
+            $headers['Content-Type'] ??= 'text/event-stream';
+            $events = $result->body;
+
+            return new StreamedResponse(static function () use ($events): void {
+                foreach ($events as $event) {
+                    if (!$event instanceof ServerSentEvent) {
+                        throw new \UnexpectedValueException('Server-sent event response body must contain ServerSentEvent values.');
+                    }
+                    echo ServerSentEventEncoder::encode($event);
+                    if (ob_get_level() > 0) {
+                        ob_flush();
+                    }
+                    flush();
+                }
+            }, $result->statusCode, $headers);
+        }
+{% endif %}
 {% if op.serverBodylessErrorCodes() is not empty %}
         if (in_array($result->statusCode, [{{ op.serverBodylessErrorCodes()|join(', ') }}], true)) {
             if (self::hasResponseBody($result->body)) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
 
-            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}('', $result->statusCode, $result->headers);
+            return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}('', $result->statusCode, $result->headers);
         }
 {% endif %}
 {% if op.serverMediaAlternatives() is not empty %}
@@ -34,7 +75,7 @@
                     throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a non-string raw error body.');
                 }
 
-                return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($result->body, $result->statusCode, $result->headers);
+                return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}($result->body, $result->statusCode, $result->headers);
             }
             if ($mediaType !== $alternative['json'] || !($result->body instanceof $alternative['model'])) {
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible error representation.');
@@ -86,7 +127,7 @@
             }
             $headers['Content-Type'] ??= $rawErrorType;
 
-            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($rawBody, $result->statusCode, $headers);
+            return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}($rawBody, $result->statusCode, $headers);
         }
 {% endif %}
 {% if op.hasEmptyNotModifiedResponse() %}
@@ -95,9 +136,16 @@
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
 
-            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}('', 304, $result->headers);
+            return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}('', 304, $result->headers);
         }
 {% endif %}
+{% if op.documentedSuccessStatusCodes() is empty and not op.hasDefaultSuccessResponse() %}
+        throw new \UnexpectedValueException(sprintf(
+            'Undocumented success status %d returned by operation "%s".',
+            $result->statusCode,
+            '{{ op.operationId }}',
+        ));
+{% else %}
         $allowedStatuses = [{{ op.documentedSuccessStatusCodes()|join(', ') }}];
         if ($result->statusCode < 200 || $result->statusCode >= 300
 {% if not op.hasDefaultSuccessResponse() %}
@@ -116,13 +164,18 @@
                 throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
             }
 
-            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}('', $result->statusCode, $result->headers);
+            return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}('', $result->statusCode, $result->headers);
         }
 {% endif %}
 {% if op.serverSingleJsonSuccessModels is not empty %}
 {% include 'server/single-json-success-models.php.twig' %}
 {% endif %}
-{% if op.returnType != 'void' and not op.returnsNullable %}
+{% if op.unmodeledJsonObjectResponse %}
+        if (!is_object($result->body) && (!is_array($result->body) || $result->body === [] || array_is_list($result->body))) {
+            throw new \UnexpectedValueException('Expected a JSON object response for {{ op.operationId }}.');
+        }
+{% endif %}
+{% if op.returnType != 'void' and (not op.returnsNullable or op.unmodeledJsonObjectResponse) %}
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
         $this->validateNativeResponsePayload($result->body);
 {% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerResponse %}
@@ -130,7 +183,7 @@
 {% elseif config.validationStrategy.name == 'LaravelValidation' and config.validateServerResponse and config.frameworkTarget.value == 'laravel' %}
         $this->validateLaravelResponsePayload($result->body);
 {% endif %}
-{% elseif op.returnType != 'void' %}
+{% elseif op.returnType != 'void' and config.validateServerResponse and (config.validationStrategy.name in ['NativeMethod', 'SymfonyConstraints'] or (config.validationStrategy.name == 'LaravelValidation' and config.frameworkTarget.value == 'laravel')) %}
         if ($result->body !== null) {
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
             $this->validateNativeResponsePayload($result->body);
@@ -148,11 +201,11 @@
         $hasContentType = false;
         foreach ($headers as $name => $value) {
             if (strtolower($name) === 'content-type') {
-                $values = is_array($value) ? $value : [$value];
 {% if '*' in rawSuccessType %}
-                $actualType = count($values) === 1 && isset($values[0]) && is_string($values[0]) ? strtolower(trim(explode(';', $values[0], 2)[0])) : '';
+                $actualType = self::responseContentType($value, '{{ op.operationId }}');
                 if ($hasContentType || preg_match('/^[a-z0-9!#$%&\x27+.^_`|~-]+\/[a-z0-9!#$%&\x27+.^_`|~-]+$/', $actualType) !== 1{% if rawSuccessType|split('/')|first != '*' %} || !str_starts_with($actualType, {{ (rawSuccessType|split('/')|first|lower ~ '/')|php_export|raw }}){% endif %}) {
 {% else %}
+                $values = is_array($value) ? $value : [$value];
                 if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== {{ rawSuccessType|split(';')|first|trim|lower|php_export|raw }}) {
 {% endif %}
                     throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
@@ -170,7 +223,7 @@
         $headers['Content-Type'] ??= {{ rawSuccessType|php_export|raw }};
 {% endif %}
 
-        return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($rawBody, $result->statusCode, $headers);
+        return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}($rawBody, $result->statusCode, $headers);
 {% else %}
 {% if op.serverJsonSuccessContentTypes() is not empty %}
 {% include 'server/json-response-headers.php.twig' %}
@@ -197,6 +250,7 @@
 
         return new {{ jsonResponse }}($normalize($result->body), $result->statusCode, {% if op.serverJsonSuccessContentTypes() is not empty %}$headers{% else %}$result->headers{% endif %});
 {% endif %}
+{% endif %}
 {% else %}
 {% if op.returnType == 'void' %}
 
@@ -205,7 +259,7 @@
 {% if op.returnsNullable %}
         if ($result === null) {
 {% if op.serverRawSuccessContentType(config.typedResponses) is not null %}
-            return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}('', {{ op.emptySuccessCodes()[0] ?? op.primarySuccessCode() }});
+            return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}('', {{ op.emptySuccessCodes()[0] ?? op.primarySuccessCode() }});
 {% else %}
             return new {{ jsonResponse }}(null, {{ op.emptySuccessCodes()[0] ?? op.primarySuccessCode() }});
 {% endif %}
@@ -223,7 +277,7 @@
 {% endif %}
 {% if op.serverRawSuccessContentType(config.typedResponses) is not null %}
 
-        return new {{ config.frameworkTarget.value == 'symfony' ? 'Response' : '\\Illuminate\\Http\\Response' }}($result, {{ op.primarySuccessCode() }}, ['Content-Type' => {{ op.serverRawSuccessContentType(config.typedResponses)|php_export|raw }}]);
+        return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}($result, {{ op.primarySuccessCode() }}, ['Content-Type' => {{ op.serverRawSuccessContentType(config.typedResponses)|php_export|raw }}]);
 {% elseif op.returnsArray and '\\' not in op.returnType %}
 
         return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
@@ -232,6 +286,11 @@
         return new {{ jsonResponse }}(array_map(self::serializeResponseItem(...), $result), {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% elseif op.returnType == 'mixed' %}
 
+{% if op.unmodeledJsonObjectResponse %}
+        if (!is_object($result) && (!is_array($result) || $result === [] || array_is_list($result))) {
+            throw new \UnexpectedValueException('Expected a JSON object response for {{ op.operationId }}.');
+        }
+{% endif %}
         return new {{ jsonResponse }}(is_object($result) && method_exists($result, 'toResponseJsonValue') ? $result->toResponseJsonValue() : (is_object($result) && method_exists($result, 'toResponseArray') ? $result->toResponseArray() : $result), {{ op.primarySuccessCode() }}{% if op.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.primarySuccessCode() }}){% endif %});
 {% elseif op.returnsEnum %}
 

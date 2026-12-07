@@ -4,52 +4,45 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
-use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 
 final class NullableObjectIntersectionCompatibility
 {
     /**
      * @param array<string, mixed> $document
-     * @return list<string> JSON pointers to reinterpreted properties
      */
-    public function normalize(array &$document): array
+    public function normalize(array &$document): void
     {
         $schemas = $document['components']['schemas'] ?? [];
         if (!is_array($schemas)) {
-            return [];
+            return;
         }
-        $pointers = [];
-        foreach ($document['components']['schemas'] as $name => &$schema) {
+        foreach ($document['components']['schemas'] as &$schema) {
             if (is_array($schema)) {
-                $this->visit($schema, Diagnostic::append('/components/schemas', (string) $name), $schemas, $pointers);
+                $this->visit($schema, $schemas);
             }
         }
         unset($schema);
-
-        return $pointers;
     }
 
     /**
      * @param array<string, mixed> $schema
      * @param array<string, mixed> $components
-     * @param list<string> $pointers
      */
-    private function visit(array &$schema, string $pointer, array $components, array &$pointers): void
+    private function visit(array &$schema, array $components): void
     {
         if (isset($schema['properties']) && is_array($schema['properties'])) {
-            foreach ($schema['properties'] as $name => &$property) {
+            foreach ($schema['properties'] as &$property) {
                 if (!is_array($property)) {
                     continue;
                 }
-                $propertyPointer = Diagnostic::append($pointer . '/properties', (string) $name);
                 if ($this->matches($property, $components)) {
                     $reference = $property['allOf'][0];
                     unset($property['type'], $property['allOf']);
                     $property['anyOf'] = [$reference, ['type' => 'null']];
-                    $pointers[] = $propertyPointer;
                 }
-                $this->visit($property, $propertyPointer, $components, $pointers);
+                $this->visit($property, $components);
             }
             unset($property);
         }
@@ -57,16 +50,16 @@ final class NullableObjectIntersectionCompatibility
             if (!isset($schema[$keyword]) || !is_array($schema[$keyword])) {
                 continue;
             }
-            foreach ($schema[$keyword] as $index => &$member) {
+            foreach ($schema[$keyword] as &$member) {
                 if (is_array($member)) {
-                    $this->visit($member, Diagnostic::append($pointer . '/' . $keyword, (string) $index), $components, $pointers);
+                    $this->visit($member, $components);
                 }
             }
             unset($member);
         }
         foreach (['items', 'additionalProperties', 'not', 'if', 'then', 'else'] as $keyword) {
             if (isset($schema[$keyword]) && is_array($schema[$keyword])) {
-                $this->visit($schema[$keyword], $pointer . '/' . $keyword, $components, $pointers);
+                $this->visit($schema[$keyword], $components);
             }
         }
     }
@@ -92,16 +85,14 @@ final class NullableObjectIntersectionCompatibility
             }
         }
         $ref = $property['allOf'][0]['$ref'];
-        $prefix = '#/components/schemas/';
-        if (!is_string($ref) || !str_starts_with($ref, $prefix)) {
+        if (!is_string($ref) || !SchemaReference::isComponentSchema($ref)) {
             return false;
         }
-        $token = substr($ref, strlen($prefix));
+        $token = substr($ref, strlen(SchemaReference::COMPONENT_SCHEMA_PREFIX));
         if (str_contains($token, '/') || preg_match('/~(?![01])/', $token) === 1) {
             return false;
         }
-        $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode($token));
-        $target = $components[$name] ?? null;
+        $target = $components[SchemaReference::componentName($ref)] ?? null;
 
         return is_array($target) && ($target['type'] ?? null) === 'object'
             && !isset($target['$ref']) && !isset($target['oneOf']) && !isset($target['anyOf'])

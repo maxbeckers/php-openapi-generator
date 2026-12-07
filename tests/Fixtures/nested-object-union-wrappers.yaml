@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info:
+  title: Nested object union wrappers
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Outer:
+      oneOf:
+        - $ref: '#/components/schemas/Inner'
+        - $ref: '#/components/schemas/Third'
+    Inner:
+      oneOf:
+        - $ref: '#/components/schemas/First'
+        - $ref: '#/components/schemas/Second'
+    Another:
+      anyOf:
+        - $ref: '#/components/schemas/First'
+        - $ref: '#/components/schemas/Second'
+    First:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          const: first
+    Second:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          const: second
+    Third:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          const: third
+    Strategy:
+      discriminator:
+        propertyName: kind
+        mapping:
+          auto: '#/components/schemas/Auto'
+          manual: '#/components/schemas/Manual'
+      oneOf:
+        - $ref: '#/components/schemas/Auto'
+        - $ref: '#/components/schemas/Manual'
+    RequestStrategy:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/Auto'
+        - $ref: '#/components/schemas/Manual'
+    Auto:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          const: auto
+    Manual:
+      type: object
+      required: [kind, size]
+      properties:
+        kind:
+          const: manual
+        size:
+          type: integer
+          minimum: 1

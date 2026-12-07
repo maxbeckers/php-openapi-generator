@@ -1,0 +1,9 @@
+    private static function responseContentType(mixed $value, string $operationId): string
+    {
+        $values = is_array($value) ? $value : [$value];
+        if (!array_is_list($values) || count($values) !== 1 || !is_string($values[0])) {
+            throw new \UnexpectedValueException(sprintf('Operation %s returned an invalid Content-Type.', $operationId));
+        }
+
+        return strtolower(trim(explode(';', $values[0], 2)[0]));
+    }

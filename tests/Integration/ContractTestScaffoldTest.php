@@ -11,6 +11,7 @@ use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\IncompleteTestError;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
 final class ContractTestScaffoldTest extends TestCase
 {
@@ -91,8 +92,8 @@ final class ContractTestScaffoldTest extends TestCase
         $modelClass = $modelNamespace . '\\Widget';
         $validModel = $modelClass::fromArray(['id' => 'AB', 'name' => 'Valid']);
         $invalidModel = $modelClass::fromArray(['id' => 'A', 'name' => 'Valid']);
-        $validAssertion = new \ReflectionMethod($testClass, 'assertNativeModelIsValid');
-        $invalidAssertion = new \ReflectionMethod($testClass, 'assertNativeModelIsInvalid');
+        $validAssertion = new ReflectionMethod($testClass, 'assertNativeModelIsValid');
+        $invalidAssertion = new ReflectionMethod($testClass, 'assertNativeModelIsInvalid');
         $validAssertion->invoke($test, $validModel);
         $invalidAssertion->invoke($test, $invalidModel, ['id must have length >= 2.']);
 
@@ -118,7 +119,7 @@ final class ContractTestScaffoldTest extends TestCase
         $unsupportedClass = $unsupported->contractTestNamespace . '\\WidgetsApiContractTest';
         $unsupportedTest = new $unsupportedClass($method);
         try {
-            (new \ReflectionMethod($unsupportedClass, 'assertNativeModelIsValid'))->invoke($unsupportedTest, $validModel);
+            (new ReflectionMethod($unsupportedClass, 'assertNativeModelIsValid'))->invoke($unsupportedTest, $validModel);
             self::fail('Unsupported validation strategies must not report a passing schema check.');
         } catch (IncompleteTestError) {
             self::assertTrue(true);

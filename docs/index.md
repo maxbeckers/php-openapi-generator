@@ -1,6 +1,6 @@
 # php-openapi-generator Docs
 
-Use these guides to integrate `maxbeckers/php-openapi-generator` into your own project and generate production-ready PHP code from OpenAPI specs.
+Generate PHP models, server contracts and clients from OpenAPI specifications.
 
 ## Start Here
 
@@ -15,6 +15,7 @@ Use these guides to integrate `maxbeckers/php-openapi-generator` into your own p
 - [Plain PHP (`FrameworkTarget::None`)](./framework-targets/plain-php.md)
 - [Symfony Target](./framework-targets/symfony.md)
 - [Laravel Target](./framework-targets/laravel.md)
+- [PSR-15 Target](./framework-targets/psr15.md)
 
 ## Client Generation
 

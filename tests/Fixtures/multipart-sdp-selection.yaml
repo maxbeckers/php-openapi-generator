@@ -17,6 +17,7 @@ paths:
               sdp: {contentType: application/sdp}
               session: {contentType: application/json}
               composed: {contentType: application/json}
+              complex: {contentType: application/json}
               open: {contentType: application/json}
           application/sdp:
             schema:
@@ -41,6 +42,7 @@ paths:
               sdp: {contentType: application/sdp}
               session: {contentType: application/json}
               composed: {contentType: application/json}
+              complex: {contentType: application/json}
               open: {contentType: application/json}
       responses:
         '204':
@@ -82,6 +84,10 @@ components:
           description: A composed JSON object part.
           allOf:
             - $ref: '#/components/schemas/ComposedSession'
+        complex:
+          title: Complex session configuration
+          allOf:
+            - $ref: '#/components/schemas/ComplexSession'
         open:
           allOf:
             - $ref: '#/components/schemas/OpenSession'
@@ -101,6 +107,18 @@ components:
         model:
           type: string
           minLength: 2
+    ComplexSession:
+      type: object
+      additionalProperties: false
+      required: [nested]
+      properties:
+        nested:
+          type: object
+          additionalProperties: false
+          required: [model]
+          properties:
+            model:
+              type: string
     OpenSession:
       type: object
       required: [model]

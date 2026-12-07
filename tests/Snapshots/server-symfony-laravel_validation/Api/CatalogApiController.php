@@ -33,13 +33,36 @@ abstract class CatalogApiController implements CatalogApiInterface
         return $item;
     }
 
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
+
     #[Route('/catalog/items', methods: ['GET'])]
     public function listCatalogItemsAction(Request $request): JsonResponse
     {
         $result = $this->listCatalogItems(
         );
+        $jsonContentTypes = [200 => 'application/json'];
 
-        return new JsonResponse(array_map(self::serializeResponseItem(...), $result), 200);
+        return new JsonResponse(array_map(self::serializeResponseItem(...), $result), 200, self::jsonContentTypeHeaders($jsonContentTypes, 200));
     }
 
     /**

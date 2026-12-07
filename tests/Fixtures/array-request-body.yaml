@@ -9,6 +9,18 @@ paths:
       tags: [Records]
       requestBody:
         content:
+          application/json:
+            schema:
+              type: array
+      responses:
+        '204':
+          description: Created
+  /no-schema:
+    post:
+      operationId: createWithoutSchema
+      tags: [Records]
+      requestBody:
+        content:
           application/json: {}
       responses:
         '204':

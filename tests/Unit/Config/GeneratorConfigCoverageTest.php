@@ -6,6 +6,11 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Unit\Config;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use ReflectionClass;
+use ReflectionProperty;
 
 final class GeneratorConfigCoverageTest extends TestCase
 {
@@ -29,7 +34,7 @@ final class GeneratorConfigCoverageTest extends TestCase
         }
 
         $unused = [];
-        foreach ((new \ReflectionClass(GeneratorConfig::class))->getProperties(\ReflectionProperty::IS_PUBLIC) as $property) {
+        foreach ((new ReflectionClass(GeneratorConfig::class))->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
             $name = preg_quote($property->getName(), '/');
             if (preg_match('/(?:->|config\.)' . $name . '\b/', $production) !== 1) {
                 $unused[] = $property->getName();
@@ -47,8 +52,8 @@ final class GeneratorConfigCoverageTest extends TestCase
     private function filesUnder(string $directory, string $extension): array
     {
         $files = [];
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
         );
         foreach ($iterator as $file) {
             if ($file->isFile() && $file->getExtension() === $extension) {

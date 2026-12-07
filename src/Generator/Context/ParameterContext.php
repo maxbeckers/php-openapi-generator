@@ -33,28 +33,27 @@ readonly class ParameterContext
      * @param bool $multiSegment Whether the path value consists of slash-separated segments
      */
     public function __construct(
-        public string  $name,
-        public string  $wireName,
-        public string  $phpType,
-        public bool    $required,
-        public string  $in,
+        public string $name,
+        public string $wireName,
+        public string $phpType,
+        public bool $required,
+        public string $in,
         public ?string $description,
-        public string  $style = 'form',
-        public bool    $explode = true,
+        public string $style = 'form',
+        public bool $explode = true,
         public ?string $docType = null,
         public ?string $format = null,
-        public string  $valueType = 'string',
-        public bool    $deprecated = false,
-        public bool    $isObject = false,
-        public bool    $allowReserved = false,
-        public array   $objectFieldTypes = [],
-        public bool    $isBooleanEnum = false,
-        public ?array  $queryMapBounds = null,
-        public bool    $nullableDeepObject = false,
+        public string $valueType = 'string',
+        public bool $deprecated = false,
+        public bool $isObject = false,
+        public bool $allowReserved = false,
+        public array $objectFieldTypes = [],
+        public bool $isBooleanEnum = false,
+        public ?array $queryMapBounds = null,
+        public bool $nullableDeepObject = false,
         public ?string $unsetValueType = null,
-        public bool    $multiSegment = false,
-    )
-    {
+        public bool $multiSegment = false,
+    ) {
     }
 
     /**
@@ -74,7 +73,7 @@ readonly class ParameterContext
             }
             $parts = explode('\\', $member);
 
-            return (string)end($parts);
+            return (string) end($parts);
         }, explode('|', $type));
         $signature = implode('|', array_values(array_unique($types)));
 

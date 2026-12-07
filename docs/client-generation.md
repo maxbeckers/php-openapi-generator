@@ -2,8 +2,6 @@
 
 Use `GenerationTarget::Client` to generate typed API client classes from `paths` plus DTO models from `components/schemas`.
 
-This keeps API client generation in a PHP-native workflow: no npm-based generators required.
-
 ## What Gets Generated
 
 For each API group, the generator creates:
@@ -61,7 +59,7 @@ Generated client methods usually follow this flow:
 
 Shared behavior:
 
-- GitHub-style `x-multi-segment: true` string path parameters preserve `/`
+- `x-multi-segment: true` string path parameters preserve `/`
   separators while encoding each segment. Empty and `.` or `..` segments are
   rejected to avoid ambiguous or normalized paths. The parameter must be
   followed only by literal path segments. The extension does not alter query
@@ -115,8 +113,33 @@ Shared behavior:
   and sentinel presence are enabled. They encode explicit null as JSON `null`;
   both OpenAPI 3.0 `nullable: true` and 3.1 nullable type arrays are supported.
   a string containing `null` remains distinct. Required parts cannot be omitted.
-  Numeric `minimum` and `maximum`, and string `minLength` and `maxLength`,
-  are supported when request validation is
+  When an API omits part encoding metadata but is known to accept JSON parts,
+  `assumeJsonMultipartNullableScalars = true` opts into the same representation
+  for supported nullable scalars. Both null and non-null values are JSON encoded;
+  explicitly declared part encodings are not overridden. Use this only when
+  the receiving API accepts this convention.
+  `assumeJsonMultipartNullableUnions = true` separately opts into JSON parts
+  for supported nullable string-enum-or-object unions, including non-null
+  strings. It requires sentinel presence and native request validation; server
+  parsing is supported for Symfony and Laravel. Both peers must support this
+  convention.
+  Supported nullable scalar references and nullable unions with a referenced
+  string enum use the same encoding. Referenced enums require
+  `enumUnknownDefault = EnumUnknownDefault::Throw` to prevent unknown values
+  from being silently converted to null. Inline nullable string-enum unions
+  are supported as well.
+  `assumeBracketedMultipartObjects = true` enables a narrow Symfony/Laravel
+  representation for nullable SVG-shaped objects with optional `model` and
+  nullable `reasoning.effort`: text parts use `svg[model]` and
+  `svg[reasoning][effort]`, while explicit null objects use a JSON `null`
+  part at `svg` or `svg[reasoning]`. Omitted fields are not sent; empty
+  objects and unknown nested fields are rejected, even for open schemas.
+  It requires `symfonyRawMultipart`, sentinel presence, native request
+  validation, strict enum handling, and DTO array hydration/serialization.
+  Explicit part encodings are not overridden. Both peers must support this
+  convention.
+  Numeric `minimum` and `maximum`, string `minLength` and `maxLength`, and
+  string enums including null are supported when request validation is
   enabled; other constraints on these nullable scalar parts are not supported.
   Other nullable multipart fields remain unsupported. Methods with file parts
   accept an optional final `$multipartFiles` argument keyed by wire field
@@ -137,8 +160,12 @@ Shared behavior:
   opt in to `x-php-multipart-array: bracketed`, with a PHP-safe field name and
   `minItems` of at least one. This emits repeated `field[]` parts and rejects
   empty lists; use it only if the peer expects bracketed field names. Generated
-  servers reject scalar arrays without this opt-in because PHP's form parser
-  cannot preserve repeated unbracketed fields.
+  Clients can set `symfonyRawMultipart = true` and sentinel presence to use
+  repeated unbracketed fields. Symfony and Laravel servers also support this
+  option with raw request parsing and `enable_post_data_reading=0`; other
+  servers reject unbracketed scalar arrays because their parser may collapse
+  them. Empty lists are rejected because they cannot be distinguished from
+  omission.
 - multipart encoding uses in-memory byte strings and a generated boundary, so
   the generated client does not take ownership of caller streams or resources
 - `application/json` and media types with the `+json` structured suffix are
@@ -178,7 +205,8 @@ Shared behavior:
   Mixed text and binary representations require a response `Content-Type`.
 - if a response omits `Content-Type`, decoding uses that status's declared
   encoding when unambiguous; alternatives requiring representation selection
-  require the header
+  require the header. Multiple Content-Type values are rejected for supported
+  media alternatives and wildcard binary responses.
 - multiple request media types use an explicit content-type argument when
   their schemas and encodings are compatible. In particular, matching
   `application/json` and `multipart/form-data` representations of the same
@@ -186,13 +214,21 @@ Shared behavior:
   Distinct referenced models are also supported when the JSON model is a
   closed scalar object and the multipart model is closed, otherwise supported,
   and has no read-only fields. Pass the DTO matching the selected media type.
+  All client adapters support certain open JSON/multipart models with repeated
+  single-or-list file uploads and nested JSON image references that require
+  exactly one of two properties, including supported nullable scalar and
+  referenced-object JSON fields. This requires `symfonyRawMultipart`,
+  sentinel presence, native request validation, and strict unknown-enum handling.
   A required request can also select between an unconstrained
   `application/sdp` string and a supported referenced multipart object;
   pass the string or DTO matching the selected media type. Empty SDP strings
   are preserved. Multipart file metadata is invalid for non-multipart requests. Unsupported
   combinations and encoding options are rejected by preflight.
 - other nested multipart objects and non-`form` multipart styles are not currently generated
-- array responses are mapped item by item
+- array responses are mapped item by item; hydrated union wrappers preserve
+  nested JSON object and array shapes
+- JSON request content without a schema accepts a `mixed` body. For an optional
+  body, passing `null` omits it; it cannot represent an explicit JSON null.
 - `204`/no-content operations return `void`; if an operation mixes no-content
   and JSON success responses, the method returns `null` for the no-content status
 - multiple 2xx responses with different models return a union type hydrated by
@@ -203,9 +239,17 @@ Shared behavior:
   HTTP status code (see [Typed Error Responses](#typed-error-responses))
 - invalid JSON, missing ambiguous `Content-Type` headers and unexpected JSON
   shapes throw an `UnexpectedValueException` identifying the operation
-- server-sent events remain unsupported until a dedicated incremental API
-  defines cancellation, failure and resource-lifetime behavior. Server targets
-  support the response cases described in the server quickstart.
+- with typed responses, all client adapters expose declared successful
+  `text/event-stream` responses as a single-use `ServerSentEventStream`.
+  Iterate it for framed events, call `cancel()` to stop, and use
+  `decodeDataAs()` to hydrate a JSON object event into a generated model.
+  Union wrappers retain the original object and array shapes. Incomplete
+  events at end-of-stream are discarded; transport errors are surfaced. A
+  streaming status requires one declared `Content-Type`; duplicate, missing or
+  undeclared types are rejected before consuming the body. Guzzle enables its
+  response streaming option for these operations. PSR-18 has no streaming
+  request option, so incremental delivery depends on the selected client's
+  PSR-7 response body implementation.
 - `format: date` / `format: date-time` parameters are typed
   `\DateTimeInterface` and sent as `Y-m-d` / RFC 3339
 
@@ -246,6 +290,10 @@ standard reason phrase). The exception exposes `statusCode`, `operationId`,
 model; otherwise it is the decoded JSON value, raw text/binary body, or `null`
 for an empty body or invalid JSON. When Content-Type is absent, the client
 attempts JSON decoding; `responseBody` always preserves the original bytes.
+JSON arrays remain decoded arrays rather than being hydrated as object models;
+hydrated union wrappers preserve nested object and array shapes.
+If multiple Content-Type header values are received, `payload` is null and the
+original headers and response body remain available on the exception.
 
 For exact 4xx and 5xx statuses, clients also support one JSON and one
 unconstrained text or binary representation with different schemas. Two

@@ -17,6 +17,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Closure;
+use DateTime;
+use InvalidArgumentException;
 
 final class SpecEdgeCaseCoverageTest extends TestCase
 {
@@ -24,7 +27,7 @@ final class SpecEdgeCaseCoverageTest extends TestCase
 
     private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
-    /** @var list<\Closure(string): void> */
+    /** @var list<Closure(string): void> */
     private array $autoloaders = [];
 
     protected function setUp(): void
@@ -253,7 +256,7 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         $config->interfaceSuffix = 'Contract';
         $config->generatePhpDoc = false;
         $config->sortPropertiesByRequired = false;
-        $config->dateClass = \DateTime::class;
+        $config->dateClass = DateTime::class;
         $output = $this->generateCode($config, self::FIXTURES_DIR, false);
         $this->assertAllGeneratedFilesLint($output);
 
@@ -264,9 +267,14 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         self::assertStringContainsString('\\DateTime $createdAt', $record);
         self::assertStringNotContainsString('Optional note', $record);
         $sortCheck = (string) file_get_contents($output . '/Model/EdgeSortCheck.php');
+        $toArrayStart = strpos($sortCheck, 'public function toArray(): array');
+        $toRequestArrayStart = strpos($sortCheck, 'public function toRequestArray(): array', $toArrayStart);
+        self::assertNotFalse($toArrayStart);
+        self::assertNotFalse($toRequestArrayStart);
+        $toArray = substr($sortCheck, $toArrayStart, $toRequestArrayStart - $toArrayStart);
         self::assertLessThan(
-            strpos($sortCheck, '$requiredSecond'),
-            strpos($sortCheck, '$optionalFirst'),
+            strpos($toArray, '$data[\'requiredSecond\']'),
+            strpos($toArray, '$data[\'optionalFirst\']'),
             'sortPropertiesByRequired=false should preserve schema property order.',
         );
     }
@@ -471,7 +479,7 @@ final class SpecEdgeCaseCoverageTest extends TestCase
     {
         $config = $this->makeConfig('operation-name-collisions.yaml');
 
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('both normalize to PHP method "getRecord"');
         $this->generateCode($config, self::FIXTURES_DIR, false);
     }

@@ -1,0 +1,64 @@
+openapi: 3.1.0
+info:
+  title: Nullable SVG model
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    JsonImageEdit:
+      type: object
+      required: [images, prompt]
+      properties:
+        images:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/ImageRef'
+        prompt:
+          type: string
+          minLength: 1
+        svg:
+          anyOf:
+            - $ref: '#/components/schemas/SvgParam'
+            - type: "null"
+    ImageRef:
+      type: object
+      additionalProperties: false
+      properties:
+        image_url:
+          type: string
+          format: uri
+        file_id:
+          type: string
+      anyOf:
+        - required: [image_url]
+        - required: [file_id]
+      not:
+        required: [image_url, file_id]
+    ImageEdit:
+      type: object
+      properties:
+        svg:
+          anyOf:
+            - $ref: '#/components/schemas/SvgParam'
+            - type: "null"
+    SvgParam:
+      type: object
+      properties:
+        model:
+          type: string
+          minLength: 1
+        reasoning:
+          anyOf:
+            - $ref: '#/components/schemas/SvgReasoningParam'
+            - type: "null"
+    SvgReasoningParam:
+      type: object
+      properties:
+        effort:
+          oneOf:
+            - $ref: '#/components/schemas/ReasoningEffortEnum'
+    ReasoningEffortEnum:
+      type: string
+      enum: [none, low, high]

@@ -6,8 +6,8 @@
         "sha256": "e435d909258b18ed89debcfbeb8c6721459bf86c0f682a48689657cd92aeff14",
         "license": "MIT",
         "licenseUrl": "https://github.com/github/rest-api-description/blob/bd6df26d2a0104874fe5025a25ebcde356413364/LICENSE.md",
-        "support": "unsupported",
-        "reason": "Nullable enums, generated property/model name collisions, supported schema type unions, advanced native validation rules, and typed webhook contracts are implemented. Some composition shapes and request/response representations remain unsupported. Exact diagnostic codes, severities and pointers are pinned separately."
+        "support": "configured",
+        "reason": "All client and server adapters must generate without diagnostics using the documented compatibility options; strict defaults reject contradictory nullable-object intersections."
     },
     "openai": {
         "repository": "https://github.com/openai/openai-openapi",
@@ -16,8 +16,8 @@
         "sha256": "e56a504edd33d1caf1f31cd7eeda339650a75c806b9f723115af83f6f6124fda",
         "license": "MIT",
         "licenseUrl": "https://github.com/openai/openai-openapi/blob/995168c133dfc4f430a66fce08bdc3f4cd58cb82/LICENSE",
-        "support": "unsupported",
-        "reason": "Schema reference annotations, advanced native validation rules, and typed webhook contracts are supported. Some composition shapes and request/response representations remain unsupported. Exact remaining generation-capability diagnostics are pinned separately; these are generator support gaps, not invalid vendor specifications."
+        "support": "configured",
+        "reason": "All client and server adapters must generate without diagnostics using the documented compatibility options for multipart and response representations."
     },
     "adyen": {
         "repository": "https://github.com/Adyen/adyen-openapi",

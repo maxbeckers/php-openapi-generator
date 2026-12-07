@@ -5,6 +5,7 @@
 {% set hasRawRequestBodies = group.operations|filter(op => op.requestBodyType is not null and (not op.requestBodyIsModel() or op.requestBodyIsEnum))|length > 0 %}
 {% set hasRawEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'raw')|length > 0 %}
 {% set hasMultipartRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'])|length > 0 %}
+{% set hasRawMultipartFileChoice = config.frameworkTarget.value in ['symfony', 'laravel'] and config.symfonyRawMultipart and group.operations|filter(op => op.requestBodyMultipartFields|filter(field => field.repeatedBinaryChoice|default(false) or field.repeatedScalarArray|default(false) or field.bracketedObject|default(false))|length > 0)|length > 0 %}
 {% set hasJsonMultipartRequestBodies = group.operations|filter(op => op.requestBodyEncoding in ['json-multipart', 'json-multipart-distinct', 'raw-multipart'])|length > 0 %}
 {% set hasFormEncodedRequestBodies = group.operations|filter(op => op.requestBodyEncoding == 'form')|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.returnType != 'void')|length > 0 %}
@@ -16,12 +17,13 @@
 {% set hasTypedBodylessResponses = config.typedResponses and group.operations|filter(op => op.serverBodylessErrorCodes() is not empty or op.hasEmptyNotModifiedResponse() or op.emptySuccessCodes() is not empty)|length > 0 %}
 {% set needsServerResponseValidation = config.validateServerResponse and (hasResponsePayloads or hasErrorMediaAlternatives) and supportsLaravelValidation %}
 {% set needsSymfonyValidator = config.validationStrategy.name == 'SymfonyConstraints' and (needsServerRequestValidation or needsServerResponseValidation) %}
+{% set symfonyResponseClass = useStatements|filter(use => use ends with '\\Response;')|length > 0 ? '\\Symfony\\Component\\HttpFoundation\\Response' : 'Response' %}
 <?php
 
 declare(strict_types=1);
 
 namespace {{ group.namespace }};
-{% if useStatements is not empty or config.frameworkTarget.value == 'symfony' or needsSymfonyValidator %}
+{% if useStatements is not empty or config.frameworkTarget.value == 'symfony' or needsSymfonyValidator or (config.frameworkTarget.value == 'laravel' and (hasRawMultipartFileChoice or (config.typedResponses and group.operations|filter(op => op.hasServerSentEventSuccessResponse())|length > 0))) %}
 
 {% endif %}
 {% for use in useStatements %}
@@ -33,9 +35,20 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 {% endif %}
 use Symfony\Component\HttpFoundation\Request;
 {% if config.typedResponses or group.operations|filter(op => op.serverRawSuccessContentType(config.typedResponses) is not null)|length > 0 %}
+{% if symfonyResponseClass == 'Response' %}
 use Symfony\Component\HttpFoundation\Response;
 {% endif %}
+{% endif %}
+{% if config.typedResponses and group.operations|filter(op => op.hasServerSentEventSuccessResponse())|length > 0 %}
+use Symfony\Component\HttpFoundation\StreamedResponse;
+{% endif %}
 use Symfony\Component\Routing\Attribute\Route;
+{% endif %}
+{% if config.frameworkTarget.value == 'laravel' and config.typedResponses and group.operations|filter(op => op.hasServerSentEventSuccessResponse())|length > 0 %}
+use Symfony\Component\HttpFoundation\StreamedResponse;
+{% endif %}
+{% if config.frameworkTarget.value == 'laravel' and hasRawMultipartFileChoice %}
+use Illuminate\Http\Request;
 {% endif %}
 {% if needsSymfonyValidator %}
 use Symfony\Component\Validator\Validation;
@@ -73,7 +86,10 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 {% if config.typedResponses and hasErrorMediaAlternatives %}
 {% include 'server/response-alternative-helpers.php.twig' %}
 {% endif %}
-{% if group.operations|filter(op => (op.returnType != 'void' and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null) or op.serverRawErrorContentTypes() is not empty)|length > 0 %}
+{% if config.typedResponses and group.operations|filter(op => op.serverSentEventSuccessStatuses()|filter(status => status not in op.serverSentEventMediaSelectionStatuses()) is not empty or (op.serverRawSuccessContentType(config.typedResponses) is not null and '*' in op.serverRawSuccessContentType(config.typedResponses)))|length > 0 %}
+{% include 'server/response-content-type.php.twig' %}
+{% endif %}
+{% if group.operations|filter(op => ((op.returnType != 'void' or config.typedResponses) and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null) or op.serverRawErrorContentTypes() is not empty)|length > 0 %}
     /**
      * @param array<int, string> $contentTypes
      */
@@ -265,6 +281,8 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
         return $values;
     }
 
+{% endif %}
+{% if hasActionParameters %}
 {% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\Symfony\\Component\\HttpKernel\\Exception\\BadRequestHttpException'} %}
 {% endif %}
 {% if hasActionQueryParameters %}
@@ -554,6 +572,9 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 
 {% endif %}
 {% if hasFrameworkActions and hasMultipartRequestBodies %}
+{% if hasRawMultipartFileChoice %}
+{% include 'server/raw-multipart.php.twig' %}
+{% endif %}
     /**
      * @template T
      *
@@ -564,8 +585,13 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
      */
     protected function parseMultipartRequestBody({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, array $metadata, \Closure $factory, bool $required = true{% if hasJsonMultipartRequestBodies %}, bool $allowEmpty = false{% endif %}): mixed
     {
+        $fields = $request->request->all();
+        $files = $request->files->all();
+        foreach (array_intersect_key($metadata, $fields, $files) as $name => $_field) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart field "%s" cannot be both a form field and an uploaded file.', $name));
+        }
 {% if config.frameworkTarget.value == 'symfony' %}
-        $data = array_replace_recursive($request->request->all(), $request->files->all());
+        $data = array_replace_recursive($fields, $files);
 {% else %}
         $data = $request->all();
 {% endif %}
@@ -586,6 +612,24 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
                         throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
                     }
                 }
+                continue;
+            }
+            if ($field['type'] === 'binary-object-choice' && array_key_exists($name, $data)) {
+                if ($data[$name] instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                    continue;
+                }
+                if (!is_string($data[$name])) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart field "%s" must be a file or a JSON object.', $name));
+                }
+                try {
+                    $value = json_decode($data[$name], false, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $exception) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid multipart JSON field "%s".', $name), $exception);
+                }
+                if (!$value instanceof \stdClass) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart JSON field "%s" must be an object.', $name));
+                }
+                $data[$name] = get_object_vars($value);
                 continue;
             }
             if ($field['type'] !== 'binary-array' || !array_key_exists($name, $data)) {
@@ -628,6 +672,21 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 
         $this->assertRequestContentType($request, 'multipart/form-data');
         foreach ($metadata as $name => $field) {
+            if ($field['type'] === 'json-string-object' && array_key_exists($name, $data)) {
+                if (!is_string($data[$name])) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid multipart JSON field "%s".', $name));
+                }
+                try {
+                    $value = json_decode($data[$name], false, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $exception) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid multipart JSON field "%s".', $name), $exception);
+                }
+                if ($value !== null && !is_string($value) && !$value instanceof \stdClass) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart JSON field "%s" must be a string, object or null.', $name));
+                }
+                $data[$name] = $value instanceof \stdClass ? get_object_vars($value) : $value;
+                continue;
+            }
             if (str_starts_with($field['type'], 'json-') && $field['type'] !== 'json-object' && array_key_exists($name, $data)) {
                 if (!is_string($data[$name])) {
                     throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid multipart JSON field "%s".', $name));
@@ -665,7 +724,7 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
                 $data[$name] = get_object_vars($value);
                 continue;
             }
-            if (in_array($field['type'], ['string', 'binary-array', 'binary-choice'], true) || !array_key_exists($name, $data)) {
+            if (in_array($field['type'], ['string', 'binary-array', 'binary-choice', 'binary-object-choice', 'bracketed-object'], true) || !array_key_exists($name, $data)) {
                 continue;
             }
             if ($field['array'] && is_array($data[$name])) {
@@ -786,7 +845,7 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
 {% endfor %}
 {% for op in group.operations %}
 
-{{ operation.renderDocblock(op, '    ', true, config.typedResponses) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
+{{ operation.renderDocblock(op, '    ', true, config.typedResponses, false, false, config.frameworkTarget.value in ['symfony', 'laravel', 'psr15'] and op.hasServerSentEventSuccessResponse()) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
     {{ signature }}
     {
         throw new \BadMethodCallException('Override {{ op.operationId }}() or {{ op.operationId }}Action() to implement this operation.');

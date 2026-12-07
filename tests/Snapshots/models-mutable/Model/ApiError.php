@@ -14,19 +14,42 @@ namespace Generated\Model;
 
 class ApiError
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public string $code,
         public string $message,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['code', 'message'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): ApiError
     {
+        if (!array_key_exists('code', $data)) {
+            throw new \InvalidArgumentException('Missing required property code.');
+        }
+        if ($data['code'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for code.');
+        }
+        if (!array_key_exists('message', $data)) {
+            throw new \InvalidArgumentException('Missing required property message.');
+        }
+        if ($data['message'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for message.');
+        }
         $instance = new ApiError(
-            code: $data['code'] ?? '',
-            message: $data['message'] ?? '',
+            code: $data['code'],
+            message: $data['message'],
+            additionalProperties: array_diff_key($data, array_fill_keys(['code', 'message'], true)),
         );
 
         return $instance;
@@ -43,7 +66,7 @@ class ApiError
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): ApiError
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): ApiError
     {
         return ApiError::fromArray($data);
     }
@@ -53,7 +76,7 @@ class ApiError
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['code'] = $this->code;
         $data['message'] = $this->message;
 

@@ -9,6 +9,11 @@ use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
+use Throwable;
 
 final class CorpusSupport
 {
@@ -37,7 +42,7 @@ final class CorpusSupport
         if (ctype_digit($selection)) {
             $count = (int) $selection;
             if ($count < 1 || $count > self::APIS_GURU_MAX_SMOKE_SPECS) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'APIs.guru smoke count must be between 1 and ' . self::APIS_GURU_MAX_SMOKE_SPECS . '.',
                 );
             }
@@ -49,16 +54,16 @@ final class CorpusSupport
         $indexes = [];
         foreach ($values as $value) {
             if ($value === '' || !ctype_digit($value)) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Use a count from 1 to 10 or comma-separated zero-based indexes (for example 0,3,5).',
                 );
             }
             $index = (int) $value;
             if ($index >= self::APIS_GURU_MAX_SMOKE_SPECS) {
-                throw new \RuntimeException('APIs.guru smoke indexes range from 0 to 9.');
+                throw new RuntimeException('APIs.guru smoke indexes range from 0 to 9.');
             }
             if (in_array($index, $indexes, true)) {
-                throw new \RuntimeException('APIs.guru smoke indexes must be unique.');
+                throw new RuntimeException('APIs.guru smoke indexes must be unique.');
             }
             $indexes[] = $index;
         }
@@ -69,10 +74,10 @@ final class CorpusSupport
     public static function verifyInput(string $file, string $sha256): void
     {
         if (!is_file($file)) {
-            throw new \RuntimeException('Missing corpus input: ' . $file . '. Run composer corpus:download first.');
+            throw new RuntimeException('Missing corpus input: ' . $file . '. Run composer corpus:download first.');
         }
         if (hash_file('sha256', $file) !== $sha256) {
-            throw new \RuntimeException('Checksum mismatch for corpus input: ' . $file . '. Remove this cached file and download it again.');
+            throw new RuntimeException('Checksum mismatch for corpus input: ' . $file . '. Remove this cached file and download it again.');
         }
     }
 
@@ -80,7 +85,7 @@ final class CorpusSupport
     {
         $contents = file_get_contents($file);
         if ($contents === false) {
-            throw new \RuntimeException('Unable to read input file: ' . $file);
+            throw new RuntimeException('Unable to read input file: ' . $file);
         }
 
         return $contents;
@@ -105,11 +110,11 @@ final class CorpusSupport
             ], 'Downloading ' . $url);
             self::verifyInput($temporary, $sha256);
             if (!rename($temporary, $file)) {
-                throw new \RuntimeException('Unable to install corpus input: ' . $file);
+                throw new RuntimeException('Unable to install corpus input: ' . $file);
             }
-        } catch (\Throwable $exception) {
+        } catch (Throwable $exception) {
             if (is_file($temporary) && !unlink($temporary)) {
-                throw new \RuntimeException('Unable to remove incomplete download: ' . $temporary, 0, $exception);
+                throw new RuntimeException('Unable to remove incomplete download: ' . $temporary, 0, $exception);
             }
             throw $exception;
         }
@@ -123,7 +128,7 @@ final class CorpusSupport
             || !in_array($parts['host'] ?? null, ['api.github.com', 'api.apis.guru'], true)
             || $maxBytes < 1
         ) {
-            throw new \RuntimeException('Refusing unsafe or unbounded input URL: ' . $url);
+            throw new RuntimeException('Refusing unsafe or unbounded input URL: ' . $url);
         }
 
         self::makeDirectory(dirname($file));
@@ -138,14 +143,14 @@ final class CorpusSupport
             ], 'Fetching ' . $url);
             $size = filesize($temporary);
             if ($size === false || $size < 1 || $size > $maxBytes) {
-                throw new \RuntimeException('Fetched input is empty or exceeds the ' . $maxBytes . ' byte limit: ' . $url);
+                throw new RuntimeException('Fetched input is empty or exceeds the ' . $maxBytes . ' byte limit: ' . $url);
             }
             if (!rename($temporary, $file)) {
-                throw new \RuntimeException('Unable to install fetched input: ' . $file);
+                throw new RuntimeException('Unable to install fetched input: ' . $file);
             }
-        } catch (\Throwable $exception) {
+        } catch (Throwable $exception) {
             if (is_file($temporary) && !unlink($temporary)) {
-                throw new \RuntimeException('Unable to remove incomplete fetch: ' . $temporary, 0, $exception);
+                throw new RuntimeException('Unable to remove incomplete fetch: ' . $temporary, 0, $exception);
             }
             throw $exception;
         }
@@ -160,24 +165,24 @@ final class CorpusSupport
     public static function selectApisGuruSpecs(array $catalog, array $indexes): array
     {
         if ($indexes === []) {
-            throw new \RuntimeException('Select at least one APIs.guru smoke specification.');
+            throw new RuntimeException('Select at least one APIs.guru smoke specification.');
         }
 
         $selected = [];
         foreach ($indexes as $index) {
             if ($index < 0 || !array_key_exists($index, self::APIS_GURU_SMOKE_IDS)) {
-                throw new \RuntimeException('APIs.guru smoke index is out of range: ' . $index . '.');
+                throw new RuntimeException('APIs.guru smoke index is out of range: ' . $index . '.');
             }
             $candidate = self::APIS_GURU_SMOKE_IDS[$index];
             $id = $candidate['id'];
-            $api = $catalog[$id] ?? throw new \RuntimeException('APIs.guru catalog is missing the selected API: ' . $id);
+            $api = $catalog[$id] ?? throw new RuntimeException('APIs.guru catalog is missing the selected API: ' . $id);
             if (!is_array($api) || !is_string($api['preferred'] ?? null)) {
-                throw new \RuntimeException('APIs.guru catalog has invalid metadata for ' . $id . '.');
+                throw new RuntimeException('APIs.guru catalog has invalid metadata for ' . $id . '.');
             }
             $version = $api['preferred'];
             $versions = $api['versions'] ?? null;
             if (!is_array($versions) || !is_array($versions[$version] ?? null)) {
-                throw new \RuntimeException('APIs.guru catalog is missing the preferred version for ' . $id . '.');
+                throw new RuntimeException('APIs.guru catalog is missing the preferred version for ' . $id . '.');
             }
             $details = $versions[$version];
             $openapiVersion = $details['openapiVer'] ?? null;
@@ -192,10 +197,10 @@ final class CorpusSupport
                 || ($parts['host'] ?? null) !== 'api.apis.guru'
                 || !is_string($title)
             ) {
-                throw new \RuntimeException('APIs.guru catalog has invalid or unsupported metadata for ' . $id . '.');
+                throw new RuntimeException('APIs.guru catalog has invalid or unsupported metadata for ' . $id . '.');
             }
             if (!preg_match('/^3\.\d+(?:\.\d+)?$/', $openapiVersion)) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Selected APIs.guru specification is not OpenAPI 3.x: ' . $id . ' (' . $openapiVersion . ').',
                 );
             }
@@ -219,7 +224,7 @@ final class CorpusSupport
         $rows = [];
         foreach ($diagnostics->all() as $diagnostic) {
             if ($diagnostic->code === 'document.unreadable') {
-                throw new \RuntimeException('Corpus documents must parse successfully: ' . $diagnostic);
+                throw new RuntimeException('Corpus documents must parse successfully: ' . $diagnostic);
             }
             $rows[] = $diagnostic->severity . ' ' . $diagnostic->code . ' ' . $diagnostic->pointer;
         }
@@ -237,7 +242,7 @@ final class CorpusSupport
         if ($expected !== $actual) {
             $removed = array_diff($expected, $actual);
             $added = array_diff($actual, $expected);
-            throw new \RuntimeException(
+            throw new RuntimeException(
                 "Corpus diagnostics changed; review support improvements as well as regressions.\n"
                 . 'Missing (' . count($removed) . "):\n" . implode("\n", $removed)
                 . "\nUnexpected (" . count($added) . "):\n" . implode("\n", $added),
@@ -248,7 +253,7 @@ final class CorpusSupport
     public static function makeDirectory(string $directory): void
     {
         if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
-            throw new \RuntimeException('Unable to create corpus directory: ' . $directory);
+            throw new RuntimeException('Unable to create corpus directory: ' . $directory);
         }
     }
 
@@ -257,7 +262,7 @@ final class CorpusSupport
         self::makeDirectory(dirname($file));
         $json = json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
         if (file_put_contents($file, $json) === false) {
-            throw new \RuntimeException('Unable to write corpus report: ' . $file);
+            throw new RuntimeException('Unable to write corpus report: ' . $file);
         }
     }
 
@@ -280,8 +285,8 @@ final class CorpusSupport
             return $service->generate($config, $projectRoot);
         } catch (ValidationException $exception) {
             throw $exception;
-        } catch (\Throwable $exception) {
-            throw new \RuntimeException(
+        } catch (Throwable $exception) {
+            throw new RuntimeException(
                 'Generation failed. ' . self::templateAttribution($exception, $config),
                 0,
                 $exception,
@@ -295,8 +300,8 @@ final class CorpusSupport
             return $service->validate($config, $projectRoot);
         } catch (ValidationException $exception) {
             throw $exception;
-        } catch (\Throwable $exception) {
-            throw new \RuntimeException(
+        } catch (Throwable $exception) {
+            throw new RuntimeException(
                 'Generation preparation failed. ' . self::templateAttribution($exception, $config),
                 0,
                 $exception,
@@ -309,16 +314,16 @@ final class CorpusSupport
         string $projectRoot,
         ?GeneratorConfig $config = null,
         string $analysisMemoryLimit = '2G',
-    ): void
-    {
+        bool $skipPhpStan = false,
+    ): void {
         $files = 0;
-        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS));
         foreach ($iterator as $file) {
             if ($file->isFile() && $file->getExtension() === 'php') {
                 try {
                     self::run([PHP_BINARY, '-l', $file->getPathname()], 'PHP syntax: ' . $file->getFilename());
-                } catch (\RuntimeException $exception) {
-                    throw new \RuntimeException(
+                } catch (RuntimeException $exception) {
+                    throw new RuntimeException(
                         $exception->getMessage() . "\nGenerated file: " . $file->getPathname()
                         . "\n" . self::templateAttribution($exception, $config, $file->getPathname()),
                         0,
@@ -329,7 +334,10 @@ final class CorpusSupport
             }
         }
         if ($files === 0) {
-            throw new \RuntimeException('Generation produced no PHP files.');
+            throw new RuntimeException('Generation produced no PHP files.');
+        }
+        if ($skipPhpStan) {
+            return;
         }
         try {
             self::run([
@@ -337,8 +345,8 @@ final class CorpusSupport
                 'analyse', '--configuration=' . __DIR__ . '/phpstan.neon',
                 '--memory-limit=' . $analysisMemoryLimit, '--no-progress', $directory,
             ], 'PHPStan level 8: ' . $directory);
-        } catch (\RuntimeException $exception) {
-            throw new \RuntimeException(
+        } catch (RuntimeException $exception) {
+            throw new RuntimeException(
                 $exception->getMessage() . "\n" . self::templateAttribution($exception, $config),
                 0,
                 $exception,
@@ -346,11 +354,15 @@ final class CorpusSupport
         }
     }
 
-    public static function checkGeneratedAutoload(GeneratorConfig $config, string $projectRoot, string $context): void
-    {
+    public static function checkGeneratedAutoload(
+        GeneratorConfig $config,
+        string $projectRoot,
+        string $context,
+        ?string $memoryLimit = null,
+    ): void {
         $output = realpath($config->outputDir);
         if ($output === false || !is_dir($output)) {
-            throw new \RuntimeException($context . ': generated output directory does not exist: ' . $config->outputDir);
+            throw new RuntimeException($context . ': generated output directory does not exist: ' . $config->outputDir);
         }
         $modelNamespace = rtrim($config->modelNamespace, '\\');
         $apiNamespace = rtrim($config->apiNamespace, '\\');
@@ -368,11 +380,13 @@ final class CorpusSupport
         ];
         try {
             self::run([
-                PHP_BINARY, '-d', 'auto_prepend_file=', __DIR__ . '/check-autoload.php',
+                PHP_BINARY, '-d', 'auto_prepend_file=',
+                ...($memoryLimit !== null ? ['-d', 'memory_limit=' . $memoryLimit] : []),
+                __DIR__ . '/check-autoload.php',
                 $projectRoot, $output, json_encode($mappings, JSON_THROW_ON_ERROR), $context,
             ], 'Generated autoload: ' . $context);
-        } catch (\RuntimeException $exception) {
-            throw new \RuntimeException(
+        } catch (RuntimeException $exception) {
+            throw new RuntimeException(
                 $exception->getMessage() . "\n" . self::templateAttribution($exception, $config),
                 0,
                 $exception,
@@ -380,7 +394,7 @@ final class CorpusSupport
         }
     }
 
-    public static function templateAttribution(\Throwable $exception, ?GeneratorConfig $config, ?string $generatedFile = null): string
+    public static function templateAttribution(Throwable $exception, ?GeneratorConfig $config, ?string $generatedFile = null): string
     {
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
             if ($cause instanceof \Twig\Error\Error && $cause->getSourceContext() !== null) {
@@ -453,13 +467,13 @@ final class CorpusSupport
             if (is_resource($stderr)) {
                 fclose($stderr);
             }
-            throw new \RuntimeException('Unable to capture output: ' . $label);
+            throw new RuntimeException('Unable to capture output: ' . $label);
         }
 
         try {
             $process = proc_open($command, [STDIN, $stdout, $stderr], $pipes);
             if (!is_resource($process)) {
-                throw new \RuntimeException('Unable to start: ' . $label);
+                throw new RuntimeException('Unable to start: ' . $label);
             }
             $status = proc_close($process);
             if (!rewind($stdout) || stream_copy_to_stream($stdout, STDOUT) === false
@@ -467,14 +481,14 @@ final class CorpusSupport
                 || !rewind($stderr) || stream_copy_to_stream($stderr, STDERR) === false
                 || !fflush(STDERR)
             ) {
-                throw new \RuntimeException('Unable to forward output: ' . $label);
+                throw new RuntimeException('Unable to forward output: ' . $label);
             }
         } finally {
             fclose($stdout);
             fclose($stderr);
         }
         if ($status !== 0) {
-            throw new \RuntimeException($label . ' failed with exit code ' . $status . '.');
+            throw new RuntimeException($label . ' failed with exit code ' . $status . '.');
         }
     }
 }

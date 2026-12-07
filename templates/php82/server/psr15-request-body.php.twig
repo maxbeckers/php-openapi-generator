@@ -39,14 +39,18 @@
             } elseif (!is_array($data)) {
                 throw new \InvalidArgumentException('Request body must be an object.');
             } elseif ($contentType === 'multipart/form-data') {
+{% if not op.requestBodyMultipartAllowsAdditionalProperties %}
                 if (array_diff_key($data, array_fill_keys({{ op.requestBodyFormFields|keys|php_export_inline|raw }}, true)) !== []) {
                     throw new \InvalidArgumentException('Unknown multipart field.');
                 }
+{% endif %}
                 $body = {{ multipartClass }}::fromRequestArray($data);
             } else {
+{% if not op.requestBodyJsonAllowsAdditionalProperties %}
                 if (array_diff_key($data, array_fill_keys({{ op.requestBodyJsonFields|php_export_inline|raw }}, true)) !== []) {
                     throw new \InvalidArgumentException('Unknown JSON field.');
                 }
+{% endif %}
                 $body = {{ jsonClass }}::fromRequestArray($data);
             }
 {% endif %}
@@ -117,12 +121,12 @@
 {% elseif type == 'float' %}{% set checks = checks|merge(['is_int($body) || is_float($body)']) %}
 {% elseif type == 'bool' %}{% set checks = checks|merge(['is_bool($body)']) %}
 {% elseif type == 'array' %}{% set checks = checks|merge(['is_array($body)']) %}
-{% elseif type ends with '[]' %}{% set checks = checks|merge(['is_array($body) && array_is_list($body)']) %}
+{% elseif type ends with '[]' %}{% if op.requestBodyEncoding == 'json' %}{% set checks = checks|merge(["is_array($body) && array_is_list($body) && is_array(json_decode((string) $request->getBody(), false, 512, JSON_THROW_ON_ERROR))"]) %}{% else %}{% set checks = checks|merge(['is_array($body) && array_is_list($body)']) %}{% endif %}
 {% elseif type == 'null' %}{% set checks = checks|merge(['$body === null']) %}
 {% endif %}
 {% endfor %}
-{% if not op.requestBodyRequired %}{% set checks = checks|merge(['$body === null']) %}{% endif %}
 {% if checks is not empty and op.requestBodyEncoding != 'raw' %}
+{% if op.requestBodyAllowsNull %}{% set checks = checks|merge(['$body === null']) %}{% elseif not op.requestBodyRequired and op.requestBodyEncoding == 'json' %}{% set checks = checks|merge(["($body === null && trim((string) $request->getBody()) === '')"]) %}{% elseif not op.requestBodyRequired %}{% set checks = checks|merge(['$body === null']) %}{% endif %}
             if (!({{ checks|join(' || ')|raw }})) {
                 throw new \InvalidArgumentException('Request body does not match the declared schema types.');
             }
