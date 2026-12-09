@@ -1,11 +1,13 @@
+{% if routes|length > 1 %}
+                return $this->dispatchRoute($route['id'], $request, $parameters);
+{% else %}
 {% for group in groups %}
 {% set groupIndex = loop.index0 %}
 {% for op in group.operations %}
-                    '{{ groupIndex }}_{{ loop.index0 }}' => $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $parameters),
+                return $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $parameters);
 {% endfor %}
 {% endfor %}
-                    default => throw new \LogicException('Unknown route identifier.'),
-                };
+{% endif %}
             }
         }
 
@@ -19,6 +21,24 @@
         return $this->responseFactory->createResponse(405)->withHeader('Allow', implode(', ', array_unique($allowed)));
     }
 
+{% if routes|length > 1 %}
+    /**
+     * @param array<string, string> $pathParameters
+     */
+    private function dispatchRoute(string $routeId, ServerRequestInterface $request, array $pathParameters): ResponseInterface
+    {
+        return match ($routeId) {
+{% for group in groups %}
+{% set groupIndex = loop.index0 %}
+{% for op in group.operations %}
+            '{{ groupIndex }}_{{ loop.index0 }}' => $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $pathParameters),
+{% endfor %}
+{% endfor %}
+            default => throw new \LogicException('Unknown route identifier.'),
+        };
+    }
+
+{% endif %}
 {% for group in groups %}
 {% set groupIndex = loop.index0 %}
 {% for op in group.operations %}

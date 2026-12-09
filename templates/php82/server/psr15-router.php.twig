@@ -127,7 +127,6 @@ final class Psr15Router implements RequestHandlerInterface
                 }
 {% endif %}
 
-                return match ($route['id']) {
 {% include 'server/psr15/operations.php.twig' %}
 {% include 'server/psr15/validation-methods.php.twig' %}
 {% include 'server/psr15-helpers.php.twig' %}

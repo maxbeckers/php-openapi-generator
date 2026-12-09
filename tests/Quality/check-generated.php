@@ -906,7 +906,7 @@ if (!is_file($phpstan) || !is_file($fixer)) {
     exit(1);
 }
 
-$directoriesPerProcess = 20;
+$directoriesPerProcess = 10;
 foreach (array_chunk($generatedDirectories, $directoriesPerProcess) as $index => $directories) {
     $phpstanCommand = [
         PHP_BINARY,

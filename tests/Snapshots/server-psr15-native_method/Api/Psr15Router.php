@@ -86,11 +86,7 @@ final class Psr15Router implements RequestHandlerInterface
             if ($method === $route['method']) {
                 $parameters = [];
 
-                return match ($route['id']) {
-                    '0_0' => $this->operation0_0($request, $parameters),
-                    '1_0' => $this->operation1_0($request, $parameters),
-                    default => throw new \LogicException('Unknown route identifier.'),
-                };
+                return $this->dispatchRoute($route['id'], $request, $parameters);
             }
         }
 
@@ -102,6 +98,18 @@ final class Psr15Router implements RequestHandlerInterface
         }
 
         return $this->responseFactory->createResponse(405)->withHeader('Allow', implode(', ', array_unique($allowed)));
+    }
+
+    /**
+     * @param array<string, string> $pathParameters
+     */
+    private function dispatchRoute(string $routeId, ServerRequestInterface $request, array $pathParameters): ResponseInterface
+    {
+        return match ($routeId) {
+            '0_0' => $this->operation0_0($request, $pathParameters),
+            '1_0' => $this->operation1_0($request, $pathParameters),
+            default => throw new \LogicException('Unknown route identifier.'),
+        };
     }
 
     /**

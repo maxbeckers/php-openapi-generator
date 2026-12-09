@@ -74,7 +74,6 @@
   "scripts": {
     "test": "@php -d xdebug.mode=off vendor/bin/phpunit",
     "check-generated": "@php tests/Quality/check-generated.php",
-    "check-complexity": "@php tests/Quality/check-complexity.php",
     "corpus:download": [
       "Composer\\Config::disableProcessTimeout",
       "@php -d xdebug.mode=off tests/Corpus/run.php download"

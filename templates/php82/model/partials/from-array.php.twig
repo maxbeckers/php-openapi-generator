@@ -1,7 +1,7 @@
-{% import 'model/macros/hydration.php.twig' as model %}    /**
-     * @param {% if isAdditionalPropertiesMap %}array<array-key, mixed>|\stdClass{% else %}{{ unionValueDocType }}{% endif %} $data
+{% import 'model/macros/hydration.php.twig' as model %}{% set fromArrayDataDocType = isAdditionalPropertiesMap ? 'array<array-key, mixed>|\\stdClass' : unionValueDocType %}    /**
+     * @param {{ fromArrayDataDocType }} $data
 {% if schema.structure.isUnionWrapper %}
-     * @param mixed $jsonShape
+     * @param {{ ('%-' ~ (fromArrayDataDocType|length) ~ 's')|format('mixed') }} $jsonShape
 {% endif %}
      */
     public static function fromArray({% if isAdditionalPropertiesMap %}array|\stdClass{% else %}{{ unionValuePhpType }}{% endif %} $data{% if schema.structure.isUnionWrapper %}, mixed $jsonShape = null{% endif %}): {{ schema.identity.className }}

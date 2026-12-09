@@ -60,7 +60,7 @@
     }
 
 {% include 'model/partials/validate-schema-value.php.twig' -%}
-{% include 'model/partials/validation-helpers.php.twig' -%}
+{% include 'model/partials/validation-helpers.php.twig' %}
 
     private const VALIDATION_SCHEMA = {{ schema.validation.schema|php_export_array }};
     private const VALIDATION_SCHEMAS = {{ schema.validation.schemas|php_export_array }};

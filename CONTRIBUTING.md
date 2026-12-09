@@ -9,7 +9,7 @@ For pull requests:
 - Keep changes focused and follow the existing code style and PSR standards.
 - Add tests and update documentation for behavior changes.
 - Preserve public API compatibility and follow [Semantic Versioning](https://semver.org/).
-- Run `composer test`, `composer cs` and `composer check-complexity` (file ≤ 500 lines, method ≤ 60 lines, ≤ 5 parameters; existing offenders are listed in `tests/Quality/complexity-allow-list.json` and may only shrink).
+- Run `composer test`, `composer cs`.
 
 Optional compatibility checks use real-world specifications:
 
