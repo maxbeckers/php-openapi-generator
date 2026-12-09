@@ -1,0 +1,55 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Cannot access property \$ref on MaxBeckers\\OpenApiGenerator\\Spec\\Schema\|null\.$#'
+			identifier: property.nonObject
+			count: 1
+			path: src/Generator/ResponseRepresentationRules.php
+
+		-
+			message: '#^Parameter \#1 \$reference of static method MaxBeckers\\OpenApiGenerator\\Spec\\SchemaReference\:\:componentName\(\) expects string, string\|null given\.$#'
+			identifier: argument.type
+			count: 6
+			path: src/Generator/ResponseRepresentationRules.php
+
+		-
+			message: '#^Parameter \#1 \$groups of method MaxBeckers\\OpenApiGenerator\\Generator\\Psr15ServerGenerator\:\:generate\(\) expects list\<MaxBeckers\\OpenApiGenerator\\Generator\\Context\\ApiGroupContext\>, non\-empty\-array\<MaxBeckers\\OpenApiGenerator\\Generator\\Context\\ApiGroupContext\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Generator/ServerGenerator.php
+
+		-
+			message: '#^Parameter \#2 \$offset of function substr expects int, int\<0, max\>\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Loader/LocalReferenceResolver.php
+
+		-
+			message: '#^Parameter \#3 \$length of function substr expects int\|null, int\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Loader/LocalReferenceResolver.php
+
+		-
+			message: '#^Parameter \#3 \$location of method MaxBeckers\\OpenApiGenerator\\Loader\\LocalReferenceResolver\:\:referenceHasExplicitObjectType\(\) expects list\<string\>, array\<string\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Loader/LocalReferenceResolver.php
+
+		-
+			message: '#^Property MaxBeckers\\OpenApiGenerator\\Spec\\Schema\:\:\$types \(list\<string\>\) does not accept array\<mixed, mixed\>\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: src/Loader/OpenApiLoader.php
+
+		-
+			message: '#^Parameter \#1 \$groups of method MaxBeckers\\OpenApiGenerator\\Generator\\ContractTestGenerator\:\:generate\(\) expects list\<MaxBeckers\\OpenApiGenerator\\Generator\\Context\\ApiGroupContext\>, array\<MaxBeckers\\OpenApiGenerator\\Generator\\Context\\ApiGroupContext\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Service/OpenApiService.php
+
+		-
+			message: '#^Parameter \#2 \$types of method MaxBeckers\\OpenApiGenerator\\Validation\\Preflight\\IntersectionAnalyzer\:\:enumValueSatisfiesConstraints\(\) expects list\<mixed\>, array\<mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Validation/Preflight/IntersectionAnalyzer.php
