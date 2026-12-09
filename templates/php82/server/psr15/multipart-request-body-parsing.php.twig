@@ -1,0 +1,44 @@
+{% if hasMultipartBodies %}
+    /**
+     * @param array<string, array{type: string, array: bool, required?: bool}> $metadata
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private function multipartBody(ServerRequestInterface $request, array $metadata, bool $required{% if hasJsonMultipartBodies %}, bool $allowEmpty = false{% endif %}): ?array
+    {
+{% include 'server/psr15/multipart-input-normalization.php.twig' %}
+        if ($data === []{% if hasJsonMultipartBodies %} && !$allowEmpty{% endif %}) {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+        $this->assertContentType($request, 'multipart/form-data');
+{% include 'server/psr15/multipart-field-conversion.php.twig' %}
+
+        return $data;
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     *
+     * @return array<array-key, mixed>
+     */
+    private function normalizeUploads(array $data): array
+    {
+        foreach ($data as $key => $value) {
+            if ($value instanceof UploadedFileInterface) {
+                if ($value->getError() !== UPLOAD_ERR_OK) {
+                    throw new \InvalidArgumentException('Unable to read uploaded request file.');
+                }
+                $data[$key] = (string) $value->getStream();
+            } elseif (is_array($value)) {
+                $data[$key] = $this->normalizeUploads($value);
+            }
+        }
+
+        return $data;
+    }
+
+{% endif %}

@@ -1,0 +1,52 @@
+        $values = [];
+        $nullLiteral = false;
+        foreach (explode('&', $request->getUri()->getQuery()) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            $prefix = $name . '[';
+            if ($key === $name) {
+                if (!$nullableLiteral) {
+                    if ($strictMap) {
+                        throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
+                    }
+
+                    continue;
+                }
+                if (urldecode($value) !== 'null' || $nullLiteral || $values !== []) {
+                    throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
+                }
+                $nullLiteral = true;
+
+                continue;
+            }
+            if ($style === 'form' && in_array($key, $fieldNames, true)) {
+                if ($nullLiteral || array_key_exists($key, $values)) {
+                    throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
+                }
+                $values[$key] = urldecode($value);
+
+                continue;
+            }
+            if ($strictMap && $key === $name) {
+                throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
+            }
+            if ($strictMap && str_starts_with($key, $prefix) && !str_ends_with($key, ']')) {
+                throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
+            }
+            if ($style === 'deepObject' && str_starts_with($key, $prefix) && str_ends_with($key, ']')) {
+                $fieldName = substr($key, strlen($prefix), -1);
+                if ($strictMap && ($nullLiteral || array_key_exists($fieldName, $values))) {
+                    throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
+                }
+                $values[$fieldName] = urldecode($value);
+            }
+        }
+
+        if ($nullLiteral) {
+            return null;
+        }
+
+        return $values;

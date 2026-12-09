@@ -1,10 +1,10 @@
-        $responseAlternatives = {{ op.serverMediaAlternatives()|php_export_inline|raw }};
+        $responseAlternatives = {{ op.response.serverMediaAlternatives()|php_export_inline|raw }};
         $statusAlternatives = $this->responseAlternativesForStatus($responseAlternatives, $result->statusCode);
         if ($statusAlternatives !== null) {
             $headers = $result->headers;
             $mediaType = $this->responseAlternativeMediaType($headers);
-{% if op.serverSingleSuccessMediaTypes() is not empty %}
-            $singleSuccessMediaTypes = {{ op.serverSingleSuccessMediaTypes()|php_export_inline|raw }};
+{% if op.response.serverSingleSuccessMediaTypes() is not empty %}
+            $singleSuccessMediaTypes = {{ op.response.serverSingleSuccessMediaTypes()|php_export_inline|raw }};
             $singleSuccessMediaType = $this->responseMediaTypeForStatus($singleSuccessMediaTypes, $result->statusCode);
             if ($mediaType === null && $singleSuccessMediaType !== null) {
                 $mediaType = $singleSuccessMediaType;
@@ -12,9 +12,9 @@
             }
 {% endif %}
             if ($mediaType === null || !isset($statusAlternatives[$mediaType])) {
-                throw new \UnexpectedValueException('Operation {{ op.operationId }} requires a declared response Content-Type.');
+                throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} requires a declared response Content-Type.');
             }
-{% if op.hasServerSentEventSuccessResponse() %}
+{% if op.response.hasServerSentEventSuccessResponse() %}
             if ($statusAlternatives[$mediaType] === 'stream') {
                 if (!is_iterable($result->body)) {
                     throw new \UnexpectedValueException('Server-sent event response body must be iterable.');

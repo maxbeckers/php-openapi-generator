@@ -1,0 +1,89 @@
+{% if schema.structure.isUnionWrapper %}
+
+    /**
+     * @param list<mixed> $matches
+     */
+    private static function unionJsonValue(mixed $value, bool $request, array $matches, mixed $responseJsonValue = null): mixed
+    {
+        foreach ($matches as $match) {
+            if (is_object($match) && !$match instanceof \stdClass) {
+                $method = $request ? 'toRequestJsonValue' : 'toResponseJsonValue';
+                if (is_callable([$match, $method])) {
+                    $serialized = $match->$method();
+                    if (is_array($value) && $serialized instanceof \stdClass) {
+                        $properties = get_object_vars($serialized);
+                        $ordered = new \stdClass();
+                        foreach ($value as $key => $_) {
+                            if (array_key_exists($key, $properties)) {
+                                $ordered->$key = $properties[$key];
+                            }
+                        }
+                        foreach ($properties as $key => $item) {
+                            if (!property_exists($ordered, (string) $key)) {
+                                $ordered->$key = $item;
+                            }
+                        }
+
+                        return $ordered;
+                    }
+
+                    return $serialized;
+                }
+            }
+        }
+        if (!$request && $value === [] && $responseJsonValue instanceof \stdClass) {
+            return $responseJsonValue;
+        }
+        if (is_array($value)) {
+            $arrayMatch = null;
+            foreach ($matches as $match) {
+                if (is_array($match) && array_is_list($match) && array_is_list($value)
+                    && count($match) === count($value)
+                ) {
+                    $arrayMatch = $match;
+                    break;
+                }
+            }
+            if ($arrayMatch === null && !$request && $responseJsonValue !== null) {
+                return $responseJsonValue;
+            }
+
+            $result = [];
+            $jsonShapeValues = $responseJsonValue instanceof \stdClass
+                ? get_object_vars($responseJsonValue)
+                : $responseJsonValue;
+            foreach ($value as $key => $item) {
+                $result[$key] = self::unionJsonValue(
+                    $item,
+                    $request,
+                    $arrayMatch !== null && array_key_exists($key, $arrayMatch) ? [$arrayMatch[$key]] : [],
+                    is_array($jsonShapeValues) && array_key_exists($key, $jsonShapeValues) ? $jsonShapeValues[$key] : null,
+                );
+            }
+
+            return $result;
+        }
+        if ($value instanceof \stdClass) {
+            $result = new \stdClass();
+            $jsonShapeValues = $responseJsonValue instanceof \stdClass
+                ? get_object_vars($responseJsonValue)
+                : [];
+            foreach (get_object_vars($value) as $key => $item) {
+                $result->$key = self::unionJsonValue(
+                    $item,
+                    $request,
+                    [],
+                    array_key_exists($key, $jsonShapeValues) ? $jsonShapeValues[$key] : null,
+                );
+            }
+
+            return $result;
+        }
+
+        if (!$request && $responseJsonValue !== null) {
+            return $responseJsonValue;
+        }
+
+        return $value;
+    }
+{% endif %}

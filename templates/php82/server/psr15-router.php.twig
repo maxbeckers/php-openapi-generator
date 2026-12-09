@@ -28,35 +28,35 @@
 {% set hasPathParams = routes|filter(route => route.names is not empty)|length > 0 %}
 {% for group in groups %}
 {% for op in group.operations %}
-{% set hasRequestBodies = hasRequestBodies or op.requestBodyType is not null %}
-{% set hasResponsePayloads = hasResponsePayloads or op.returnType != 'void' %}
-{% set hasJsonResponsePayloads = hasJsonResponsePayloads or ((op.returnType != 'void' or config.typedResponses) and op.serverRawSuccessContentType(config.typedResponses) is null) %}
-{% set hasParams = hasParams or op.allParams() is not empty %}
-{% set hasScalarParams = hasScalarParams or op.allParams()|filter(p => not p.isObject)|length > 0 %}
-{% set hasObjectParams = hasObjectParams or op.allParams()|filter(p => p.isObject)|length > 0 %}
-{% set hasScalarQueryParams = hasScalarQueryParams or op.queryParams|filter(p => not p.isObject)|length > 0 %}
-{% set hasObjectQueryParams = hasObjectQueryParams or op.queryParams|filter(p => p.isObject)|length > 0 %}
-{% for p in op.queryParams %}
-{% if p.nullableDeepObject %}
+{% set hasRequestBodies = hasRequestBodies or op.request.type is not null %}
+{% set hasResponsePayloads = hasResponsePayloads or op.response.returnType != 'void' %}
+{% set hasJsonResponsePayloads = hasJsonResponsePayloads or ((op.response.returnType != 'void' or config.typedResponses) and op.response.serverRawSuccessContentType(config.typedResponses) is null) %}
+{% set hasParams = hasParams or op.parameters.allParams() is not empty %}
+{% set hasScalarParams = hasScalarParams or op.parameters.allParams()|filter(p => not p.type.isObject)|length > 0 %}
+{% set hasObjectParams = hasObjectParams or op.parameters.allParams()|filter(p => p.type.isObject)|length > 0 %}
+{% set hasScalarQueryParams = hasScalarQueryParams or op.parameters.query|filter(p => not p.type.isObject)|length > 0 %}
+{% set hasObjectQueryParams = hasObjectQueryParams or op.parameters.query|filter(p => p.type.isObject)|length > 0 %}
+{% for p in op.parameters.query %}
+{% if p.constraints.nullableDeepObject %}
 {% set hasNullableDeepObjectParams = true %}
-{% set unsetValueType = p.unsetValueType %}
+{% set unsetValueType = p.type.unsetValueType %}
 {% endif %}
 {% endfor %}
-{% set hasJsonBodies = hasJsonBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['json', 'json-multipart', 'json-multipart-distinct']) %}
-{% set hasRawBodies = hasRawBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'raw') %}
-{% set hasMultipartBodies = hasMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
-{% set hasJsonMultipartBodies = hasJsonMultipartBodies or (op.requestBodyType is not null and op.requestBodyEncoding in ['json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
-{% set hasFormBodies = hasFormBodies or (op.requestBodyType is not null and op.requestBodyEncoding == 'form') %}
-{% set hasEnumBodies = hasEnumBodies or op.requestBodyIsEnum %}
-{% set hasTypedRawResponses = hasTypedRawResponses or (config.typedResponses and (op.serverRawSuccessContentType(config.typedResponses) is not null or op.serverRawErrorContentTypes() is not empty)) %}
-{% set hasErrorMediaAlternatives = hasErrorMediaAlternatives or (config.typedResponses and (op.serverErrorMediaAlternatives() is not empty or op.serverMediaAlternatives() is not empty)) %}
-{% set hasRawErrorContentTypes = hasRawErrorContentTypes or (config.typedResponses and op.serverRawErrorContentTypes() is not empty) %}
-{% set hasSingleSuccessMediaTypes = hasSingleSuccessMediaTypes or (config.typedResponses and op.serverSingleSuccessMediaTypes() is not empty) %}
-{% set hasJsonSuccessContentTypes = hasJsonSuccessContentTypes or ((op.returnType != 'void' or config.typedResponses) and op.serverJsonSuccessContentTypes() is not empty and op.serverRawSuccessContentType(config.typedResponses) is null) %}
-{% set hasSingleJsonSuccessModels = hasSingleJsonSuccessModels or (config.typedResponses and op.serverSingleJsonSuccessModels is not empty) %}
-{% set hasTypedBodylessResponses = hasTypedBodylessResponses or (config.typedResponses and (op.serverBodylessErrorCodes() is not empty or op.hasEmptyNotModifiedResponse() or op.emptySuccessCodes() is not empty)) %}
-{% set hasDirectServerSentEvents = hasDirectServerSentEvents or (config.typedResponses and op.serverSentEventSuccessStatuses()|filter(status => status not in op.serverSentEventMediaSelectionStatuses()) is not empty) %}
-{% set hasWildcardRawResponses = hasWildcardRawResponses or (config.typedResponses and op.serverRawSuccessContentType(config.typedResponses) is not null and '*' in op.serverRawSuccessContentType(config.typedResponses)) %}
+{% set hasJsonBodies = hasJsonBodies or (op.request.type is not null and op.request.encoding in ['json', 'json-multipart', 'json-multipart-distinct']) %}
+{% set hasRawBodies = hasRawBodies or (op.request.type is not null and op.request.encoding == 'raw') %}
+{% set hasMultipartBodies = hasMultipartBodies or (op.request.type is not null and op.request.encoding in ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
+{% set hasJsonMultipartBodies = hasJsonMultipartBodies or (op.request.type is not null and op.request.encoding in ['json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
+{% set hasFormBodies = hasFormBodies or (op.request.type is not null and op.request.encoding == 'form') %}
+{% set hasEnumBodies = hasEnumBodies or op.request.isEnum %}
+{% set hasTypedRawResponses = hasTypedRawResponses or (config.typedResponses and (op.response.serverRawSuccessContentType(config.typedResponses) is not null or op.response.serverRawErrorContentTypes() is not empty)) %}
+{% set hasErrorMediaAlternatives = hasErrorMediaAlternatives or (config.typedResponses and (op.response.serverErrorMediaAlternatives() is not empty or op.response.serverMediaAlternatives() is not empty)) %}
+{% set hasRawErrorContentTypes = hasRawErrorContentTypes or (config.typedResponses and op.response.serverRawErrorContentTypes() is not empty) %}
+{% set hasSingleSuccessMediaTypes = hasSingleSuccessMediaTypes or (config.typedResponses and op.response.serverSingleSuccessMediaTypes() is not empty) %}
+{% set hasJsonSuccessContentTypes = hasJsonSuccessContentTypes or ((op.response.returnType != 'void' or config.typedResponses) and op.response.serverJsonSuccessContentTypes() is not empty and op.response.serverRawSuccessContentType(config.typedResponses) is null) %}
+{% set hasSingleJsonSuccessModels = hasSingleJsonSuccessModels or (config.typedResponses and op.response.serverSingleJsonSuccessModels is not empty) %}
+{% set hasTypedBodylessResponses = hasTypedBodylessResponses or (config.typedResponses and (op.response.serverBodylessErrorCodes() is not empty or op.response.hasEmptyNotModifiedResponse() or op.response.emptySuccessCodes() is not empty)) %}
+{% set hasDirectServerSentEvents = hasDirectServerSentEvents or (config.typedResponses and op.response.serverSentEventSuccessStatuses()|filter(status => status not in op.response.serverSentEventMediaSelectionStatuses()) is not empty) %}
+{% set hasWildcardRawResponses = hasWildcardRawResponses or (config.typedResponses and op.response.serverRawSuccessContentType(config.typedResponses) is not null and '*' in op.response.serverRawSuccessContentType(config.typedResponses)) %}
 {% endfor %}
 {% endfor %}
 {% set nativeRequest = config.validationStrategy.name == 'NativeMethod' and config.validateServerRequest and hasRequestBodies %}
@@ -90,72 +90,11 @@ final class Psr15Router implements RequestHandlerInterface
 {% if hasDirectServerSentEvents or hasWildcardRawResponses %}
 {% include 'server/response-content-type.php.twig' %}
 {% endif %}
-{% if hasTypedBodylessResponses %}
-    private static function hasResponseBody(mixed $body): bool
-    {
-        return $body !== null;
-    }
-
-{% endif %}
-{% if hasJsonSuccessContentTypes or hasRawErrorContentTypes %}
-    /**
-     * @param array<int, string> $contentTypes
-     */
-    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
-    {
-        return $contentTypes[$statusCode] ?? null;
-    }
-
-{% endif %}
-{% if not config.typedResponses and hasJsonSuccessContentTypes %}
-    /**
-     * @param array<int, string> $contentTypes
-     *
-     * @return array<string, string>
-     */
-    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
-    {
-        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
-
-        return $contentType !== null
-            ? ['Content-Type' => $contentType]
-            : [];
-    }
-
-{% endif %}
+{% include 'server/psr15/response-status-helpers.php.twig' %}
 {% if config.typedResponses and hasErrorMediaAlternatives %}
 {% include 'server/response-alternative-helpers.php.twig' %}
 {% endif %}
-{% if hasSingleJsonSuccessModels %}
-    /**
-     * @param array<int, class-string> $models
-     */
-    private static function responseModelForStatus(array $models, int $statusCode): ?string
-    {
-        return $models[$statusCode] ?? null;
-    }
-
-{% endif %}
-{% if symfonyRequest or symfonyResponse %}
-    private readonly ValidatorInterface $validator;
-
-{% endif %}
-    public function __construct(
-        private readonly ResponseFactoryInterface $responseFactory,
-{% for group in groups %}
-        private readonly {{ group.className }}Interface $api{{ loop.index0 }},
-{% endfor %}
-        private readonly bool $useNotFoundResponses = false,
-{% if symfonyRequest or symfonyResponse %}
-        ?ValidatorInterface $validator = null,
-{% endif %}
-{% if symfonyRequest or symfonyResponse %}
-    ) {
-        $this->validator = $validator ?? Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
-    }
-{% else %}
-    ) {}
-{% endif %}
+{% include 'server/psr15/constructor.php.twig' %}
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
@@ -189,341 +128,7 @@ final class Psr15Router implements RequestHandlerInterface
 {% endif %}
 
                 return match ($route['id']) {
-{% for group in groups %}
-{% set groupIndex = loop.index0 %}
-{% for op in group.operations %}
-                    '{{ groupIndex }}_{{ loop.index0 }}' => $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $parameters),
-{% endfor %}
-{% endfor %}
-                    default => throw new \LogicException('Unknown route identifier.'),
-                };
-            }
-        }
-
-        if (!$this->useNotFoundResponses) {
-            return $this->responseFactory->createResponse(501);
-        }
-        if ($matchedPath === null) {
-            return $this->responseFactory->createResponse(404);
-        }
-
-        return $this->responseFactory->createResponse(405)->withHeader('Allow', implode(', ', array_unique($allowed)));
-    }
-
-{% for group in groups %}
-{% set groupIndex = loop.index0 %}
-{% for op in group.operations %}
-    /**
-     * @param array<string, string> $pathParameters
-     */
-    private function operation{{ groupIndex }}_{{ loop.index0 }}(ServerRequestInterface $request, array $pathParameters): ResponseInterface
-    {
-{% if op.allParams() is not empty or op.requestBodyType is not null %}
-        try {
-{% for p in op.allParams() %}
-{% if p.in == 'path' %}
-{% set raw = '$pathParameters[' ~ (p.wireName|php_export) ~ '] ?? null' %}
-{% elseif p.in == 'query' %}
-{% if p.isObject %}
-{% set raw = '$this->queryObjectValues($request, ' ~ (p.wireName|php_export) ~ ', ' ~ (p.queryMapBounds is not null ? 'true' : 'false') ~ ', ' ~ (p.style|php_export) ~ ', ' ~ (p.objectFieldTypes|keys|php_export_inline|raw) ~ ', ' ~ (p.nullableDeepObject ? 'true' : 'false') ~ ')' %}
-{% else %}
-{% set raw = '$this->queryValues($request, ' ~ (p.wireName|php_export) ~ ')' %}
-{% endif %}
-{% elseif p.in == 'header' %}
-{% set raw = '$request->hasHeader(' ~ (p.wireName|php_export) ~ ') ? $request->getHeaderLine(' ~ (p.wireName|php_export) ~ ') : null' %}
-{% else %}
-{% set raw = '$request->getCookieParams()[' ~ (p.wireName|php_export) ~ '] ?? null' %}
-{% endif %}
-{% if p.isObject %}
-            $arg{{ loop.index0 }} = $this->parseObjectParameter({{ raw|raw }}, {{ p.wireName|php_export|raw }}, {{ p.required ? 'true' : 'false' }}, {% if p.objectClass() is not null %}{{ p.objectClass()|php_fqcn }}::class{% else %}null{% endif %}, {{ p.objectFieldTypes|php_export_inline|raw }}, {{ p.queryMapBounds|php_export_inline|raw }}, {{ p.nullableDeepObject ? 'true' : 'false' }});
-{% else %}
-            $arg{{ loop.index0 }} = $this->parseParameter({{ raw|raw }}, {{ p.wireName|php_export|raw }}, {{ p.valueType|php_export|raw }}, {{ p.required ? 'true' : 'false' }}, {{ p.isArray() ? 'true' : 'false' }}, {% if p.isArray() and not p.isMultiValueQuery() %}{{ p.arrayDelimiter()|php_export|raw }}{% else %}null{% endif %});
-{% endif %}
-{% endfor %}
-{% if op.requestBodyType is not null %}
-{% include 'server/psr15-request-body.php.twig' %}
-{% endif %}
-        } catch (\InvalidArgumentException|\JsonException|\ValueError|\TypeError $exception) {
-            return $this->errorResponse(400, $exception->getMessage());
-        }
-{% endif %}
-{% if op.requestBodyType is not null and (nativeRequest or symfonyRequest) %}
-        try {
-            $this->validate{{ nativeRequest ? 'Native' : 'Symfony' }}RequestPayload($body);
-        } catch (\InvalidArgumentException $exception) {
-            return $this->errorResponse(422, $exception->getMessage());
-        }
-{% endif %}
-
-{% if op.returnType != 'void' or config.typedResponses %}
-        $result = {% else %}        {% endif %}$this->api{{ groupIndex }}->{{ op.operationId }}({% for p in op.allParams() %}{% if not loop.first %}, {% endif %}$arg{{ loop.index0 }}{% endfor %}{% if op.requestBodyType is not null %}{% if op.allParams() is not empty %}, {% endif %}$body{% endif %});
-{% if config.typedResponses %}
-{% if op.serverBodylessErrorCodes() is not empty %}
-        if (in_array($result->statusCode, [{{ op.serverBodylessErrorCodes()|join(', ') }}], true)) {
-            if (self::hasResponseBody($result->body)) {
-                throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
-            }
-            $response = $this->responseFactory->createResponse($result->statusCode);
-            foreach ($result->headers as $name => $value) {
-                $response = $response->withHeader($name, $value);
-            }
-
-            return $response;
-        }
-{% endif %}
-{% set directStreamStatuses = op.serverSentEventSuccessStatuses()|filter(status => status not in op.serverSentEventMediaSelectionStatuses()) %}
-{% if directStreamStatuses is not empty %}
-        if (in_array($result->statusCode, {{ directStreamStatuses|php_export_inline|raw }}, true)) {
-            if (!is_iterable($result->body)) {
-                throw new \UnexpectedValueException('Server-sent event response body must be iterable.');
-            }
-            $headers = $result->headers;
-            $contentType = null;
-            foreach ($headers as $name => $value) {
-                if (!is_string($name)) {
-                    throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid response header name.');
-                }
-                if (strtolower($name) === 'content-type') {
-                    if ($contentType !== null) {
-                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid Content-Type.');
-                    }
-                    $contentType = self::responseContentType($value, '{{ op.operationId }}');
-                    if ($contentType !== 'text/event-stream') {
-                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
-                    }
-                }
-            }
-            $headers['Content-Type'] ??= 'text/event-stream';
-            $response = $this->responseFactory->createResponse($result->statusCode);
-            foreach ($headers as $name => $value) {
-                $response = $response->withHeader($name, $value);
-            }
-
-            return $response->withBody(new ServerSentEventBody($result->body));
-        }
-{% endif %}
-{% if op.serverMediaAlternatives() is not empty %}
-{% include 'server/response-alternatives.php.twig' with {psr15: true} %}
-{% endif %}
-{% if op.serverErrorMediaAlternatives() is not empty %}
-        $errorMediaAlternatives = {{ op.serverErrorMediaAlternatives()|php_export_inline|raw }};
-        $errorAlternative = $this->responseAlternativesForStatus($errorMediaAlternatives, $result->statusCode);
-        if ($errorAlternative !== null) {
-            $mediaType = null;
-            foreach ($result->headers as $name => $value) {
-                if (!is_string($name)) {
-                    throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid response header name.');
-                }
-                if (strtolower($name) === 'content-type') {
-                    $values = is_array($value) ? $value : [$value];
-                    if ($mediaType !== null || !array_is_list($values) || count($values) !== 1) {
-                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an invalid Content-Type.');
-                    }
-                    $mediaType = strtolower(trim(explode(';', $values[0], 2)[0]));
-                }
-            }
-            $alternative = $errorAlternative;
-            if ($mediaType === $alternative['raw']) {
-                if (!is_string($result->body)) {
-                    throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a non-string raw error body.');
-                }
-                $response = $this->responseFactory->createResponse($result->statusCode);
-                foreach ($result->headers as $name => $value) {
-                    $response = $response->withHeader($name, $value);
-                }
-                $response->getBody()->write($result->body);
-
-                return $response;
-            }
-            if ($mediaType !== $alternative['json'] || !($result->body instanceof $alternative['model'])) {
-                throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible error representation.');
-            }
-{% if nativeResponse or symfonyResponse %}
-            $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result->body);
-{% endif %}
-            return $this->jsonResponse($result->body, $result->statusCode, $result->headers, true);
-        }
-{% endif %}
-{% if op.serverRawErrorContentTypes() is not empty %}
-        $rawErrorTypes = {{ op.serverRawErrorContentTypes()|php_export_inline|raw }};
-        $rawErrorType = self::contentTypeForStatus($rawErrorTypes, $result->statusCode);
-        if ($rawErrorType !== null) {
-            $rawBody = $this->rawResponseBody($result->body);
-            $response = $this->responseFactory->createResponse($result->statusCode);
-            $hasContentType = false;
-            foreach ($result->headers as $name => $value) {
-                if (strtolower($name) === 'content-type') {
-                    $values = is_array($value) ? $value : [$value];
-                    if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== strtolower(trim(explode(';', $rawErrorType, 2)[0]))) {
-                        throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
-                    }
-                    $hasContentType = true;
-                }
-                $response = $response->withHeader($name, $value);
-            }
-            if (!$response->hasHeader('Content-Type')) {
-                $response = $response->withHeader('Content-Type', $rawErrorType);
-            }
-            $response->getBody()->write($rawBody);
-
-            return $response;
-        }
-{% endif %}
-{% if op.hasEmptyNotModifiedResponse() %}
-        if ($result->statusCode === 304) {
-            if (self::hasResponseBody($result->body)) {
-                throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
-            }
-            $response = $this->responseFactory->createResponse(304);
-            foreach ($result->headers as $name => $value) {
-                $response = $response->withHeader($name, $value);
-            }
-
-            return $response;
-        }
-{% endif %}
-{% if op.documentedSuccessStatusCodes() is empty and not op.hasDefaultSuccessResponse() %}
-        throw new \UnexpectedValueException(sprintf(
-            'Undocumented success status %d returned by operation "%s".',
-            $result->statusCode,
-            '{{ op.operationId }}',
-        ));
-{% else %}
-        $allowedStatuses = [{{ op.documentedSuccessStatusCodes()|join(', ') }}];
-        if ($result->statusCode < 200 || $result->statusCode >= 300
-{% if not op.hasDefaultSuccessResponse() %}
-            || !in_array($result->statusCode, $allowedStatuses, true)
-{% endif %}
-        ) {
-            throw new \UnexpectedValueException(sprintf(
-                'Undocumented success status %d returned by operation "%s".',
-                $result->statusCode,
-                '{{ op.operationId }}',
-            ));
-        }
-{% if op.emptySuccessCodes() is not empty %}
-        if (in_array($result->statusCode, [{{ op.emptySuccessCodes()|join(', ') }}], true)) {
-            if (self::hasResponseBody($result->body)) {
-                throw new \UnexpectedValueException('Operation {{ op.operationId }} returned a body for a response declared without content.');
-            }
-            $response = $this->responseFactory->createResponse($result->statusCode);
-            foreach ($result->headers as $name => $value) {
-                $response = $response->withHeader($name, $value);
-            }
-
-            return $response;
-        }
-{% endif %}
-{% if op.serverSingleJsonSuccessModels is not empty %}
-{% include 'server/single-json-success-models.php.twig' %}
-{% endif %}
-{% if nativeResponse or symfonyResponse %}
-{% if op.returnType != 'void' and not op.returnsNullable %}
-        $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result->body);
-{% elseif op.returnType != 'void' %}
-        if ($result->body !== null) {
-            $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result->body);
-        }
-{% endif %}
-{% endif %}
-
-{% if op.serverRawSuccessContentType(config.typedResponses) is not null %}
-{% set rawSuccessType = op.serverRawSuccessContentType(config.typedResponses) %}
-        $rawBody = $this->rawResponseBody($result->body);
-        $response = $this->responseFactory->createResponse($result->statusCode);
-        $hasContentType = false;
-        foreach ($result->headers as $name => $value) {
-            if (strtolower($name) === 'content-type') {
-{% if '*' in rawSuccessType %}
-                $actualType = self::responseContentType($value, '{{ op.operationId }}');
-                if ($hasContentType || preg_match('/^[a-z0-9!#$%&\x27+.^_`|~-]+\/[a-z0-9!#$%&\x27+.^_`|~-]+$/', $actualType) !== 1{% if rawSuccessType|split('/')|first != '*' %} || !str_starts_with($actualType, {{ (rawSuccessType|split('/')|first|lower ~ '/')|php_export|raw }}){% endif %}) {
-{% else %}
-                $values = is_array($value) ? $value : [$value];
-                if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== {{ rawSuccessType|split(';')|first|trim|lower|php_export|raw }}) {
-{% endif %}
-                    throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
-                }
-                $hasContentType = true;
-            }
-            $response = $response->withHeader($name, $value);
-        }
-{% if '*' in rawSuccessType %}
-        if (!$hasContentType) {
-            throw new \UnexpectedValueException('Operation {{ op.operationId }} requires a concrete Content-Type for its wildcard response.');
-        }
-{% else %}
-        if (!$response->hasHeader('Content-Type')) {
-            $response = $response->withHeader('Content-Type', {{ rawSuccessType|php_export|raw }});
-        }
-{% endif %}
-        $response->getBody()->write($rawBody);
-
-        return $response;
-{% else %}
-{% if op.serverJsonSuccessContentTypes() is not empty %}
-{% include 'server/json-response-headers.php.twig' %}
-
-{% endif %}
-        return $this->jsonResponse($result->body, $result->statusCode, {% if op.serverJsonSuccessContentTypes() is not empty %}$headers{% else %}$result->headers{% endif %});
-{% endif %}
-{% endif %}
-{% else %}
-{% if op.returnType == 'void' %}
-
-        return $this->responseFactory->createResponse({{ op.successCodes[0] ?? 204 }});
-{% else %}
-{% if op.returnsNullable %}
-        if ($result === null) {
-            return $this->responseFactory->createResponse({{ op.emptySuccessCodes()[0] ?? op.primarySuccessCode() }});
-        }
-{% endif %}
-{% if nativeResponse or symfonyResponse %}
-        $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result);
-{% endif %}
-        $status = {{ op.primarySuccessCode() }};
-{% if op.returnTypes|length > 1 and not op.returnsArray %}
-{% for code, type in op.successResponses %}
-{% if type is not null and '\\' in type and '|' not in type and not (type ends with '[]') and code matches '/^[0-9]+$/' and code != op.primarySuccessCode() %}
-        if ($result instanceof {{ type|php_fqcn }}) {
-            $status = {{ code }};
-        }
-{% endif %}
-{% endfor %}
-{% endif %}
-
-{% if op.serverRawSuccessContentType(config.typedResponses) is not null %}
-        $response = $this->responseFactory->createResponse($status)->withHeader('Content-Type', {{ op.serverRawSuccessContentType(config.typedResponses)|php_export|raw }});
-        $response->getBody()->write($result);
-
-        return $response;
-{% else %}
-{% if op.serverJsonSuccessContentTypes() is not empty %}
-        $jsonContentTypes = {{ op.serverJsonSuccessContentTypes()|php_export_inline|raw }};
-
-        return $this->jsonResponse($result, $status, self::jsonContentTypeHeaders($jsonContentTypes, $status));
-{% else %}
-        return $this->jsonResponse($result, $status);
-{% endif %}
-{% endif %}
-{% endif %}
-{% endif %}
-    }
-
-{% endfor %}
-{% endfor %}
-{% if nativeRequest or nativeResponse %}
-{% if nativeRequest and not nativeResponse %}
-{{ validation.renderNativePayloadMethod('    ', false, nativeRequest, nativeResponse)|trim("\n") }}
-{% else %}
-{{ validation.renderNativePayloadMethod('    ', false, nativeRequest, nativeResponse) }}
-{% endif %}
-{% endif %}
-{% if symfonyRequest or symfonyResponse %}
-{% if symfonyRequest and not symfonyResponse %}
-{{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse)|trim("\n") }}
-{% else %}
-{{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse) }}
-{% endif %}
-{% endif %}
+{% include 'server/psr15/operations.php.twig' %}
+{% include 'server/psr15/validation-methods.php.twig' %}
 {% include 'server/psr15-helpers.php.twig' %}
 }

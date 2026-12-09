@@ -1,0 +1,77 @@
+        $fields = $request->request->all();
+        $files = $request->files->all();
+        foreach (array_intersect_key($metadata, $fields, $files) as $name => $_field) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart field "%s" cannot be both a form field and an uploaded file.', $name));
+        }
+{% if config.frameworkTarget.value == 'symfony' %}
+        $data = array_replace_recursive($fields, $files);
+{% else %}
+        $data = $request->all();
+{% endif %}
+        foreach ($metadata as $name => $field) {
+            if ($field['array'] && !in_array($field['type'], ['binary-array', 'binary-choice'], true)
+                && array_key_exists($name, $data)
+                && (!is_array($data[$name]) || !array_is_list($data[$name]) || $data[$name] === [])
+            ) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart field "%s" must be a non-empty list.', $name));
+            }
+            if ($field['type'] === 'binary-choice' && array_key_exists($name, $data)) {
+                $files = is_array($data[$name]) ? $data[$name] : [$data[$name]];
+                if (is_array($data[$name]) && !array_is_list($data[$name])) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must be a list.', $name));
+                }
+                foreach ($files as $file) {
+                    if (!$file instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                    }
+                }
+                continue;
+            }
+            if ($field['type'] === 'binary-object-choice' && array_key_exists($name, $data)) {
+                if ($data[$name] instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                    continue;
+                }
+                if (!is_string($data[$name])) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart field "%s" must be a file or a JSON object.', $name));
+                }
+                try {
+                    $value = json_decode($data[$name], false, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $exception) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid multipart JSON field "%s".', $name), $exception);
+                }
+                if (!$value instanceof \stdClass) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart JSON field "%s" must be an object.', $name));
+                }
+                $data[$name] = get_object_vars($value);
+                continue;
+            }
+            if ($field['type'] !== 'binary-array' || !array_key_exists($name, $data)) {
+                continue;
+            }
+            if (!is_array($data[$name]) || !array_is_list($data[$name]) || $data[$name] === []) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must be a non-empty list.', $name));
+            }
+            foreach ($data[$name] as $file) {
+                if (!$file instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                }
+            }
+        }
+        $normalize = static function (mixed $value) use (&$normalize): mixed {
+            if ($value instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                if ($value->getError() !== UPLOAD_ERR_OK) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unable to read uploaded request file.');
+                }
+                try {
+                    return $value->getContent();
+                } catch (\RuntimeException $exception) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unable to read uploaded request file.', $exception);
+                }
+            }
+            if (is_array($value)) {
+                return array_map($normalize, $value);
+            }
+
+            return $value;
+        };
+        $data = $normalize($data);

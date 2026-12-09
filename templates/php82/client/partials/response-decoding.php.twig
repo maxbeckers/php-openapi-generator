@@ -1,0 +1,5 @@
+{% if hasResponsePayloads %}
+{% include 'client/partials/response-status-content-types.php.twig' %}
+{% include 'client/partials/response-content-type-matching.php.twig' %}
+{% include 'client/partials/response-body-decoding.php.twig' %}
+{% endif %}

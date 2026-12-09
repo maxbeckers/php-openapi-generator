@@ -21,8 +21,8 @@ readonly class WebhookOperationContext
      */
     public function payloadType(): string
     {
-        return $this->operation->requestBodyType !== null
-            ? $this->operation->requestBodySignatureType()
+        return $this->operation->request->type !== null
+            ? $this->operation->request->requestBodySignatureType()
             : 'mixed';
     }
 
@@ -32,10 +32,10 @@ readonly class WebhookOperationContext
     public function responseMapping(): string
     {
         $mapping = [];
-        foreach ($this->operation->successResponses as $status => $type) {
+        foreach ($this->operation->response->successResponses as $status => $type) {
             $mapping[] = $status . ' => ' . ($type === null ? 'no content' : TypeName::short($type));
         }
-        foreach ($this->operation->errorResponses as $status => $type) {
+        foreach ($this->operation->response->errorResponses as $status => $type) {
             $mapping[] = $status . ' => ' . ($type === null ? 'no content' : TypeName::short($type));
         }
 

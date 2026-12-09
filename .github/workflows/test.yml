@@ -72,12 +72,12 @@ jobs:
             target: laravel
             php-version: '8.2'
             dependency: orchestra/testbench
-            constraint: ^11.0
-          - name: Laravel 13 / PHP 8.5
+            constraint: ^10.0
+          - name: Laravel 13 / PHP 8.6
             target: laravel
-            php-version: '8.5'
+            php-version: '8.6'
             dependency: orchestra/testbench
-            constraint: ^13.0
+            constraint: ^11.0
 
     steps:
       - uses: actions/checkout@v4

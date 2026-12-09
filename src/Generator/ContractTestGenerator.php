@@ -51,40 +51,40 @@ readonly class ContractTestGenerator
     private function contract(OperationContext $operation): array
     {
         $parameters = [];
-        foreach ($operation->allParams() as $parameter) {
+        foreach ($operation->parameters->allParams() as $parameter) {
             $parameters[] = [
-                'name' => $parameter->wireName,
-                'in' => $parameter->in,
-                'type' => $parameter->phpType,
-                'required' => $parameter->required,
-                'style' => $parameter->style,
-                'explode' => $parameter->explode,
+                'name' => $parameter->identity->wireName,
+                'in' => $parameter->identity->in,
+                'type' => $parameter->type->phpType,
+                'required' => $parameter->constraints->required,
+                'style' => $parameter->serialization->style,
+                'explode' => $parameter->serialization->explode,
             ];
         }
 
         $responses = [];
-        foreach ($operation->operation->responses as $status => $response) {
+        foreach ($operation->response->operation->responses as $status => $response) {
             $status = (string) $status;
             $responses[] = [
                 'status' => $status,
                 'category' => $this->statusCategory($status),
-                'bodyType' => $operation->successResponses[$status]
-                    ?? $operation->errorResponses[$status]
+                'bodyType' => $operation->response->successResponses[$status]
+                    ?? $operation->response->errorResponses[$status]
                     ?? null,
                 'contentTypes' => array_keys($response->content),
             ];
         }
 
-        $requestBody = $operation->operation->requestBody;
+        $requestBody = $operation->response->operation->requestBody;
 
         return [
-            'operationId' => $operation->operationId,
-            'method' => strtoupper($operation->httpMethod),
-            'path' => $operation->path,
+            'operationId' => $operation->identity->operationId,
+            'method' => strtoupper($operation->identity->httpMethod),
+            'path' => $operation->identity->path,
             'parameters' => $parameters,
             'requestBody' => $requestBody === null ? null : [
-                'type' => $operation->requestBodyType,
-                'required' => $operation->requestBodyRequired,
+                'type' => $operation->request->type,
+                'required' => $operation->request->required,
                 'contentTypes' => array_keys($requestBody->content),
             ],
             'responses' => $responses,

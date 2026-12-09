@@ -39,7 +39,7 @@ class ApiGroupContext
     public function hasErrorExceptionClasses(): bool
     {
         foreach ($this->operations as $operation) {
-            if ($operation->errorExceptionClasses() !== []) {
+            if ($operation->response->errorExceptionClasses() !== []) {
                 return true;
             }
         }
@@ -57,7 +57,7 @@ class ApiGroupContext
         $schemes = $this->securitySchemes;
         if ($operation !== null) {
             $schemes = [];
-            foreach ($operation->security ?? [] as $alternative) {
+            foreach ($operation->security->alternatives ?? [] as $alternative) {
                 foreach ($alternative as $schemeName) {
                     if (isset($this->securitySchemes[$schemeName])) {
                         $schemes[$schemeName] = $this->securitySchemes[$schemeName];

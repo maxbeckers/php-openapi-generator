@@ -1,0 +1,7 @@
+        if ($data === null) {
+{% if config.typedResponses %}
+            return new ApiResponse($statusCode, null, {{ responseHeaders }});
+{% else %}
+            return null;
+{% endif %}
+        }

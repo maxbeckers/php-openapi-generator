@@ -1,0 +1,25 @@
+    private function fillBuffer(): void
+    {
+        while (!$this->closed && !$this->ended && $this->buffer === '') {
+            if (!$this->started) {
+                $this->events->rewind();
+                $this->started = true;
+            } elseif ($this->advance) {
+                $this->events->next();
+                $this->advance = false;
+            }
+            if (!$this->events->valid()) {
+                $this->ended = true;
+
+                return;
+            }
+
+            $event = $this->events->current();
+            if (!$event instanceof ServerSentEvent) {
+                throw new \UnexpectedValueException('Server-sent event body must contain ServerSentEvent values.');
+            }
+            $this->buffer = ServerSentEventEncoder::encode($event);
+            $this->advance = true;
+        }
+    }
+

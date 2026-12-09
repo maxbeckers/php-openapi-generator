@@ -1,0 +1,99 @@
+{% import 'model/macros/hydration.php.twig' as model %}{% if isArray %}
+{% set elementType = prop.type.phpType|slice(0, prop.type.phpType|length - 2) %}
+{% set elementScalarTypes = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
+{% set isScalarArray = elementType in elementScalarTypes or elementType ends with '[]' %}
+{% set hasDiscriminatedUnionItems = prop.constraints.schema is not null and prop.constraints.schema.items is not null and prop.constraints.schema.items.discriminator is not null and (prop.constraints.schema.items.oneOf is not empty or prop.constraints.schema.items.anyOf is not empty) %}
+{% if hasDiscriminatedUnionItems %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data) ? array_map(static function ($item) {
+                if (!is_array($item) || !isset($item['{{ prop.constraints.schema.items.discriminator.propertyName }}'])) {
+                    return $item;
+                }
+
+                return match ($item['{{ prop.constraints.schema.items.discriminator.propertyName }}']) {
+{% for discValue, discClass in prop.constraints.itemDiscriminatorCases %}
+                    '{{ discValue }}' => {{ discClass }}::fromArray($item),
+{% endfor %}
+                    default => $item,
+                };
+            }, array_values($data['{{ prop.identity.wireName }}'])) : UnsetValue::Value,
+{% else %}
+            {{ prop.identity.phpName }}: array_map(static function ($item) {
+                if (!is_array($item) || !isset($item['{{ prop.constraints.schema.items.discriminator.propertyName }}'])) {
+                    return $item;
+                }
+
+                return match ($item['{{ prop.constraints.schema.items.discriminator.propertyName }}']) {
+{% for discValue, discClass in prop.constraints.itemDiscriminatorCases %}
+                    '{{ discValue }}' => {{ discClass }}::fromArray($item),
+{% endfor %}
+                    default => $item,
+                };
+            }, array_values($data['{{ prop.identity.wireName }}']{% if not checkedNonNull %} ?? []{% endif %})),
+{% endif %}
+{% elseif isScalarArray %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data) ? $data['{{ prop.identity.wireName }}'] : UnsetValue::Value,
+{% elseif checkedNonNull %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'],
+{% else %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'] ?? [],
+{% endif %}
+{% else %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data) ? array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.identity.wireName }}'])) : UnsetValue::Value,
+{% else %}
+            {{ prop.identity.phpName }}: array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.identity.wireName }}']{% if not checkedNonNull %} ?? []{% endif %})),
+{% endif %}
+{% endif %}
+{% else %}
+{% set elementType = prop.type.phpType|slice(1, prop.type.phpType|length - 3) %}
+{% set elementScalarTypes = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
+{% set isScalarArray = elementType in elementScalarTypes or elementType ends with '[]' %}
+{% set hasDiscriminatedUnionItems = prop.constraints.schema is not null and prop.constraints.schema.items is not null and prop.constraints.schema.items.discriminator is not null and (prop.constraints.schema.items.oneOf is not empty or prop.constraints.schema.items.anyOf is not empty) %}
+{% if hasDiscriminatedUnionItems %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ($data['{{ prop.identity.wireName }}'] === null ? null : array_map(static function ($item) {
+                    if (!is_array($item) || !isset($item['{{ prop.constraints.schema.items.discriminator.propertyName }}'])) {
+                        return $item;
+                    }
+
+                    return match ($item['{{ prop.constraints.schema.items.discriminator.propertyName }}']) {
+{% for discValue, discClass in prop.constraints.itemDiscriminatorCases %}
+                        '{{ discValue }}' => {{ discClass }}::fromArray($item),
+{% endfor %}
+                        default => $item,
+                    };
+                }, array_values($data['{{ prop.identity.wireName }}'])),
+{% else %}
+            {{ prop.identity.phpName }}: isset($data['{{ prop.identity.wireName }}']) ? array_map(static function ($item) {
+                if (!is_array($item) || !isset($item['{{ prop.constraints.schema.items.discriminator.propertyName }}'])) {
+                    return $item;
+                }
+
+                return match ($item['{{ prop.constraints.schema.items.discriminator.propertyName }}']) {
+{% for discValue, discClass in prop.constraints.itemDiscriminatorCases %}
+                    '{{ discValue }}' => {{ discClass }}::fromArray($item),
+{% endfor %}
+                    default => $item,
+                };
+            }, array_values($data['{{ prop.identity.wireName }}'])) : null,
+{% endif %}
+{% elseif isScalarArray %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data) ? $data['{{ prop.identity.wireName }}'] : UnsetValue::Value,
+{% else %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'] ?? null,
+{% endif %}
+{% else %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ($data['{{ prop.identity.wireName }}'] === null ? null : array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.identity.wireName }}']))),
+{% else %}
+            {{ prop.identity.phpName }}: isset($data['{{ prop.identity.wireName }}']) ? array_map(static fn($item) => {{ model.hydrateArrayItem(prop, elementType, config) }}, array_values($data['{{ prop.identity.wireName }}'])) : null,
+{% endif %}
+{% endif %}
+{% endif %}

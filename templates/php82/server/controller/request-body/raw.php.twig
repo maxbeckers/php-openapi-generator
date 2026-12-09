@@ -1,0 +1,1 @@
+        $body = $this->parseRawRequestBody($request, {% if op.request.contentTypes|length > 1 %}[{% for type in op.request.contentTypes %}{{ type|php_export|raw }}{% if not loop.last %}, {% endif %}{% endfor %}]{% else %}{{ op.request.contentType|php_export|raw }}{% endif %}{% if not op.request.required %}, false{% endif %});

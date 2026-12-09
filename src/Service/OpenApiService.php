@@ -7,19 +7,15 @@ namespace MaxBeckers\OpenApiGenerator\Service;
 use MaxBeckers\OpenApiGenerator\Support\FilePath;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
-use MaxBeckers\OpenApiGenerator\Config\EnumUnknownDefault;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
-use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
-use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Generator\ClientGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\ContractTestGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\ModelGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\OperationContextBuilder;
-use MaxBeckers\OpenApiGenerator\Generator\OperationFilter;
 use MaxBeckers\OpenApiGenerator\Generator\OperationSecurityMetadataGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentationRules;
 use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
@@ -33,10 +29,7 @@ use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
-use MaxBeckers\OpenApiGenerator\Validation\PreflightValidator;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
-use DateTimeImmutable;
-use DateTimeZone;
 use RuntimeException;
 
 /**
@@ -105,40 +98,14 @@ readonly class OpenApiService
     /** @return array<string, string> */
     private function prepare(GeneratorConfig $config, string $configDir, DiagnosticBag $diagnostics): array
     {
-        $validator = new PreflightValidator();
-        $validator->validateConfig($config, $diagnostics);
-        $specFile = FilePath::resolve($config->specFile, $configDir);
-        $spec = $this->loader->inspectFile($specFile, $diagnostics, $config->allowNullableObjectIntersection);
-        if ($spec === null) {
+        $prepared = (new OpenApiPreparationPipeline(
+            $this->loader,
+            new RequiredCompatibilityNormalizer(),
+        ))->prepare($config, $configDir, $diagnostics);
+        if ($prepared === null) {
             return [];
         }
-        $generationMeta = [
-            'generatedAt' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format(DATE_ATOM),
-            'openapiVersion' => $spec->openapi !== '' ? $spec->openapi : null,
-            'apiVersion' => $spec->info->version !== '' ? $spec->info->version : null,
-            'generatorVersion' => $this->resolveGeneratorVersion(),
-        ];
-
-        if (
-            !empty($config->includeTags) || !empty($config->excludeTags)
-            || !empty($config->includeOperationIds) || !empty($config->excludeOperationIds)
-            || !empty($config->includePaths) || !empty($config->excludePaths)
-        ) {
-            $filter = new OperationFilter();
-            $spec = $filter->filter(
-                $spec,
-                $config->includeTags,
-                $config->excludeTags,
-                $config->includeOperationIds,
-                $config->excludeOperationIds,
-                $config->includePaths,
-                $config->excludePaths,
-            );
-        }
-
-        $this->enableRequiredCompatibility($spec, $config);
-        $validator->validateSpec($spec, $this->loader->inspectedDocument(), $config, $diagnostics, $this->loader->sourceLocation(...));
-        $this->loader->annotateBundleDiagnostics($diagnostics);
+        $spec = $prepared->spec;
         if ($diagnostics->hasErrors()) {
             return [];
         }
@@ -147,7 +114,7 @@ readonly class OpenApiService
         $resolver = new SchemaResolver($naming);
         $templateBasePath = $this->findTemplatesDir();
         $templateEngine = new TemplateEngine($templateBasePath, $config->phpVersion, [
-            'generationMeta' => $generationMeta,
+            'generationMeta' => $prepared->generationMeta,
         ]);
 
         $modelGenerator = new ModelGenerator($config, $naming, $resolver, $templateEngine);
@@ -179,7 +146,7 @@ readonly class OpenApiService
         $symbols = [];
         foreach ($contexts as $context) {
             if ($modelGenerator->canGenerate($context)) {
-                $this->addSymbol($symbols, $context->schema->namespace . '\\' . $context->schema->className, $diagnostics);
+                $this->addSymbol($symbols, $context->schema->identity->namespace . '\\' . $context->schema->identity->className, $diagnostics);
                 $generated = $modelGenerator->generate($context);
                 foreach ($generated as $path => $content) {
                     $this->addFile($files, $filePaths, $path, $content, $diagnostics);
@@ -189,8 +156,8 @@ readonly class OpenApiService
         $hasOptionalProperties = false;
         if ($config->propertyPresenceMode === PropertyPresenceMode::Sentinel) {
             foreach ($contexts as $context) {
-                foreach ($context->schema->properties as $property) {
-                    if (!$property->required) {
+                foreach ($context->schema->structure->properties as $property) {
+                    if (!$property->constraints->required) {
                         $hasOptionalProperties = true;
                         break 2;
                     }
@@ -267,7 +234,7 @@ readonly class OpenApiService
                 $hasErrorAlternatives = false;
                 foreach ($groups as $group) {
                     foreach ($group->operations as $operation) {
-                        $hasErrorAlternatives = $hasErrorAlternatives || $operation->hasErrorAlternatives();
+                        $hasErrorAlternatives = $hasErrorAlternatives || $operation->response->hasErrorAlternatives();
                     }
                 }
                 if ($config->typedErrorResponses || $hasErrorAlternatives) {
@@ -277,7 +244,7 @@ readonly class OpenApiService
                     $exceptionClasses = [];
                     foreach ($groups as $group) {
                         foreach ($group->operations as $operation) {
-                            $exceptionClasses += $operation->errorExceptionClasses();
+                            $exceptionClasses += $operation->response->errorExceptionClasses();
                         }
                     }
                     foreach ($exceptionClasses as $class) {
@@ -327,83 +294,6 @@ readonly class OpenApiService
         }
 
         return $files;
-    }
-
-    private function enableRequiredCompatibility(
-        OpenApiSpec $spec,
-        GeneratorConfig $config,
-    ): void {
-        $isSymfonyClient = $config->generationTarget === GenerationTarget::Client
-            && $config->httpClient === HttpClientAdapter::SymfonyHttpClient;
-        $isSymfonyServer = $config->generationTarget === GenerationTarget::Server
-            && $config->frameworkTarget === FrameworkTarget::Symfony;
-        $enabled = ($config->generationTarget === GenerationTarget::Client && $config->autoEnableClientCompatibility)
-            || ($config->generationTarget === GenerationTarget::Server && $config->autoEnableServerCompatibility
-                && in_array($config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel, FrameworkTarget::Psr15], true))
-            || ($config->autoEnableSymfonyCompatibility && ($isSymfonyClient || $isSymfonyServer));
-        if (!$enabled) {
-            return;
-        }
-
-        $hasMultipart = false;
-        $needsTypedResponses = false;
-        $inferredJsonMediaTypes = [];
-        $responseRules = new ResponseRepresentationRules($config->jsonResponseMediaTypes);
-        foreach ($spec->paths as $pathItem) {
-            foreach ($pathItem->getOperations() as $operation) {
-                $hasMultipart = $hasMultipart
-                    || isset($operation->requestBody?->content['multipart/form-data']);
-                foreach ($operation->responses as $status => $response) {
-                    $needsTypedResponses = $needsTypedResponses
-                        || count($response->content) > 1
-                        || ($response->headers !== []);
-                    foreach ($response->content as $mediaType => $_) {
-                        if ($responseRules->isInferredObjectJson((string) $mediaType)) {
-                            $normalizedType = $responseRules->normalize((string) $mediaType);
-                            $inferredJsonMediaTypes[$normalizedType] = true;
-                        }
-                        $needsTypedResponses = $needsTypedResponses
-                            || $responseRules->kind((string) $mediaType) === 'stream'
-                            || ($config->generationTarget === GenerationTarget::Server
-                                && preg_match('/^[45][0-9]{2}$/', (string) $status) === 1
-                                && $responseRules->kind((string) $mediaType) !== 'json')
-                            || ($config->generationTarget === GenerationTarget::Server
-                                && preg_match('/^2[0-9]{2}$/', (string) $status) === 1
-                                && $responseRules->kind((string) $mediaType) !== 'json');
-                    }
-                }
-            }
-        }
-
-        foreach (array_keys($inferredJsonMediaTypes) as $mediaType) {
-            if (!in_array($mediaType, $config->jsonResponseMediaTypes, true)) {
-                $config->jsonResponseMediaTypes[] = $mediaType;
-            }
-        }
-        if ($hasMultipart) {
-            $config->propertyPresenceMode = PropertyPresenceMode::Sentinel;
-            $config->validationStrategy = ValidationStrategy::NativeMethod;
-            $config->enumUnknownDefault = EnumUnknownDefault::Throw;
-            $config->assumeJsonMultipartNullableScalars = true;
-            $config->assumeJsonMultipartNullableUnions = true;
-            $config->assumeBracketedMultipartObjects = true;
-            if ($config->generationTarget === GenerationTarget::Client
-                || in_array($config->frameworkTarget, [FrameworkTarget::Symfony, FrameworkTarget::Laravel], true)
-            ) {
-                $config->symfonyRawMultipart = true;
-            }
-            if ($config->generationTarget === GenerationTarget::Client) {
-                $config->validateClientRequest = true;
-                $config->validateClientResponse = true;
-            } else {
-                $config->validateServerRequest = true;
-                $config->validateServerResponse = true;
-            }
-        }
-
-        if ($needsTypedResponses && !$config->typedResponses) {
-            $config->typedResponses = true;
-        }
     }
 
     private function hoistSimpleInlineResponses(OpenApiSpec $spec, GeneratorConfig $config): void
@@ -628,16 +518,4 @@ readonly class OpenApiService
         throw new RuntimeException('Could not locate the templates/ directory.');
     }
 
-    private function resolveGeneratorVersion(): ?string
-    {
-        if (!class_exists(\Composer\InstalledVersions::class)) {
-            return null;
-        }
-
-        if (!\Composer\InstalledVersions::isInstalled('maxbeckers/php-openapi-generator')) {
-            return null;
-        }
-
-        return \Composer\InstalledVersions::getPrettyVersion('maxbeckers/php-openapi-generator');
-    }
 }

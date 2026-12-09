@@ -1,0 +1,68 @@
+        foreach ($metadata as $name => $field) {
+            if ($field['type'] === 'bracketed-object' && array_key_exists($name, $data)
+                && $data[$name] !== null && !is_array($data[$name])
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart field "%s" must be a parsed object.', $name));
+            }
+            if (str_starts_with($field['type'], 'json-') && $field['type'] !== 'json-object' && array_key_exists($name, $data)) {
+                if (!is_string($data[$name])) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name));
+                }
+                try {
+                    $value = json_decode($data[$name], false, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $exception) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name), previous: $exception);
+                }
+                if ($field['type'] === 'json-string-object') {
+                    if ($value !== null && !is_string($value) && !$value instanceof \stdClass) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be a string, object or null.', $name));
+                    }
+                    $data[$name] = $value instanceof \stdClass ? get_object_vars($value) : $value;
+                    continue;
+                }
+                $valid = $value === null || match ($field['type']) {
+                    'json-string' => is_string($value),
+                    'json-int' => is_int($value),
+                    'json-float' => is_int($value) || (is_float($value) && is_finite($value)),
+                    'json-bool' => is_bool($value),
+                    default => false,
+                };
+                if (!$valid) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name));
+                }
+                $data[$name] = $value;
+                continue;
+            }
+            if ($field['type'] === 'json-object' && array_key_exists($name, $data)) {
+                if (!is_string($data[$name])) {
+                    throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be an object.', $name));
+                }
+                try {
+                    $value = json_decode($data[$name], false, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $exception) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $name), previous: $exception);
+                }
+                if (!$value instanceof \stdClass) {
+                    throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be an object.', $name));
+                }
+                $data[$name] = get_object_vars($value);
+                continue;
+            }
+            if (in_array($field['type'], ['string', 'binary-array', 'binary-choice'], true) || !array_key_exists($name, $data)) {
+                continue;
+            }
+            if ($field['array'] && is_array($data[$name])) {
+                foreach ($data[$name] as $index => $value) {
+                    if (is_string($value)) {
+                        $data[$name][$index] = $this->castUrlEncodedValue($value, $name, $field['type']);
+                    }
+                }
+            } elseif (is_string($data[$name])) {
+                $data[$name] = $this->castUrlEncodedValue($data[$name], $name, $field['type']);
+            }
+        }
+        foreach ($metadata as $name => $field) {
+            if (($field['required'] ?? false) && !array_key_exists($name, $data)) {
+                throw new \InvalidArgumentException(sprintf('Missing required multipart field "%s".', $name));
+            }
+        }

@@ -19,22 +19,22 @@ interface {{ webhooks.providerInterfaceName }}
 {% set op = webhook.operation %}
 {% if config.generatePhpDoc %}
     /**
-{% if op.summary is not null %}
-     * {{ op.summary|php_doc|raw }}
+{% if op.identity.summary is not null %}
+     * {{ op.identity.summary|php_doc|raw }}
 {% endif %}
-{% if op.description is not null %}
+{% if op.identity.description is not null %}
      *
-     * {{ op.description|php_doc|raw }}
+     * {{ op.identity.description|php_doc|raw }}
 {% endif %}
      * @param {{ webhook.payloadType() }} $payload Webhook payload.
-{% if op.returnType != 'void' and op.returnType != 'mixed' %}
-     * @return {% if op.returnsArray %}list<{{ op.shortReturnItemType() }}>{% else %}{{ op.signatureReturnType() }}{% endif %}
+{% if op.response.returnType != 'void' and op.response.returnType != 'mixed' %}
+     * @return {% if op.response.returnsArray %}list<{{ op.response.shortReturnItemType() }}>{% else %}{{ op.response.signatureReturnType() }}{% endif %}
 {% endif %}
 {% if webhook.responseMapping() != '' %}
      * Response mapping: {{ webhook.responseMapping()|php_doc|raw }}
 {% endif %}
      */
 {% endif %}
-    public function {{ webhook.providerMethod }}({{ webhook.payloadType() }} $payload): {{ op.signatureReturnType() }};
+    public function {{ webhook.providerMethod }}({{ webhook.payloadType() }} $payload): {{ op.response.signatureReturnType() }};
 {% endfor %}
 }

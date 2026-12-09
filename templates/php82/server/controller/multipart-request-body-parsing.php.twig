@@ -1,0 +1,36 @@
+{% if hasFrameworkActions and hasMultipartRequestBodies %}
+{% if hasRawMultipartFileChoice %}
+{% include 'server/raw-multipart.php.twig' %}
+{% endif %}
+    /**
+     * @template T
+     *
+     * @param array<string, array{type: string, array: bool, required?: bool}> $metadata
+     * @param \Closure(array<array-key, mixed>): T                             $factory
+     *
+     * @return ($required is true ? T : T|null)
+     */
+    protected function parseMultipartRequestBody({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, array $metadata, \Closure $factory, bool $required = true{% if hasJsonMultipartRequestBodies %}, bool $allowEmpty = false{% endif %}): mixed
+    {
+{% include 'server/controller/multipart-input-normalization.php.twig' %}
+        if ($data === []{% if hasJsonMultipartRequestBodies %} && !$allowEmpty{% endif %}) {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        $this->assertRequestContentType($request, 'multipart/form-data');
+{% include 'server/controller/multipart-field-conversion.php.twig' %}
+
+        try {
+            return $factory($data);
+        } catch (\InvalidArgumentException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart request body: ' . $exception->getMessage(), $exception);
+        } catch (\TypeError|\ValueError $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart request body.', $exception);
+        }
+    }
+
+{% endif %}

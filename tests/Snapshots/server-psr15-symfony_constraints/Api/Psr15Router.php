@@ -96,6 +96,7 @@ final class Psr15Router implements RequestHandlerInterface
                 return match ($route['id']) {
                     '0_0' => $this->operation0_0($request, $parameters),
                     '1_0' => $this->operation1_0($request, $parameters),
+                    default => throw new \LogicException('Unknown route identifier.'),
                 };
             }
         }

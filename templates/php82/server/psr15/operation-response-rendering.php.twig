@@ -1,0 +1,38 @@
+{% if config.typedResponses %}
+{% include 'server/psr15/bodyless-error-response.php.twig' %}
+{% include 'server/psr15/direct-sse-response.php.twig' %}
+{% if op.response.serverMediaAlternatives() is not empty %}
+{% include 'server/response-alternatives.php.twig' with {psr15: true} %}
+{% endif %}
+{% include 'server/psr15/typed-error-response.php.twig' %}
+{% if op.response.hasEmptyNotModifiedResponse() %}
+        if ($result->statusCode === 304) {
+            if (self::hasResponseBody($result->body)) {
+                throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned a body for a response declared without content.');
+            }
+            $response = $this->responseFactory->createResponse(304);
+            foreach ($result->headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+
+            return $response;
+        }
+{% endif %}
+{% if op.response.documentedSuccessStatusCodes() is empty and not op.response.hasDefaultSuccessResponse() %}
+        throw new \UnexpectedValueException(sprintf(
+            'Undocumented success status %d returned by operation "%s".',
+            $result->statusCode,
+            '{{ op.identity.operationId }}',
+        ));
+{% else %}
+{% include 'server/psr15/success-status-validation.php.twig' %}
+{% if op.response.serverSingleJsonSuccessModels is not empty %}
+{% include 'server/single-json-success-models.php.twig' %}
+{% endif %}
+{% include 'server/psr15/success-payload-validation.php.twig' %}
+
+{% include 'server/psr15/success-response-construction.php.twig' %}
+{% endif %}
+{% else %}
+{% include 'server/psr15/untyped-success-response.php.twig' %}
+{% endif %}

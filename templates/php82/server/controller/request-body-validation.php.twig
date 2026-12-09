@@ -1,0 +1,11 @@
+{% if requestValidator is not null %}
+
+        try {
+            $this->{{ requestValidator }}($body);
+        } catch (\InvalidArgumentException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException($exception->getMessage(), $exception);
+        }
+
+{% elseif framework == 'laravel' and config.validateServerRequest and config.validationStrategy.name == 'LaravelValidation' %}
+        $this->validateLaravelRequestPayload($body);
+{% endif %}

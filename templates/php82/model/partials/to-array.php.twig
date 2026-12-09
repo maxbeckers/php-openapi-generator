@@ -1,0 +1,47 @@
+    /**
+     * @return {{ unionValueDocType }}
+     */
+    public function toArray(): {{ unionValuePhpType }}
+    {
+{% if schema.structure.isUnionWrapper %}
+        return $this->data;
+{% elseif isAdditionalPropertiesMap %}
+        return $this->additionalProperties;
+{% else %}
+{% if schema.structure.parentClass is not null %}
+        $data = parent::toArray();
+{% else %}
+{% if preservesAdditionalProperties %}
+        $data = $this->{{ extraName }};
+{% else %}
+        $data = [];
+{% endif %}
+{% endif %}
+{% for prop in schema.structure.properties %}
+{% set isNullableArray = prop.type.phpType starts with '?' and prop.type.phpType|slice(1) ends with '[]' and prop.type.phpType|slice(1) != '[]' %}
+{% set isArray = not isNullableArray and prop.type.phpType ends with '[]' and prop.type.phpType != 'array' %}
+{% set bareType = prop.type.phpType starts with '?' ? prop.type.phpType|slice(1) : prop.type.phpType %}
+{% set scalars = ['string', 'int', 'float', 'bool', 'mixed', 'array', 'null'] %}
+{% set isObjectProp = bareType not in scalars and not isArray and not isNullableArray %}
+{% set isInheritedNullable = schema.structure.parentConstructorProperties|filter(parentProp => parentProp.identity.phpName == prop.identity.phpName and (parentProp.type.nullable or parentProp.type.phpType starts with '?' or parentProp.type.phpType ends with '|null'))|length > 0 %}
+{% set isPhpNullable = prop.type.phpType starts with '?' or prop.type.phpType ends with '|null' or prop.constraints.isCircular or isInheritedNullable %}
+{% set hasDiscriminatedUnionItems = prop.constraints.schema is not null and prop.constraints.schema.items is not null and prop.constraints.schema.items.discriminator is not null and (prop.constraints.schema.items.oneOf is not empty or prop.constraints.schema.items.anyOf is not empty) %}
+{% if isArray %}
+{% set arrayElementType = prop.type.phpType|slice(0, prop.type.phpType|length - 2) %}
+{% elseif isNullableArray %}
+{% set arrayElementType = prop.type.phpType|slice(1, prop.type.phpType|length - 3) %}
+{% else %}
+{% set arrayElementType = '' %}
+{% endif %}
+{% set arrayElementScalars = ['string', 'int', 'float', 'bool', 'mixed', 'array'] %}
+{% set isScalarArray = isArray or isNullableArray ? (arrayElementType in arrayElementScalars) : false %}
+{% set isDateArray = (isArray or isNullableArray) and not isScalarArray and prop.constraints.schema.items is not null and prop.constraints.schema.items.format in ['date', 'date-time', 'date-time-only'] %}
+{% set isDateTime = prop.constraints.schema is not null and prop.constraints.schema.format in ['date-time', 'date-time-only'] %}
+{% set isDate = prop.constraints.schema is not null and prop.constraints.schema.format == 'date' %}
+{% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+{% include 'model/partials/to-array-property.php.twig' %}
+{% endfor %}
+
+        return $data;
+{% endif %}
+    }

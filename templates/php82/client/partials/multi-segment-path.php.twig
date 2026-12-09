@@ -1,0 +1,14 @@
+{% if group.operations|filter(op => op.parameters.multiSegmentRequirements() is not empty)|length > 0 %}
+    private function encodeMultiSegmentPath(string $value): string
+    {
+        $segments = explode('/', $value);
+        foreach ($segments as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                throw new \InvalidArgumentException('Multi-segment path parameters cannot contain empty or dot segments.');
+            }
+        }
+
+        return implode('/', array_map(rawurlencode(...), $segments));
+    }
+
+{% endif %}

@@ -1,0 +1,36 @@
+{% if op.parameters.allParams() is not empty or op.request.type is not null %}
+        try {
+{% for p in op.parameters.allParams() %}
+{% if p.identity.in == 'path' %}
+{% set raw = '$pathParameters[' ~ (p.identity.wireName|php_export) ~ '] ?? null' %}
+{% elseif p.identity.in == 'query' %}
+{% if p.type.isObject %}
+{% set raw = '$this->queryObjectValues($request, ' ~ (p.identity.wireName|php_export) ~ ', ' ~ (p.constraints.queryMapBounds is not null ? 'true' : 'false') ~ ', ' ~ (p.serialization.style|php_export) ~ ', ' ~ (p.type.objectFieldTypes|keys|php_export_inline|raw) ~ ', ' ~ (p.constraints.nullableDeepObject ? 'true' : 'false') ~ ')' %}
+{% else %}
+{% set raw = '$this->queryValues($request, ' ~ (p.identity.wireName|php_export) ~ ')' %}
+{% endif %}
+{% elseif p.identity.in == 'header' %}
+{% set raw = '$request->hasHeader(' ~ (p.identity.wireName|php_export) ~ ') ? $request->getHeaderLine(' ~ (p.identity.wireName|php_export) ~ ') : null' %}
+{% else %}
+{% set raw = '$request->getCookieParams()[' ~ (p.identity.wireName|php_export) ~ '] ?? null' %}
+{% endif %}
+{% if p.type.isObject %}
+            $arg{{ loop.index0 }} = $this->parseObjectParameter({{ raw|raw }}, {{ p.identity.wireName|php_export|raw }}, {{ p.constraints.required ? 'true' : 'false' }}, {% if p.objectClass() is not null %}{{ p.objectClass()|php_fqcn }}::class{% else %}null{% endif %}, {{ p.type.objectFieldTypes|php_export_inline|raw }}, {{ p.constraints.queryMapBounds|php_export_inline|raw }}, {{ p.constraints.nullableDeepObject ? 'true' : 'false' }});
+{% else %}
+            $arg{{ loop.index0 }} = $this->parseParameter({{ raw|raw }}, {{ p.identity.wireName|php_export|raw }}, {{ p.type.valueType|php_export|raw }}, {{ p.constraints.required ? 'true' : 'false' }}, {{ p.isArray() ? 'true' : 'false' }}, {% if p.isArray() and not p.isMultiValueQuery() %}{{ p.arrayDelimiter()|php_export|raw }}{% else %}null{% endif %});
+{% endif %}
+{% endfor %}
+{% if op.request.type is not null %}
+{% include 'server/psr15-request-body.php.twig' %}
+{% endif %}
+        } catch (\InvalidArgumentException|\JsonException|\ValueError|\TypeError $exception) {
+            return $this->errorResponse(400, $exception->getMessage());
+        }
+{% endif %}
+{% if op.request.type is not null and (nativeRequest or symfonyRequest) %}
+        try {
+            $this->validate{{ nativeRequest ? 'Native' : 'Symfony' }}RequestPayload($body);
+        } catch (\InvalidArgumentException $exception) {
+            return $this->errorResponse(422, $exception->getMessage());
+        }
+{% endif %}

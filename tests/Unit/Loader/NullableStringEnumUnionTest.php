@@ -23,11 +23,11 @@ final class NullableStringEnumUnionTest extends TestCase
             'type' => ['string', 'null'],
             'enum' => ['auto', 'low', null],
             'x-openai-enum-deprecations' => ['low' => ['message' => 'Retired']],
-        ], NullableStringEnumUnion::simplify($schema));
+        ], NullableStringEnumUnion::normalize($schema));
         $reversed = ['anyOf' => [['type' => 'null'], ['type' => 'string', 'enum' => ['low']]]];
-        self::assertSame(['type' => ['string', 'null'], 'enum' => ['low', null]], NullableStringEnumUnion::simplify($reversed));
+        self::assertSame(['type' => ['string', 'null'], 'enum' => ['low', null]], NullableStringEnumUnion::normalize($reversed));
         $branchDefault = ['anyOf' => [['type' => 'string', 'enum' => ['low'], 'default' => 'low'], ['type' => 'null']]];
-        self::assertSame(['type' => ['string', 'null'], 'enum' => ['low', null]], NullableStringEnumUnion::simplify($branchDefault));
+        self::assertSame(['type' => ['string', 'null'], 'enum' => ['low', null]], NullableStringEnumUnion::normalize($branchDefault));
         foreach ([
             ['anyOf' => [['type' => 'string', 'enum' => []], ['type' => 'null']]],
             ['anyOf' => [['type' => 'string', 'enum' => ['low', null]], ['type' => 'null']]],
@@ -35,7 +35,7 @@ final class NullableStringEnumUnionTest extends TestCase
             ['anyOf' => [['type' => 'string', 'enum' => ['low'], 'x-other' => true], ['type' => 'null']]],
             ['anyOf' => [['type' => 'string', 'enum' => ['low']], ['type' => 'null']], 'not' => ['const' => 'low']],
         ] as $unsupported) {
-            self::assertSame($unsupported, NullableStringEnumUnion::simplify($unsupported));
+            self::assertSame($unsupported, NullableStringEnumUnion::normalize($unsupported));
         }
     }
 }

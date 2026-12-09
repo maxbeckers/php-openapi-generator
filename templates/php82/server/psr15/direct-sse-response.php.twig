@@ -1,0 +1,31 @@
+{% set directStreamStatuses = op.response.serverSentEventSuccessStatuses()|filter(status => status not in op.response.serverSentEventMediaSelectionStatuses()) %}
+{% if directStreamStatuses is not empty %}
+        if (in_array($result->statusCode, {{ directStreamStatuses|php_export_inline|raw }}, true)) {
+            if (!is_iterable($result->body)) {
+                throw new \UnexpectedValueException('Server-sent event response body must be iterable.');
+            }
+            $headers = $result->headers;
+            $contentType = null;
+            foreach ($headers as $name => $value) {
+                if (!is_string($name)) {
+                    throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an invalid response header name.');
+                }
+                if (strtolower($name) === 'content-type') {
+                    if ($contentType !== null) {
+                        throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an invalid Content-Type.');
+                    }
+                    $contentType = self::responseContentType($value, '{{ op.identity.operationId }}');
+                    if ($contentType !== 'text/event-stream') {
+                        throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an incompatible Content-Type.');
+                    }
+                }
+            }
+            $headers['Content-Type'] ??= 'text/event-stream';
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            foreach ($headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+
+            return $response->withBody(new ServerSentEventBody($result->body));
+        }
+{% endif %}

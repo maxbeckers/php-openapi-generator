@@ -1,0 +1,39 @@
+{% if op.response.serverRawSuccessContentType(config.typedResponses) is not null %}
+{% set rawSuccessType = op.response.serverRawSuccessContentType(config.typedResponses) %}
+        $rawBody = $this->rawResponseBody($result->body);
+        $response = $this->responseFactory->createResponse($result->statusCode);
+        $hasContentType = false;
+        foreach ($result->headers as $name => $value) {
+            if (strtolower($name) === 'content-type') {
+{% if '*' in rawSuccessType %}
+                $actualType = self::responseContentType($value, '{{ op.identity.operationId }}');
+                if ($hasContentType || preg_match('/^[a-z0-9!#$%&\x27+.^_`|~-]+\/[a-z0-9!#$%&\x27+.^_`|~-]+$/', $actualType) !== 1{% if rawSuccessType|split('/')|first != '*' %} || !str_starts_with($actualType, {{ (rawSuccessType|split('/')|first|lower ~ '/')|php_export|raw }}){% endif %}) {
+{% else %}
+                $values = is_array($value) ? $value : [$value];
+                if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== {{ rawSuccessType|split(';')|first|trim|lower|php_export|raw }}) {
+{% endif %}
+                    throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an incompatible Content-Type.');
+                }
+                $hasContentType = true;
+            }
+            $response = $response->withHeader($name, $value);
+        }
+{% if '*' in rawSuccessType %}
+        if (!$hasContentType) {
+            throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} requires a concrete Content-Type for its wildcard response.');
+        }
+{% else %}
+        if (!$response->hasHeader('Content-Type')) {
+            $response = $response->withHeader('Content-Type', {{ rawSuccessType|php_export|raw }});
+        }
+{% endif %}
+        $response->getBody()->write($rawBody);
+
+        return $response;
+{% else %}
+{% if op.response.serverJsonSuccessContentTypes() is not empty %}
+{% include 'server/json-response-headers.php.twig' %}
+
+{% endif %}
+        return $this->jsonResponse($result->body, $result->statusCode, {% if op.response.serverJsonSuccessContentTypes() is not empty %}$headers{% else %}$result->headers{% endif %});
+{% endif %}

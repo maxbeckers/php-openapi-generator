@@ -1,0 +1,37 @@
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function responseContentTypeMatches(string $contentType, array $declaredContentTypes{% if group.operations|filter(op => op.response.hasStatusSpecificResponseContentTypes()) is not empty %}, bool $allowJsonAliases = true{% endif %}): bool
+    {
+        $actual = strtolower(trim(explode(';', $contentType, 2)[0]));
+        $actualParts = explode('/', $actual, 2);
+        if (count($actualParts) !== 2) {
+            return false;
+        }
+
+        foreach ($declaredContentTypes as $declaredContentType) {
+            $declaredParts = explode('/', strtolower($declaredContentType), 2);
+            if (count($declaredParts) === 2
+                && ($declaredParts[0] === '*' || $declaredParts[0] === $actualParts[0])
+                && ($declaredParts[1] === '*' || $declaredParts[1] === $actualParts[1])
+            ) {
+                return true;
+            }
+        }
+
+        if ({% if group.operations|filter(op => op.response.hasStatusSpecificResponseContentTypes()) is not empty %}$allowJsonAliases && {% endif %}$actualParts[0] === 'application'
+            && ($actualParts[1] === 'json' || str_ends_with($actualParts[1], '+json'))
+        ) {
+            foreach ($declaredContentTypes as $declaredContentType) {
+                $declaredMediaType = strtolower(trim(explode(';', $declaredContentType, 2)[0]));
+                if ($declaredMediaType === 'application/json'
+                    || (str_starts_with($declaredMediaType, 'application/') && str_ends_with($declaredMediaType, '+json'))
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+

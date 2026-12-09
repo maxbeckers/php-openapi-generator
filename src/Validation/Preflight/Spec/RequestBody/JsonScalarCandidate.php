@@ -116,9 +116,9 @@ final readonly class JsonScalarCandidate
      */
     private static function simplifyNullableUnions(array $schema): array
     {
-        $schema = NullableBooleanUnion::simplify($schema);
-        $schema = NullableBoundedIntegerUnion::simplify($schema);
+        $schema = NullableBooleanUnion::normalize($schema);
+        $schema = NullableBoundedIntegerUnion::normalize($schema);
 
-        return NullableStringEnumUnion::simplify($schema);
+        return NullableStringEnumUnion::normalize($schema);
     }
 }

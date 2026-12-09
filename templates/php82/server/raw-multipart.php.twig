@@ -36,44 +36,7 @@
                 if (++$partCount > 128) {
                     throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Too many multipart parts.');
                 }
-                $headerEnd = strpos($body, "\r\n\r\n", $offset);
-                if ($headerEnd === false || $headerEnd - $offset > 16384) {
-                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart headers.');
-                }
-                $headers = [];
-                foreach (explode("\r\n", substr($body, $offset, $headerEnd - $offset)) as $line) {
-                    if (preg_match('/^([A-Za-z0-9-]+):[ \t]*([^\x00-\x1F\x7F]*)$/D', $line, $header) !== 1) {
-                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart header.');
-                    }
-                    $name = strtolower($header[1]);
-                    if (isset($headers[$name]) || !in_array($name, ['content-disposition', 'content-type'], true)) {
-                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unsupported or duplicate multipart header.');
-                    }
-                    $headers[$name] = $header[2];
-                }
-                if (preg_match('/^form-data;[ \t]*name="([A-Za-z_][A-Za-z0-9_]*(?:\[\]|\[[A-Za-z_][A-Za-z0-9_]*\](?:\[[A-Za-z_][A-Za-z0-9_]*\])?)?)"(?:;[ \t]*filename="((?:[^"\\\\\r\n]|\\\\["\\\\])*)")?$/iD', $headers['content-disposition'] ?? '', $disposition) !== 1) {
-                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart content disposition.');
-                }
-                $partName = $disposition[1];
-                $bracketed = str_ends_with($partName, '[]');
-                $nested = str_contains($partName, '[') && !$bracketed;
-                $name = $bracketed ? substr($partName, 0, -2) : ($nested ? explode('[', $partName, 2)[0] : $partName);
-                $field = $metadata[$name] ?? null;
-                $isFile = array_key_exists(2, $disposition);
-                if ($nested && (!($field['bracketedObject'] ?? false) || $isFile)) {
-                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unexpected multipart object field.');
-                }
-                $expectsBrackets = ($field['array'] ?? false) || ($field['scalarArray'] ?? false);
-                if ($bracketed !== $expectsBrackets) {
-                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unexpected multipart array field.');
-                }
-                if ($isFile && (!is_array($field) || !($field['binary'] ?? false) || $disposition[2] === '')) {
-                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unexpected multipart file.');
-                }
-                if (!$isFile && ($field['binary'] ?? false) && !($field['binaryObjectChoice'] ?? false)) {
-                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Multipart file field requires an upload.');
-                }
-                $offset = $headerEnd + 4;
+{% include 'server/raw-multipart-part-headers.php.twig' %}
                 $marker = "\r\n" . $delimiter;
                 $end = $offset;
                 do {
@@ -87,91 +50,7 @@
                     }
                 } while ($suffix !== "\r\n" && $suffix !== '--');
                 $value = substr($body, $offset, $end - $offset);
-                if ($field['bracketedObject'] ?? false) {
-                    if ($isFile || $bracketed) {
-                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart object field.');
-                    }
-                    $path = match ($partName) {
-                        $name => [],
-                        $name . '[model]' => ['model'],
-                        $name . '[reasoning]' => ['reasoning'],
-                        $name . '[reasoning][effort]' => ['reasoning', 'effort'],
-                        default => throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unknown multipart object field.'),
-                    };
-                    $isNullPart = $path === [] || $path === ['reasoning'];
-                    if ($isNullPart && ($value !== 'null' || strtolower(trim($headers['content-type'] ?? '')) !== 'application/json')) {
-                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Multipart object null must be a JSON null part.');
-                    }
-                    if (!$isNullPart && isset($headers['content-type'])
-                        && strtolower(trim(explode(';', $headers['content-type'], 2)[0])) !== 'text/plain'
-                    ) {
-                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Multipart object scalar must be a text part.');
-                    }
-                    $current = &$fields;
-                    foreach ([$name, ...$path] as $index => $segment) {
-                        $last = $index === count($path);
-                        if ($last) {
-                            if (array_key_exists($segment, $current)) {
-                                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Duplicate or conflicting multipart object field.');
-                            }
-                            $current[$segment] = $isNullPart ? null : $value;
-                        } else {
-                            if (!array_key_exists($segment, $current)) {
-                                $current[$segment] = [];
-                            }
-                            if (!is_array($current[$segment])) {
-                                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Conflicting multipart object field.');
-                            }
-                            $current = &$current[$segment];
-                        }
-                    }
-                    unset($current);
-                } else {
-                    $repeated = $bracketed || ($field['repeatedBinaryChoice'] ?? false) || ($field['repeatedScalarArray'] ?? false);
-                    if ((array_key_exists($name, $fields) && (!$repeated || $isFile))
-                        || (array_key_exists($name, $files) && !$repeated)
-                        || (array_key_exists($name, $files) && !$isFile)
-                    ) {
-                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Duplicate multipart field.');
-                    }
-                    if ($isFile) {
-                        if (strlen($value) > {{ config.symfonyRawMultipartMaxFileBytes }}) {
-                            throw new \Symfony\Component\HttpKernel\Exception\HttpException(413, 'Multipart file exceeds the configured limit.');
-                        }
-                        $path = tempnam(sys_get_temp_dir(), 'openapi-upload-');
-                        if ($path === false) {
-                            throw new \RuntimeException('Unable to create multipart upload file.');
-                        }
-                        $temporaryFiles[] = $path;
-                        if (file_put_contents($path, $value) !== strlen($value)) {
-                            throw new \RuntimeException('Unable to write multipart upload file.');
-                        }
-                        $filename = \Symfony\Component\HttpFoundation\HeaderUtils::unquote($disposition[2]);
-                        $file = new \Symfony\Component\HttpFoundation\File\UploadedFile($path, $filename, $headers['content-type'] ?? null, null, true);
-                        if ($repeated) {
-                            $fileValues = $files[$name] ?? [];
-                            if (!is_array($fileValues)) {
-                                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Duplicate multipart field.');
-                            }
-                            $fileValues[] = $file;
-                            if (isset($field['maxItems']) && count($fileValues) > 1 && count($fileValues) > $field['maxItems']) {
-                                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Too many multipart files.');
-                            }
-                            $files[$name] = $fileValues;
-                        } else {
-                            $files[$name] = $file;
-                        }
-                    } elseif ($bracketed || ($field['repeatedScalarArray'] ?? false)) {
-                        $fieldValues = array_key_exists($name, $fields) ? $fields[$name] : [];
-                        if (!is_array($fieldValues)) {
-                            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Duplicate multipart field.');
-                        }
-                        $fieldValues[] = $value;
-                        $fields[$name] = $fieldValues;
-                    } else {
-                        $fields[$name] = $value;
-                    }
-                }
+{% include 'server/raw-multipart-part-value.php.twig' %}
                 $offset = $end + strlen($marker) + 2;
                 if ($suffix === '--') {
                     if (substr($body, $offset) !== "\r\n" && substr($body, $offset) !== '') {

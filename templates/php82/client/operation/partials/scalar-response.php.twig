@@ -1,0 +1,47 @@
+{% if op.response.returnTypes|length == 1 and '|' in op.response.returnType %}
+{% set unionTypes = op.response.returnType|split('|') %}
+{% set unionTypeChecks = [] %}
+{% for type in unionTypes %}
+{% if type == 'string' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_string($data)']) %}
+{% elseif type == 'int' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_int($data)']) %}
+{% elseif type == 'float' %}
+{% if 'int' in unionTypes %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_float($data)']) %}
+{% else %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_int($data) || is_float($data)']) %}
+{% endif %}
+{% elseif type == 'bool' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_bool($data)']) %}
+{% elseif type == 'array' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['is_array($data)']) %}
+{% elseif type == 'null' %}
+{% set unionTypeChecks = unionTypeChecks|merge(['$data === null']) %}
+{% endif %}
+{% endfor %}
+        if (!({{ unionTypeChecks|join(' || ') }})) {
+            throw new \UnexpectedValueException('Expected a JSON value matching the declared response type union for {{ op.identity.operationId }}.');
+        }
+
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $data, {{ responseHeaders }});
+{% else %}
+        return $data;
+{% endif %}
+{% else %}
+{% set scalarType = op.response.returnType %}
+{% if scalarType == 'float' %}
+        if (!is_int($data) && !is_float($data)) {
+{% else %}
+        if (!is_{{ scalarType }}($data)) {
+{% endif %}
+            throw new \UnexpectedValueException('Expected a JSON {{ scalarType }} response for {{ op.identity.operationId }}.');
+        }
+
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, {% if scalarType == 'float' %}(float) {% endif %}$data, {{ responseHeaders }});
+{% else %}
+        return {% if scalarType == 'float' %}(float) {% endif %}$data;
+{% endif %}
+{% endif %}

@@ -27,14 +27,18 @@ use InvalidArgumentException;
 class OpenApiLoader
 {
     private ?LocalReferenceResolver $inspectedResolver = null;
+    private readonly SchemaNormalizerPipeline $schemaNormalizerPipeline;
 
     /** @var array<string, mixed> */
     private array $inspectedDocument = [];
 
     private bool $supportsOpenApi30Nullable = true;
 
-    public function __construct(private readonly ?LocalReferenceResolver $referenceResolver = null)
-    {
+    public function __construct(
+        private readonly ?LocalReferenceResolver $referenceResolver = null,
+        ?SchemaNormalizerPipeline $schemaNormalizerPipeline = null,
+    ) {
+        $this->schemaNormalizerPipeline = $schemaNormalizerPipeline ?? new SchemaNormalizerPipeline();
     }
 
     /**
@@ -246,26 +250,48 @@ class OpenApiLoader
     /** @param array<string, mixed> $data */
     public function loadSchema(array $data): Schema
     {
-        $data = RedundantStringUnion::simplify($data);
-        if (!$this->supportsOpenApi30Nullable) {
-            $data = NullableBooleanUnion::simplify($data);
-            $data = NullableBoundedIntegerUnion::simplify($data);
-            $data = NullableStringEnumUnion::simplify($data);
-        }
+        $data = $this->schemaNormalizerPipeline->normalize($data, !$this->supportsOpenApi30Nullable);
         $schema = new Schema();
         $schema->requiredPropertyUnion = RequiredPropertyUnion::matches($data);
         $schema->openScalarObject = OpenScalarObject::matches($data);
 
+        $this->loadSchemaMetadata($data, $schema);
+        $this->loadSchemaScalarKeywords($data, $schema);
+        $this->loadSchemaStringConstraints($data, $schema);
+        $this->loadSchemaNumericConstraints($data, $schema);
+        $this->loadSchemaObjectKeywords($data, $schema);
+        $this->loadSchemaArrayKeywords($data, $schema);
+        $this->loadSchemaCompositionKeywords($data, $schema);
+
+        if (isset($data['discriminator']) && is_array($data['discriminator'])) {
+            $schema->discriminator = $this->loadDiscriminator($data['discriminator']);
+        }
+
+        $schema->extensions = $this->extractExtensions($data);
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function loadSchemaMetadata(array $data, Schema $schema): void
+    {
         if (isset($data['$ref'])) {
             $schema->ref = (string) $data['$ref'];
         }
-
         $schema->description = isset($data['description']) ? (string) $data['description'] : null;
         $schema->deprecated = (bool) ($data['deprecated'] ?? false);
         $schema->readOnly = (bool) ($data['readOnly'] ?? false);
         $schema->writeOnly = (bool) ($data['writeOnly'] ?? false);
         $schema->format = isset($data['format']) ? (string) $data['format'] : null;
+    }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function loadSchemaScalarKeywords(array $data, Schema $schema): void
+    {
         $rawType = $data['type'] ?? null;
         if (is_array($rawType)) {
             $nonNull = array_values(array_filter($rawType, fn ($t) => $t !== 'null'));
@@ -301,19 +327,30 @@ class OpenApiLoader
         }
 
         $schema->example = $data['example'] ?? null;
-
         if (isset($data['enum']) && is_array($data['enum'])) {
             $schema->enum = $data['enum'];
             if (in_array(null, $schema->enum, true)) {
                 $schema->nullable = true;
             }
         }
+    }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function loadSchemaStringConstraints(array $data, Schema $schema): void
+    {
         $schema->minLength = isset($data['minLength']) ? (int) $data['minLength'] : null;
         $schema->maxLength = isset($data['maxLength']) ? (int) $data['maxLength'] : null;
         $schema->pattern = isset($data['pattern']) ? (string) $data['pattern'] : null;
         $schema->patterns = $schema->pattern !== null ? [$schema->pattern] : [];
+    }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function loadSchemaNumericConstraints(array $data, Schema $schema): void
+    {
         $schema->minimum = isset($data['minimum']) ? $data['minimum'] + 0 : null;
         $schema->maximum = isset($data['maximum']) ? $data['maximum'] + 0 : null;
         $schema->multipleOf = isset($data['multipleOf']) ? $data['multipleOf'] + 0 : null;
@@ -334,7 +371,13 @@ class OpenApiLoader
                 $schema->maximum = $data['exclusiveMaximum'] + 0;
             }
         }
+    }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function loadSchemaObjectKeywords(array $data, Schema $schema): void
+    {
         if (isset($data['properties']) && is_array($data['properties'])) {
             foreach ($data['properties'] as $propName => $propData) {
                 if (is_array($propData)) {
@@ -359,14 +402,26 @@ class OpenApiLoader
                 $schema->additionalProperties = $this->loadSchema($data['additionalProperties']);
             }
         }
+    }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function loadSchemaArrayKeywords(array $data, Schema $schema): void
+    {
         if (isset($data['items']) && is_array($data['items'])) {
             $schema->items = $this->loadSchema($data['items']);
         }
         $schema->minItems = isset($data['minItems']) ? (int) $data['minItems'] : null;
         $schema->maxItems = isset($data['maxItems']) ? (int) $data['maxItems'] : null;
         $schema->uniqueItems = (bool) ($data['uniqueItems'] ?? false);
+    }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function loadSchemaCompositionKeywords(array $data, Schema $schema): void
+    {
         foreach ($data['allOf'] ?? [] as $sub) {
             if (is_array($sub)) {
                 $schema->allOf[] = $this->loadSchema($sub);
@@ -385,19 +440,12 @@ class OpenApiLoader
         if (isset($data['not']) && is_array($data['not'])) {
             $schema->not = $this->loadSchema($data['not']);
         }
+
         foreach (['if', 'then', 'else'] as $keyword) {
             if (isset($data[$keyword]) && is_array($data[$keyword])) {
                 $schema->$keyword = $this->loadSchema($data[$keyword]);
             }
         }
-
-        if (isset($data['discriminator']) && is_array($data['discriminator'])) {
-            $schema->discriminator = $this->loadDiscriminator($data['discriminator']);
-        }
-
-        $schema->extensions = $this->extractExtensions($data);
-
-        return $schema;
     }
 
     /** @param array<string, mixed> $data */

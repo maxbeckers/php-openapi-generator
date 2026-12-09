@@ -1,0 +1,15 @@
+{% import 'shared/payload-validation-macros.php.twig' as validation %}
+{% if nativeRequest or nativeResponse %}
+{% if nativeRequest and not nativeResponse %}
+{{ validation.renderNativePayloadMethod('    ', false, nativeRequest, nativeResponse)|trim("\n") }}
+{% else %}
+{{ validation.renderNativePayloadMethod('    ', false, nativeRequest, nativeResponse) }}
+{% endif %}
+{% endif %}
+{% if symfonyRequest or symfonyResponse %}
+{% if symfonyRequest and not symfonyResponse %}
+{{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse)|trim("\n") }}
+{% else %}
+{{ validation.renderSymfonyPayloadMethod('    ', false, symfonyRequest, symfonyResponse) }}
+{% endif %}
+{% endif %}

@@ -1,0 +1,45 @@
+    /**
+     * @return {{ unionValueDocType }}
+     */
+    public function toRequestArray(): {{ unionValuePhpType }}
+    {
+{% if schema.structure.isUnionWrapper %}
+        return self::unionArrayValue($this->data, true, $this->matches);
+{% else %}
+        $data = {% if schema.structure.parentClass is not null and not schema.structure.isUnionWrapper %}parent::toRequestArray(){% else %}$this->toArray(){% endif %};
+{% for prop in schema.structure.properties %}
+{% if prop.constraints.readOnly %}
+        unset($data['{{ prop.identity.wireName }}']);
+{% elseif not schema.structure.isUnionWrapper %}
+        if (array_key_exists('{{ prop.identity.wireName }}', $data)) {
+            $data['{{ prop.identity.wireName }}'] = self::directionalArrayValue($this->{{ prop.identity.phpName }}, $data['{{ prop.identity.wireName }}'], true);
+        }
+{% endif %}
+{% endfor %}
+
+        return $data;
+{% endif %}
+    }
+
+    /**
+     * @return {{ unionValueDocType }}
+     */
+    public function toResponseArray(): {{ unionValuePhpType }}
+    {
+{% if schema.structure.isUnionWrapper %}
+        return self::unionArrayValue($this->data, false, $this->matches);
+{% else %}
+        $data = {% if schema.structure.parentClass is not null and not schema.structure.isUnionWrapper %}parent::toResponseArray(){% else %}$this->toArray(){% endif %};
+{% for prop in schema.structure.properties %}
+{% if prop.constraints.writeOnly %}
+        unset($data['{{ prop.identity.wireName }}']);
+{% elseif not schema.structure.isUnionWrapper %}
+        if (array_key_exists('{{ prop.identity.wireName }}', $data)) {
+            $data['{{ prop.identity.wireName }}'] = self::directionalArrayValue($this->{{ prop.identity.phpName }}, $data['{{ prop.identity.wireName }}'], false);
+        }
+{% endif %}
+{% endfor %}
+
+        return $data;
+{% endif %}
+    }

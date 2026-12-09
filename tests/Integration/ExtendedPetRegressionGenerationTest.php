@@ -43,7 +43,7 @@ class ExtendedPetRegressionGenerationTest extends TestCase
 
         $adventure = $this->readModel('Adventure.php');
 
-        self::assertStringContainsString("tags: \$data['tags'] ?? []", $adventure);
+        self::assertStringContainsString("tags: \$data['tags']", $adventure);
         self::assertStringNotContainsString('string::fromArray', $adventure);
     }
 

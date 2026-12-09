@@ -1,0 +1,109 @@
+{% macro renderSymfonyPayloadMethod(indent, includePayload, includeRequest, includeResponse) %}
+{% if includePayload %}
+{{ indent }}/**
+{{ indent }} * @param \SplObjectStorage<object, mixed>|null $visited
+{{ indent }} */
+{{ indent }}private function validateSymfonyPayload(mixed $value, ?\SplObjectStorage $visited = null): void
+{{ indent }}{
+{{ indent }}    if (!is_array($value) && !is_object($value)) {
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    $visited ??= new \SplObjectStorage();
+
+{{ indent }}    if (is_object($value)) {
+{{ indent }}        if ($visited->contains($value)) {
+{{ indent }}            return;
+{{ indent }}        }
+{{ indent }}        $visited->attach($value);
+
+{{ indent }}        $violations = $this->validator->validate($value);
+{{ indent }}        if (count($violations) > 0) {
+{{ indent }}            throw new \InvalidArgumentException((string) $violations);
+{{ indent }}        }
+
+{{ indent }}        foreach (get_object_vars($value) as $propertyValue) {
+{{ indent }}            $this->validateSymfonyPayload($propertyValue, $visited);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    foreach ($value as $item) {
+{{ indent }}        $this->validateSymfonyPayload($item, $visited);
+{{ indent }}    }
+{{ indent }}}
+
+{% endif %}
+{% if includeRequest %}
+{{ indent }}/**
+{{ indent }} * @param \SplObjectStorage<object, mixed>|null $visited
+{{ indent }} */
+{{ indent }}private function validateSymfonyRequestPayload(mixed $value, ?\SplObjectStorage $visited = null): void
+{{ indent }}{
+{{ indent }}    if (!is_array($value) && !is_object($value)) {
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    $visited ??= new \SplObjectStorage();
+
+{{ indent }}    if (is_object($value)) {
+{{ indent }}        if ($visited->contains($value)) {
+{{ indent }}            return;
+{{ indent }}        }
+{{ indent }}        $visited->attach($value);
+
+{{ indent }}        $violations = $this->validator->validate($value, groups: ['request']);
+{{ indent }}        if (count($violations) > 0) {
+{{ indent }}            throw new \InvalidArgumentException((string) $violations);
+{{ indent }}        }
+
+{{ indent }}        foreach (get_object_vars($value) as $propertyValue) {
+{{ indent }}            $this->validateSymfonyRequestPayload($propertyValue, $visited);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    foreach ($value as $item) {
+{{ indent }}        $this->validateSymfonyRequestPayload($item, $visited);
+{{ indent }}    }
+{{ indent }}}
+
+{% endif %}
+{% if includeResponse %}
+{{ indent }}/**
+{{ indent }} * @param \SplObjectStorage<object, mixed>|null $visited
+{{ indent }} */
+{{ indent }}private function validateSymfonyResponsePayload(mixed $value, ?\SplObjectStorage $visited = null): void
+{{ indent }}{
+{{ indent }}    if (!is_array($value) && !is_object($value)) {
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    $visited ??= new \SplObjectStorage();
+
+{{ indent }}    if (is_object($value)) {
+{{ indent }}        if ($visited->contains($value)) {
+{{ indent }}            return;
+{{ indent }}        }
+{{ indent }}        $visited->attach($value);
+
+{{ indent }}        $violations = $this->validator->validate($value, groups: ['response']);
+{{ indent }}        if (count($violations) > 0) {
+{{ indent }}            throw new \InvalidArgumentException((string) $violations);
+{{ indent }}        }
+
+{{ indent }}        foreach (get_object_vars($value) as $propertyValue) {
+{{ indent }}            $this->validateSymfonyResponsePayload($propertyValue, $visited);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    foreach ($value as $item) {
+{{ indent }}        $this->validateSymfonyResponsePayload($item, $visited);
+{{ indent }}    }
+{{ indent }}}
+{% endif %}
+{% endmacro %}

@@ -1,0 +1,7 @@
+{% if hasTypedBodylessResponses %}
+    private static function hasResponseBody(mixed $body): bool
+    {
+        return $body !== null;
+    }
+
+{% endif %}

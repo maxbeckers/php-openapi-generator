@@ -1,0 +1,31 @@
+        if ({% if hasRawArrayUnionBranch %}!$isObjectValue && {% endif %}is_array($value) && array_is_list($value)) {
+            if (isset($schema['minItems']) && count($value) < $schema['minItems']) {
+                $errors[] = $path . ' has fewer items than permitted.';
+            }
+            if (isset($schema['maxItems']) && count($value) > $schema['maxItems']) {
+                $errors[] = $path . ' has more items than permitted.';
+            }
+            if ($schema['uniqueItems'] ?? false) {
+                $seen = [];
+                foreach ($value as $item) {
+                    if (self::validationContainsValue($seen, $item)) {
+                        $errors[] = $path . ' contains duplicate items.';
+                        break;
+                    }
+                    $seen[] = $item;
+                }
+            }
+            if (isset($schema['items']) && is_array($schema['items'])) {
+                foreach ($value as $index => $item) {
+                    $errors = [...$errors, ...self::validateSchemaValue(
+                        $item,
+                        $schema['items'],
+                        $references,
+                        $direction,
+                        $path . '.' . $index,
+                        $depth + 1,
+                        is_array($jsonShapeValues) && array_key_exists($index, $jsonShapeValues) ? $jsonShapeValues[$index] : null,
+                    )];
+                }
+            }
+        }

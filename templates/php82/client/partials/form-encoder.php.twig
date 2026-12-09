@@ -1,0 +1,42 @@
+{% if hasFormEncodedRequestBodies %}
+    /**
+     * @param array<array-key, mixed> $fields
+     * @param array<string, array{type: string, array: bool}> $metadata
+     */
+    private function encodeUrlEncodedRequestBody(array $fields, array $metadata): string
+    {
+        $pairs = [];
+        foreach ($fields as $name => $value) {
+            if ($value === null) {
+                continue;
+            }
+            if (is_object($value) && method_exists($value, 'toArray')) {
+                $value = $value->toArray();
+            }
+
+            $fieldName = (string) $name;
+            $fieldMetadata = $metadata[$fieldName] ?? ['type' => 'string', 'array' => false];
+            if ($fieldMetadata['array']) {
+                if (!is_array($value) || !array_is_list($value)) {
+                    throw new \InvalidArgumentException(sprintf('Form field "%s" must be a list.', $fieldName));
+                }
+                $values = $value;
+            } else {
+                if (is_array($value)) {
+                    throw new \InvalidArgumentException(sprintf('Form field "%s" must be scalar.', $fieldName));
+                }
+                $values = [$value];
+            }
+
+            foreach ($values as $item) {
+                if ($item === null) {
+                    throw new \InvalidArgumentException(sprintf('Form field "%s" cannot contain null values.', $fieldName));
+                }
+                $pairs[] = urlencode($fieldName) . '=' . urlencode($this->serializeParameterValue($item));
+            }
+        }
+
+        return implode('&', $pairs);
+    }
+
+{% endif %}

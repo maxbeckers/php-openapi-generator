@@ -1,0 +1,8 @@
+        try {
+            $result = {{ op.response.shortReturnItemType() }}::fromArray($data);
+        } catch (\ValueError|\TypeError $exception) {
+            throw new \UnexpectedValueException('Expected a valid enum response for {{ op.identity.operationId }}.', previous: $exception);
+        }
+        if (!$result instanceof {{ op.response.shortReturnItemType() }}) {
+            throw new \UnexpectedValueException('Expected a valid enum response for {{ op.identity.operationId }}.');
+        }

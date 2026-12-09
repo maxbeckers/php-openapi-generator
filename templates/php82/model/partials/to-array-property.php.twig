@@ -1,0 +1,86 @@
+{% if isSentinelOptional %}
+        if ($this->{{ prop.identity.phpName }} !== UnsetValue::Value) {
+{% endif %}
+{% set serializedProperty %}
+{% if prop.constraints.schema.types|filter(type => type != 'null')|length > 1 %}
+{% if config.omitNullsInToArray and isPhpNullable and not prop.constraints.required and not isSentinelOptional %}
+        if ($this->{{ prop.identity.phpName }} !== null) {
+{% if prop.type.unionArrayItemType is not null %}
+            $data['{{ prop.identity.wireName }}'] = is_array($this->{{ prop.identity.phpName }}) ? array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }}) : $this->{{ prop.identity.phpName }};
+{% else %}
+            $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }};
+{% endif %}
+        }
+{% else %}
+{% if prop.type.unionArrayItemType is not null %}
+        $data['{{ prop.identity.wireName }}'] = is_array($this->{{ prop.identity.phpName }}) ? array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }}) : $this->{{ prop.identity.phpName }};
+{% else %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }};
+{% endif %}
+{% endif %}
+{% elseif config.omitNullsInToArray and isPhpNullable and not prop.constraints.required and not isSentinelOptional %}
+        if ($this->{{ prop.identity.phpName }} !== null) {
+{% if hasDiscriminatedUnionItems %}
+            $data['{{ prop.identity.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }});
+{% elseif isDateArray %}
+            $data['{{ prop.identity.wireName }}'] = array_map(static fn($item) => $item{% if prop.type.isArrayItemNullable %}?{% endif %}->format({{ prop.constraints.schema.items.format == 'date' ? "'Y-m-d'" : 'DATE_ATOM' }}), $this->{{ prop.identity.phpName }});
+{% elseif (isArray or isNullableArray) and not isScalarArray %}
+            $data['{{ prop.identity.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }});
+{% elseif isArray or isNullableArray %}
+            $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }};
+{% elseif isDateTime %}
+            $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->format(DATE_ATOM);
+{% elseif isDate %}
+            $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->format('Y-m-d');
+{% elseif isObjectProp and prop.type.isEnum %}
+            $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->toArray();
+{% elseif isObjectProp %}
+            $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->toArray();
+{% else %}
+            $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }};
+{% endif %}
+        }
+{% else %}
+{% if hasDiscriminatedUnionItems and isArray %}
+        $data['{{ prop.identity.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }});
+{% elseif hasDiscriminatedUnionItems and isNullableArray %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }} !== null ? array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }}) : null;
+{% elseif isDateArray %}
+        $data['{{ prop.identity.wireName }}'] = {% if isNullableArray %}$this->{{ prop.identity.phpName }} !== null ? {% endif %}array_map(static fn($item) => $item{% if prop.type.isArrayItemNullable %}?{% endif %}->format({{ prop.constraints.schema.items.format == 'date' ? "'Y-m-d'" : 'DATE_ATOM' }}), $this->{{ prop.identity.phpName }}){% if isNullableArray %} : null{% endif %};
+{% elseif isArray and not isScalarArray %}
+        $data['{{ prop.identity.wireName }}'] = array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }});
+{% elseif isArray %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }};
+{% elseif isNullableArray and not isScalarArray %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }} !== null ? array_map(self::serializeArrayItem(...), $this->{{ prop.identity.phpName }}) : null;
+{% elseif isNullableArray %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }};
+{% elseif isDateTime and isPhpNullable %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}?->format(DATE_ATOM);
+{% elseif isDateTime %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->format(DATE_ATOM);
+{% elseif isDate and isPhpNullable %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}?->format('Y-m-d');
+{% elseif isDate %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->format('Y-m-d');
+{% elseif isObjectProp and prop.type.isEnum and isPhpNullable %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }} !== null ? $this->{{ prop.identity.phpName }}->toArray() : null;
+{% elseif isObjectProp and prop.type.isEnum %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->toArray();
+{% elseif isObjectProp and isPhpNullable %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}?->toArray();
+{% elseif isObjectProp %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }}->toArray();
+{% else %}
+        $data['{{ prop.identity.wireName }}'] = $this->{{ prop.identity.phpName }};
+{% endif %}
+{% endif %}
+{% endset %}
+{% if isSentinelOptional %}
+{{ '    ' ~ serializedProperty|trim("\n\r")|replace({"\n": "\n    "}) }}
+{% else %}
+{{ serializedProperty|trim("\n\r") }}
+{% endif %}
+{% if isSentinelOptional %}
+        }
+{% endif %}

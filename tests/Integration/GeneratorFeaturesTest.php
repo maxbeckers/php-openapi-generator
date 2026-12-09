@@ -12,6 +12,8 @@ use MaxBeckers\OpenApiGenerator\Generator\ModelGenerator;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
 use MaxBeckers\OpenApiGenerator\Generator\TemplateEngine;
+use MaxBeckers\OpenApiGenerator\Generator\Context\FormField;
+use MaxBeckers\OpenApiGenerator\Generator\Context\MultipartField;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionContext;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionPluginInterface;
@@ -399,15 +401,15 @@ class GeneratorFeaturesTest extends TestCase
 
         $idProp = null;
         foreach ($contexts as $ctx) {
-            foreach ($ctx->schema->properties as $prop) {
-                if ($prop->wireName === 'id') {
+            foreach ($ctx->schema->structure->properties as $prop) {
+                if ($prop->identity->wireName === 'id') {
                     $idProp = $prop;
                 }
             }
         }
 
         self::assertNotNull($idProp);
-        self::assertSame('string', $idProp->phpType);
+        self::assertSame('string', $idProp->type->phpType);
     }
 
     public function testOmitNullsInToArrayWrapsNullableScalar(): void
@@ -506,7 +508,7 @@ class GeneratorFeaturesTest extends TestCase
                 public function process(
                     PropertyExtensionContext $context,
                 ): ?PropertyExtensionResult {
-                    if ($context->property->wireName === 'name') {
+                    if ($context->property->identity->wireName === 'name') {
                         $this->flag = true;
 
                         return new PropertyExtensionResult(
@@ -538,7 +540,7 @@ class GeneratorFeaturesTest extends TestCase
                 public function process(
                     PropertyExtensionContext $context,
                 ): ?PropertyExtensionResult {
-                    if ($context->property->wireName === 'password') {
+                    if ($context->property->identity->wireName === 'password') {
                         return new PropertyExtensionResult(
                             extraAttributes: ['#[MySecureAttribute]'],
                         );
@@ -565,6 +567,37 @@ class GeneratorFeaturesTest extends TestCase
         $this->service->generate($config, self::FIXTURES_DIR);
 
         $this->assertAllGeneratedFilesLint($this->outputDir);
+    }
+
+    public function testRequestFieldValueObjectsPreserveTheirArrayShapes(): void
+    {
+        $multipartField = [
+            'binary' => true,
+            'contentType' => 'application/json',
+            'bracketedObject' => true,
+            'jsonStringObject' => true,
+            'jsonScalar' => true,
+            'array' => true,
+            'scalarArray' => true,
+            'repeatedScalarArray' => true,
+            'binaryChoice' => true,
+            'repeatedBinaryChoice' => true,
+            'maxItems' => 3,
+            'binaryObjectChoice' => true,
+            'json' => true,
+        ];
+        $formField = [
+            'type' => 'binary-array',
+            'array' => true,
+            'required' => false,
+        ];
+
+        self::assertSame($multipartField, MultipartField::fromArray($multipartField)->toArray());
+        self::assertSame($formField, FormField::fromArray($formField)->toArray());
+        self::assertSame(
+            ['binary' => false, 'contentType' => null],
+            MultipartField::fromArray(['binary' => false, 'contentType' => null])->toArray(),
+        );
     }
 
     private function makeConfig(): GeneratorConfig

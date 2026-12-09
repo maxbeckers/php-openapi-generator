@@ -118,7 +118,7 @@ class ModelGenerationTest extends TestCase
 
         self::assertStringContainsString('public static function fromRequestArray(array $data): Account', $content);
         self::assertStringContainsString("unset(\$data['id']);", $content);
-        self::assertStringContainsString('public static function fromResponseArray(array $data): Account', $content);
+        self::assertStringContainsString('public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Account', $content);
         self::assertStringContainsString("unset(\$data['password']);", $content);
         self::assertStringContainsString('public function toRequestArray(): array', $content);
         self::assertStringContainsString('public function toResponseArray(): array', $content);

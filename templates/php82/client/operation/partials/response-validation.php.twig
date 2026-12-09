@@ -1,0 +1,5 @@
+{% if config.validationStrategy.name == 'NativeMethod' and config.validateClientResponse %}
+        $this->validateNativeResponsePayload($result);
+{% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateClientResponse %}
+        $this->validateSymfonyResponsePayload($result);
+{% endif %}

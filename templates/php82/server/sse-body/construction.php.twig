@@ -1,0 +1,17 @@
+    /** @param iterable<array-key, mixed> $events */
+    public function __construct(iterable $events)
+    {
+        if (is_array($events)) {
+            $this->events = new \ArrayIterator($events);
+        } elseif ($events instanceof \Iterator) {
+            $this->events = $events;
+        } elseif ($events instanceof \IteratorAggregate) {
+            $iterator = $events->getIterator();
+            $this->events = $iterator instanceof \Iterator
+                ? $iterator
+                : new \IteratorIterator($iterator);
+        } else {
+            throw new \InvalidArgumentException('Server-sent event body must be iterable.');
+        }
+    }
+

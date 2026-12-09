@@ -1,0 +1,91 @@
+{%- macro renderLaravelNestedRules(prop, method, indent) -%}
+{%- if prop.constraints.schema.ref is not null and not prop.type.isEnum -%}
+{%- set nestedType = prop.type.phpType starts with '?' ? prop.type.phpType|slice(1) : prop.type.phpType -%}
+{{ indent }}foreach ({{ nestedType }}::{{ method }}() as $nestedKey => $nestedRules) {
+{{ indent }}    $rules[{{ prop.identity.wireName|php_export }} . '.' . $nestedKey] = $nestedRules;
+{{ indent }}}
+{%- elseif prop.constraints.schema.type == 'array' and prop.constraints.schema.items is not null and prop.constraints.schema.items.ref is not null -%}
+{%- set nestedType = prop.type.phpType|replace({'?': '', '[]': ''}) -%}
+{{ indent }}foreach ({{ nestedType }}::{{ method }}() as $nestedKey => $nestedRules) {
+{{ indent }}    $rules[{{ (prop.identity.wireName ~ '.*.')|php_export }} . $nestedKey] = $nestedRules;
+{{ indent }}}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro renderLaravelUniqueItemsRule(prop, indent) -%}
+{%- if prop.constraints.schema.type == 'array' and prop.constraints.schema.uniqueItems and (prop.constraints.schema.items is null or prop.constraints.schema.items.type not in ['string', 'integer', 'number', 'boolean']) -%}
+{{ indent }}$rules[{{ (prop.identity.wireName ~ '.*')|php_export }}] = ['distinct'];
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro renderLaravelArrayItemRules(prop, indent) -%}
+{%- set item = prop.constraints.schema.items -%}
+{%- if prop.constraints.schema.type == 'array' and item is not null and item.type in ['string', 'integer', 'number', 'boolean'] -%}
+{%- set rules = [] -%}
+{%- if item.nullable or 'null' in item.types -%}
+{%- set rules = rules|merge(['nullable']) -%}
+{%- endif -%}
+{%- if item.type == 'number' -%}
+{%- set rules = rules|merge(['numeric']) -%}
+{%- else -%}
+{%- set rules = rules|merge([item.type == 'integer' ? 'integer' : (item.type == 'boolean' ? 'boolean' : 'string')]) -%}
+{%- endif -%}
+{%- if item.minLength is not null -%}
+{%- set rules = rules|merge(['min:' ~ item.minLength]) -%}
+{%- endif -%}
+{%- if item.maxLength is not null -%}
+{%- set rules = rules|merge(['max:' ~ item.maxLength]) -%}
+{%- endif -%}
+{%- set patterns = item.patterns is not empty ? item.patterns : (item.pattern is not null ? [item.pattern] : []) -%}
+{%- for pattern in patterns -%}
+{%- set rules = rules|merge(['regex:~' ~ (pattern|replace({'~': '\\~'})) ~ '~']) -%}
+{%- endfor -%}
+{%- if item.minimum is not null -%}
+{%- set rules = rules|merge([(item.exclusiveMinimum ? 'gt:' : 'gte:') ~ item.minimum]) -%}
+{%- endif -%}
+{%- if item.maximum is not null -%}
+{%- set rules = rules|merge([(item.exclusiveMaximum ? 'lt:' : 'lte:') ~ item.maximum]) -%}
+{%- endif -%}
+{%- if item.multipleOf is not null -%}
+{%- set rules = rules|merge(['multiple_of:' ~ item.multipleOf]) -%}
+{%- endif -%}
+{%- if prop.constraints.schema.uniqueItems -%}
+{%- set rules = rules|merge(['distinct']) -%}
+{%- endif -%}
+{%- if item.enum is not null and item.enum is not empty -%}
+{%- set rules = rules|merge(['in:' ~ item.enum|join(',')]) -%}
+{%- endif -%}
+{%- if item.type == 'string' and item.format in ['email', 'uuid', 'date', 'url'] -%}
+{%- set rules = rules|merge([item.format]) -%}
+{%- elseif item.type == 'string' and item.format in ['date-time', 'date-time-only'] -%}
+{%- set rules = rules|merge(['date']) -%}
+{%- elseif item.type == 'string' and item.format == 'uri' -%}
+{%- set rules = rules|merge(['url']) -%}
+{%- endif -%}
+{{ indent }}$rules[{{ (prop.identity.wireName ~ '.*')|php_export }}] = [{{ rules|map(rule => rule|php_export)|join(', ') }}];
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro renderLaravelRuleEnrichments(properties, method, indent) -%}
+{%- set lines = [] -%}
+{%- for prop in properties -%}
+{%- set includeProperty = not (method == 'requestRules' and prop.constraints.readOnly) and not (method == 'responseRules' and prop.constraints.writeOnly) -%}
+{%- if includeProperty and prop.constraints.schema.ref is not null and not prop.type.isEnum -%}
+{%- set lines = lines|merge([_self.renderLaravelNestedRules(prop, method, indent)|trim("\n\r")]) -%}
+{%- elseif includeProperty and prop.constraints.schema.type == 'array' and prop.constraints.schema.items is not null and prop.constraints.schema.items.ref is not null -%}
+{%- set lines = lines|merge([_self.renderLaravelNestedRules(prop, method, indent)|trim("\n\r")]) -%}
+{%- endif -%}
+{%- if includeProperty and prop.constraints.schema.type == 'array' and prop.constraints.schema.uniqueItems -%}
+{%- set lines = lines|merge([_self.renderLaravelUniqueItemsRule(prop, indent)|trim("\n\r")]) -%}
+{%- endif -%}
+{%- if includeProperty and prop.constraints.schema.type == 'array' and prop.constraints.schema.items is not null and prop.constraints.schema.items.type in ['string', 'integer', 'number', 'boolean'] -%}
+{%- set lines = lines|merge([_self.renderLaravelArrayItemRules(prop, indent)|trim("\n\r")]) -%}
+{%- endif -%}
+{%- endfor -%}
+{{ lines|join("\n") }}
+{%- endmacro -%}
+
+{%- macro renderLaravelValidationRules(config, prop, direction = 'all') -%}
+{%- import 'model/macros/validation-laravel-property-rules.php.twig' as propertyRules -%}
+{{ propertyRules.renderLaravelValidationRules(config, prop, direction) }}
+{%- endmacro -%}

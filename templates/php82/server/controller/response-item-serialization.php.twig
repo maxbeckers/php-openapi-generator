@@ -1,0 +1,17 @@
+{% if not config.typedResponses and group.operations|filter(op => op.response.returnsArray and '\\' in op.response.returnType)|length > 0 %}
+    private static function serializeResponseItem(mixed $item): mixed
+    {
+        if (is_object($item) && method_exists($item, 'toResponseJsonValue')) {
+            return $item->toResponseJsonValue();
+        }
+        if (is_object($item) && method_exists($item, 'toResponseArray')) {
+            return $item->toResponseArray();
+        }
+        if (is_object($item) && method_exists($item, 'toArray')) {
+            return $item->toArray();
+        }
+
+        return $item;
+    }
+
+{% endif %}

@@ -1,0 +1,68 @@
+{% macro renderNativePayloadMethod(indent, includePayload, includeRequest, includeResponse) %}
+{% if includePayload %}
+{{ indent }}private function validateNativePayload(mixed $value): void
+{{ indent }}{
+{{ indent }}    if (is_array($value)) {
+{{ indent }}        foreach ($value as $item) {
+{{ indent }}            $this->validateNativePayload($item);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    if (is_object($value) && method_exists($value, 'validateOrThrow')) {
+{{ indent }}        $value->validateOrThrow();
+{{ indent }}    }
+{{ indent }}}
+
+{% endif %}
+{% if includeRequest %}
+{{ indent }}private function validateNativeRequestPayload(mixed $value): void
+{{ indent }}{
+{{ indent }}    if (is_array($value)) {
+{{ indent }}        foreach ($value as $item) {
+{{ indent }}            $this->validateNativeRequestPayload($item);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    if (is_object($value)) {
+{{ indent }}        if (method_exists($value, 'validateOrThrowForRequest')) {
+{{ indent }}            $value->validateOrThrowForRequest();
+
+{{ indent }}            return;
+{{ indent }}        }
+
+{{ indent }}        if (method_exists($value, 'validateOrThrow')) {
+{{ indent }}            $value->validateOrThrow();
+{{ indent }}        }
+{{ indent }}    }
+{{ indent }}}
+
+{% endif %}
+{% if includeResponse %}
+{{ indent }}private function validateNativeResponsePayload(mixed $value): void
+{{ indent }}{
+{{ indent }}    if (is_array($value)) {
+{{ indent }}        foreach ($value as $item) {
+{{ indent }}            $this->validateNativeResponsePayload($item);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    if (is_object($value)) {
+{{ indent }}        if (method_exists($value, 'validateOrThrowForResponse')) {
+{{ indent }}            $value->validateOrThrowForResponse();
+
+{{ indent }}            return;
+{{ indent }}        }
+
+{{ indent }}        if (method_exists($value, 'validateOrThrow')) {
+{{ indent }}            $value->validateOrThrow();
+{{ indent }}        }
+{{ indent }}    }
+{{ indent }}}
+{% endif %}
+{% endmacro %}

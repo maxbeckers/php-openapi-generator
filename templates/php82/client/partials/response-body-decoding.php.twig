@@ -1,0 +1,54 @@
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function decodeResponseBody(
+        string $contentType,
+        string $body,
+        string $operationId,
+        ?string $defaultEncoding,
+        array $declaredContentTypes,
+{% if group.operations|filter(op => op.response.hasStatusSpecificResponseContentTypes()) is not empty %}
+        bool $allowJsonAliases = true,
+{% endif %}
+    ): mixed {
+        if ($contentType === '') {
+            if ($defaultEncoding === null) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Response Content-Type is required to select a representation for operation "%s".',
+                    $operationId,
+                ));
+            }
+            $encoding = $defaultEncoding;
+        } else {
+            if (!$this->responseContentTypeMatches($contentType, $declaredContentTypes{% if group.operations|filter(op => op.response.hasStatusSpecificResponseContentTypes()) is not empty %}, $allowJsonAliases{% endif %})) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                    $operationId,
+                    $contentType,
+                ));
+            }
+            $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            $encoding = $mediaType === 'application/json'
+{% if config.jsonResponseMediaTypes is not empty %}
+                || in_array($mediaType, {{ config.jsonResponseMediaTypes|map(type => type|lower)|php_export|raw }}, true)
+{% endif %}
+                || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'))
+                ? 'json'
+                : (str_starts_with($mediaType, 'text/') ? 'text' : 'binary');
+        }
+
+        if ($encoding !== 'json') {
+            return $body;
+        }
+
+        try {
+            return json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \UnexpectedValueException(sprintf(
+                'Invalid JSON response for operation "%s": %s',
+                $operationId,
+                $exception->getMessage(),
+            ), 0, $exception);
+        }
+    }
+

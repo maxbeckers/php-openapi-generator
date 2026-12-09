@@ -1,0 +1,20 @@
+{% if symfonyRequest or symfonyResponse %}
+    private readonly ValidatorInterface $validator;
+
+{% endif %}
+    public function __construct(
+        private readonly ResponseFactoryInterface $responseFactory,
+{% for group in groups %}
+        private readonly {{ group.className }}Interface $api{{ loop.index0 }},
+{% endfor %}
+        private readonly bool $useNotFoundResponses = false,
+{% if symfonyRequest or symfonyResponse %}
+        ?ValidatorInterface $validator = null,
+{% endif %}
+{% if symfonyRequest or symfonyResponse %}
+    ) {
+        $this->validator = $validator ?? Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+    }
+{% else %}
+    ) {}
+{% endif %}

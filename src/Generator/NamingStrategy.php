@@ -51,7 +51,7 @@ class NamingStrategy
     /** Derive the PHP class name for an OAS schema named $schemaName. */
     public function className(string $schemaName): string
     {
-        $name = $this->config->classPrefix . $this->toPascalCase($schemaName) . $this->config->classSuffix;
+        $name = $this->config->naming->classPrefix . $this->toPascalCase($schemaName) . $this->config->naming->classSuffix;
         $name = $this->ensureIdentifier($name, 'Schema');
 
         return $this->escapeClassName($name);
@@ -60,7 +60,7 @@ class NamingStrategy
     /** Derive the PHP enum name for an OAS schema named $schemaName. */
     public function enumName(string $schemaName): string
     {
-        $name = $this->config->classPrefix . $this->toPascalCase($schemaName) . $this->config->enumSuffix;
+        $name = $this->config->naming->classPrefix . $this->toPascalCase($schemaName) . $this->config->naming->enumSuffix;
         $name = $this->ensureIdentifier($name, 'Schema');
 
         return $this->escapeClassName($name);
@@ -69,7 +69,7 @@ class NamingStrategy
     /** Derive the PHP interface name for an OAS schema named $schemaName. */
     public function interfaceName(string $schemaName): string
     {
-        $name = $this->config->classPrefix . $this->toPascalCase($schemaName) . $this->config->interfaceSuffix;
+        $name = $this->config->naming->classPrefix . $this->toPascalCase($schemaName) . $this->config->naming->interfaceSuffix;
         $name = $this->ensureIdentifier($name, 'Schema');
 
         return $this->escapeClassName($name);
@@ -127,14 +127,14 @@ class NamingStrategy
     /** Derive the PHP property name for an OAS property with wire name $wireName. */
     public function propertyName(string $wireName): string
     {
-        $name = match ($this->config->propertyNaming) {
+        $name = match ($this->config->naming->propertyNaming) {
             PropertyNaming::CamelCase => $this->toCamelCase($wireName),
             PropertyNaming::SnakeCase => $this->toSnakeCase($wireName),
             PropertyNaming::Original => $wireName,
         };
         $name = $this->ensureIdentifier($name, 'value');
         if ($name === 'this') {
-            return $name . $this->config->reservedWordSuffix;
+            return $name . $this->config->naming->reservedWordSuffix;
         }
 
         return $this->escapeReservedWord($name);
@@ -223,7 +223,7 @@ class NamingStrategy
 
     public function modelNamespace(): string
     {
-        return rtrim($this->config->modelNamespace, '\\');
+        return rtrim($this->config->naming->modelNamespace, '\\');
     }
 
     // -------------------------------------------------------------------------
@@ -260,7 +260,7 @@ class NamingStrategy
     private function escapeReservedWord(string $name): string
     {
         if (in_array(strtolower($name), self::RESERVED_WORDS, true)) {
-            return $name . $this->config->reservedWordSuffix;
+            return $name . $this->config->naming->reservedWordSuffix;
         }
 
         return $name;
@@ -269,7 +269,7 @@ class NamingStrategy
     private function escapeClassName(string $name): string
     {
         return in_array(strtolower($name), self::RESERVED_CLASS_NAMES, true)
-            ? $name . $this->config->reservedWordSuffix
+            ? $name . $this->config->naming->reservedWordSuffix
             : $this->escapeReservedWord($name);
     }
 
@@ -386,9 +386,9 @@ class NamingStrategy
         if (strtr($source, $symbols) !== $source && preg_match('/^[+-]\d|[@$%&*#\/\\\\=<>!?]/', $source) === 1) {
             $translated = strtr($source, $symbols);
             if ($className) {
-                $stem = $this->ensureIdentifier($this->config->classPrefix . $this->toPascalCase($source), 'Schema');
+                $stem = $this->ensureIdentifier($this->config->naming->classPrefix . $this->toPascalCase($source), 'Schema');
                 if (str_starts_with($candidate, $stem)) {
-                    $translatedStem = $this->ensureIdentifier($this->config->classPrefix . $this->toPascalCase($translated), 'Schema');
+                    $translatedStem = $this->ensureIdentifier($this->config->naming->classPrefix . $this->toPascalCase($translated), 'Schema');
                     $alternatives[] = $this->escapeClassName($translatedStem . substr($candidate, strlen($stem)));
                 }
             } else {
@@ -414,7 +414,7 @@ class NamingStrategy
         }
         if ($descriptors !== []) {
             $suffix = implode('', $descriptors);
-            $alternatives[] = !$className && $this->config->propertyNaming === PropertyNaming::SnakeCase
+            $alternatives[] = !$className && $this->config->naming->propertyNaming === PropertyNaming::SnakeCase
                 ? rtrim($candidate, '_') . '_' . $this->toSnakeCase($suffix)
                 : rtrim($candidate, '_') . $suffix;
         }

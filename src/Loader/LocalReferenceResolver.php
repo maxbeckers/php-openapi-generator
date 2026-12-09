@@ -5,21 +5,19 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
-use MaxBeckers\YamlParser\YamlParser;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
-use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
-use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\StructureValidator;
 use MaxBeckers\OpenApiTools\Document\BundleSourceMap;
 use MaxBeckers\OpenApiTools\Document\ReferenceContext;
-use InvalidArgumentException;
-use Throwable;
-use Traversable;
 
 class LocalReferenceResolver
 {
+    private readonly DocumentPathResolver $documentPathResolver;
+    private readonly DocumentParser $documentParser;
+    private readonly SchemaImportCollector $schemaImportCollector;
+
     /** @var array<string, array<string, mixed>> */
     private array $documentCache = [];
 
@@ -48,11 +46,20 @@ class LocalReferenceResolver
     private string $rootDirectory = '';
     private ?DiagnosticBag $diagnostics = null;
 
-    /** @var array<string, array{string, string}> */
-    private array $sources = [];
+    private readonly SourceLocationRegistry $sourceLocations;
 
-    public function __construct(private readonly bool $allowReferencesOutsideRoot = false)
+    public function __construct(bool $allowReferencesOutsideRoot = false)
     {
+        $this->documentPathResolver = new DocumentPathResolver($allowReferencesOutsideRoot);
+        $this->documentParser = new DocumentParser();
+        $this->sourceLocations = new SourceLocationRegistry();
+        $this->schemaImportCollector = new SchemaImportCollector(
+            fn (string $reference, string $documentPath, array $location): array => $this->splitReference($reference, $documentPath, $location),
+            fn (string $path, ?string $baseDirectory): string => $this->canonicalPath($path, $baseDirectory),
+            fn (string $path): array => $this->loadDocument($path),
+            fn (array $location): string => $this->referenceContext($location),
+            fn (string $reference, string $documentPath): string => $this->discriminatorReference($reference, $documentPath),
+        );
     }
 
     private function loadBundledDocuments(): void
@@ -76,6 +83,7 @@ class LocalReferenceResolver
             $virtual = $this->rootPath . DIRECTORY_SEPARATOR . '.openapi-bundle-' . hash('sha256', $name);
             $this->bundledPaths[$name] = $virtual;
             $this->bundledNames[$virtual] = $name;
+            $this->sourceLocations->registerBundleDocument($virtual, $name);
             $this->documentCache[$virtual] = $document;
         }
     }
@@ -93,14 +101,13 @@ class LocalReferenceResolver
         $this->componentSources = [];
         $this->schemaTargets = [];
         $this->bundledSchemaAliases = [];
-        $this->sources = [];
         $this->rootDocument = [];
 
         $this->rootPath = $this->canonicalPath($path, null, true);
         $this->rootDirectory = dirname($this->rootPath);
+        $this->sourceLocations->reset($this->rootPath);
         $this->rootDocument = $this->loadDocument($this->rootPath);
         $this->loadBundledDocuments();
-        $this->sources[''] = [$this->rootPath, ''];
         if ($this->diagnostics !== null) {
             (new StructureValidator())->validate($this->rootDocument, $this->diagnostics, $this->rootPath);
             if ($this->diagnostics->hasErrors()) {
@@ -112,8 +119,17 @@ class LocalReferenceResolver
         $components = $this->rootDocument['components'] ?? [];
 
         if (is_array($components)) {
-            $this->registerRootComponentSources($components);
-            $this->prepareSchemaImports();
+            $schemaImports = $this->schemaImportCollector->collect(
+                $this->rootDocument,
+                $this->rootPath,
+                $this->rootDirectory,
+                $this->bundledNames,
+                $this->isBundle,
+                $this->diagnostics !== null,
+            );
+            $this->componentSources = $schemaImports['componentSources'];
+            $this->schemaTargets = $schemaImports['schemaTargets'];
+            $this->bundledSchemaAliases = $schemaImports['bundledSchemaAliases'];
             $resolvedComponents = [];
             foreach ($components as $category => $items) {
                 if (!is_array($items)) {
@@ -164,24 +180,7 @@ class LocalReferenceResolver
     /** @return array{?string, string} */
     public function sourceLocation(string $pointer): array
     {
-        $prefix = $pointer;
-        while (true) {
-            if (isset($this->sources[$prefix])) {
-                [$document, $original] = $this->sources[$prefix];
-
-                if (isset($this->bundledNames[$document])) {
-                    $original = '/x-openapi-generator-bundle/documents/'
-                        . $this->encodePointerToken($this->bundledNames[$document]) . $original;
-                    $document = $this->rootPath;
-                }
-
-                return [$document, $original . substr($pointer, strlen($prefix))];
-            }
-            if ($prefix === '') {
-                return [null, $pointer];
-            }
-            $prefix = substr($prefix, 0, (int) strrpos($prefix, '/'));
-        }
+        return $this->sourceLocations->locate($pointer);
     }
 
     public function annotateBundleDiagnostics(DiagnosticBag $diagnostics): void
@@ -219,39 +218,13 @@ class LocalReferenceResolver
      */
     protected function parseDocument(string $path): array
     {
-        $contents = file_get_contents($path);
-        if ($contents === false) {
-            throw new ReferenceResolutionException(sprintf('Unable to read referenced document "%s".', $path));
-        }
-
-        try {
-            if (strtolower(pathinfo($path, PATHINFO_EXTENSION)) === 'json') {
-                $parsed = json_decode($contents, true, 512, JSON_THROW_ON_ERROR);
-            } else {
-                $parsed = (new YamlParser())->parsePlainArray($contents);
-            }
-        } catch (Throwable $exception) {
-            throw new ReferenceResolutionException(
-                sprintf('Unable to parse OpenAPI document "%s": %s', $path, $exception->getMessage()),
-                0,
-                $exception,
-            );
-        }
-
-        $parsed = $this->normalise($parsed);
-        if (!is_array($parsed)) {
-            throw new ReferenceResolutionException(
-                sprintf('OpenAPI document "%s" must contain an object or array.', $path),
-            );
-        }
-
-        return $parsed;
+        return $this->documentParser->parse($path);
     }
 
     /**
      * @param mixed $node
      * @param string[] $location
-     * @param string[] $activeReferences
+     * @param list<string> $activeReferences
      *
      * @return mixed
      */
@@ -267,7 +240,7 @@ class LocalReferenceResolver
             if ($this->diagnostics === null) {
                 throw $exception;
             }
-            $pointer = '/' . implode('/', array_map($this->encodePointerToken(...), $location));
+            $pointer = '/' . implode('/', array_map(JsonPointer::encodeToken(...), $location));
             [$document, $pointer] = $this->sourceLocation($pointer);
             $this->diagnostics->add(new Diagnostic(
                 'reference.invalid',
@@ -284,7 +257,7 @@ class LocalReferenceResolver
 
     /**
      * @param string[] $location
-     * @param string[] $activeReferences
+     * @param list<string> $activeReferences
      */
     private function resolveNodeValue(mixed $node, string $documentPath, array $location, array $activeReferences): mixed
     {
@@ -318,9 +291,9 @@ class LocalReferenceResolver
                 while ($context !== 'schema' && isset($resolved['$ref'])) {
                     $reference = $resolved['$ref'];
                     $targetId = $this->rootPath . substr($reference, strpos($reference, '#'));
-                    $this->assertNoCycle($targetId, $activeReferences);
+                    ReferenceCycleGuard::assertNoCycle($targetId, $activeReferences);
                     $fragment = substr($reference, strpos($reference, '#') + 1);
-                    $target = $this->evaluatePointer($this->mergeImports($this->rootDocument), $fragment, $this->rootPath, $reference);
+                    $target = JsonPointer::evaluate($this->mergeImports($this->rootDocument), $fragment, $this->rootPath, $reference);
                     $activeReferences[] = $targetId;
                     $resolved = $this->resolveNode($target, $this->rootPath, $location, $activeReferences);
                 }
@@ -338,14 +311,7 @@ class LocalReferenceResolver
                     if ($assertions !== []) {
                         $pointer = $this->locationPointer($location);
                         [$targetDocument, $targetPointer] = $this->sourceLocation($pointer);
-                        $movedSources = [];
-                        foreach ($this->sources as $sourcePointer => $source) {
-                            if ($sourcePointer === $pointer || str_starts_with($sourcePointer, $pointer . '/')) {
-                                $movedSources[$pointer . '/allOf/0' . substr($sourcePointer, strlen($pointer))] = $source;
-                                unset($this->sources[$sourcePointer]);
-                            }
-                        }
-                        $this->sources = array_replace($this->sources, $movedSources);
+                        $this->sourceLocations->moveSubtree($pointer, $pointer . '/allOf/0');
                         $this->recordSource($location, $siblingDocument ?? $documentPath, $siblingPointer);
                         $this->recordSource([...$location, 'allOf', '0'], $targetDocument ?? $documentPath, $targetPointer);
                         $this->recordSource([...$location, 'allOf', '1'], $siblingDocument ?? $documentPath, $siblingPointer);
@@ -388,7 +354,7 @@ class LocalReferenceResolver
                         $mapping = $this->resolveReference($reference, $documentPath, $location, $activeReferences, true);
                         $resolvedReference = $mapping['$ref'] ?? null;
                         $component = is_string($resolvedReference) && str_starts_with($resolvedReference, '#/')
-                            ? $this->componentFromFragment(rawurldecode(substr($resolvedReference, 1))) : null;
+                            ? JsonPointer::componentFromFragment(rawurldecode(substr($resolvedReference, 1))) : null;
                         if ($this->isBundle && ($component === null || $component[0] !== 'schemas')) {
                             throw new ReferenceResolutionException(sprintf(
                                 'Bundled discriminator target "%s" at %s needs a direct root components.schemas alias.',
@@ -411,7 +377,7 @@ class LocalReferenceResolver
         }
 
         if ($context === 'schema') {
-            return RedundantStringUnion::simplify($resolved);
+            return RedundantStringUnion::normalize($resolved);
         }
 
         return $resolved;
@@ -502,7 +468,7 @@ class LocalReferenceResolver
         $targetPath = $filePart === ''
             ? $documentPath
             : $this->canonicalPath(rawurldecode($filePart), dirname($documentPath));
-        $target = $this->evaluatePointer(
+        $target = JsonPointer::evaluate(
             $this->loadDocument($targetPath),
             $fragment,
             $targetPath,
@@ -514,7 +480,7 @@ class LocalReferenceResolver
 
     /**
      * @param string[] $location
-     * @param string[] $activeReferences
+     * @param list<string> $activeReferences
      *
      * @return array<string, mixed>
      */
@@ -529,7 +495,7 @@ class LocalReferenceResolver
         $isExternal = $filePart !== '';
 
         if (!$isExternal && $documentPath === $this->rootPath) {
-            $target = $this->evaluatePointer($this->rootDocument, $fragment, $this->rootPath, $reference);
+            $target = JsonPointer::evaluate($this->rootDocument, $fragment, $this->rootPath, $reference);
             if (!is_array($target)) {
                 throw new ReferenceResolutionException(sprintf(
                     'Reference "%s" resolves to %s; an object or array is required.',
@@ -542,10 +508,10 @@ class LocalReferenceResolver
                 && isset($this->bundledSchemaAliases[$targetId])
             ) {
                 if ($discriminatorTarget || count($location) > 3) {
-                    return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
+                    return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode(JsonPointer::encodeToken($this->bundledSchemaAliases[$targetId]))];
                 }
                 if (count($location) === 3 && $location[0] === 'components' && $location[1] === 'schemas') {
-                    $this->assertNoCycle($targetId, $activeReferences);
+                    ReferenceCycleGuard::assertNoCycle($targetId, $activeReferences);
                     $this->recordSource($location, $this->rootPath, $fragment);
 
                     return $this->resolveNode($target, $this->rootPath, $location, [...$activeReferences, $targetId]);
@@ -559,7 +525,7 @@ class LocalReferenceResolver
             ? $this->canonicalPath(rawurldecode($filePart), dirname($documentPath))
             : $documentPath;
         $targetDocument = $this->loadDocument($targetPath);
-        $target = $this->evaluatePointer($targetDocument, $fragment, $targetPath, $reference);
+        $target = JsonPointer::evaluate($targetDocument, $fragment, $targetPath, $reference);
 
         if (!is_array($target)) {
             throw new ReferenceResolutionException(
@@ -573,7 +539,7 @@ class LocalReferenceResolver
         }
 
         $targetId = $targetPath . '#' . $fragment;
-        $component = $this->componentFromFragment($fragment);
+        $component = JsonPointer::componentFromFragment($fragment);
 
         if (isset($this->bundledNames[$documentPath]) && $targetPath === $this->rootPath && $component !== null) {
             return ['$ref' => '#' . implode('/', array_map(rawurlencode(...), explode('/', $fragment)))];
@@ -587,7 +553,7 @@ class LocalReferenceResolver
                 if ($documentPath === $this->rootPath && $rootName !== null
                     && ($this->componentSources['schemas/' . $rootName] ?? null) === $targetId
                 ) {
-                    $this->assertNoExternalCycle($targetId, $activeReferences, $isExternal);
+                    ReferenceCycleGuard::assertNoExternalCycle($targetId, $activeReferences, $isExternal);
                     $this->recordSource($location, $targetPath, $fragment);
 
                     return $this->resolveNode($target, $targetPath, $location, [...$activeReferences, $targetId]);
@@ -595,10 +561,10 @@ class LocalReferenceResolver
                 $name = $this->schemaTargets[$targetId] ?? $name;
             }
             $componentKey = $category . '/' . $name;
-            $localReference = '#/components/' . $this->encodePointerToken($category) . '/' . $this->encodePointerToken($name);
+            $localReference = '#/components/' . JsonPointer::encodeToken($category) . '/' . JsonPointer::encodeToken($name);
 
             if ($this->isRootComponentLocation($location, $category, $name)) {
-                $this->assertNoExternalCycle($targetId, $activeReferences, $isExternal);
+                ReferenceCycleGuard::assertNoExternalCycle($targetId, $activeReferences, $isExternal);
                 $this->componentSources[$componentKey] = $targetId;
                 $this->recordSource($location, $targetPath, $fragment);
 
@@ -617,7 +583,7 @@ class LocalReferenceResolver
                     );
                 }
 
-                $this->assertNoExternalCycle($targetId, $activeReferences, $isExternal);
+                ReferenceCycleGuard::assertNoExternalCycle($targetId, $activeReferences, $isExternal);
 
                 return ['$ref' => $localReference];
             }
@@ -632,7 +598,7 @@ class LocalReferenceResolver
                 );
             }
 
-            $this->assertNoExternalCycle($targetId, $activeReferences, $isExternal);
+            ReferenceCycleGuard::assertNoExternalCycle($targetId, $activeReferences, $isExternal);
             $this->componentSources[$componentKey] = $targetId;
             $this->recordSource(['components', $category, $name], $targetPath, $fragment);
             $this->imports[$category][$name] = $this->resolveNode(
@@ -648,10 +614,10 @@ class LocalReferenceResolver
         if ($this->referenceContext($location) === 'schema' && (count($location) > 3 || $discriminatorTarget)
             && isset($this->bundledSchemaAliases[$targetId])
         ) {
-            return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode($this->encodePointerToken($this->bundledSchemaAliases[$targetId]))];
+            return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode(JsonPointer::encodeToken($this->bundledSchemaAliases[$targetId]))];
         }
 
-        $this->assertNoCycle($targetId, $activeReferences);
+        ReferenceCycleGuard::assertNoCycle($targetId, $activeReferences);
         $this->recordSource($location, $targetPath, $fragment);
 
         return $this->resolveNode($target, $targetPath, $location, [...$activeReferences, $targetId]);
@@ -738,57 +704,6 @@ class LocalReferenceResolver
      *
      * @return mixed
      */
-    private function evaluatePointer(array $document, string $fragment, string $path, string $reference): mixed
-    {
-        if ($fragment === '') {
-            return $document;
-        }
-
-        $current = $document;
-        foreach (explode('/', substr($fragment, 1)) as $encodedToken) {
-            if (preg_match('/~(?![01])/', $encodedToken) === 1) {
-                throw new ReferenceResolutionException(
-                    sprintf('Invalid JSON Pointer escape in reference "%s". Only "~0" and "~1" are valid.', $reference),
-                );
-            }
-
-            $token = str_replace(['~1', '~0'], ['/', '~'], $encodedToken);
-            if (!is_array($current) || !array_key_exists($token, $current)) {
-                throw new ReferenceResolutionException(
-                    sprintf('JSON Pointer "%s" was not found in document "%s" for reference "%s".', $fragment, $path, $reference),
-                );
-            }
-
-            $current = $current[$token];
-        }
-
-        return $current;
-    }
-
-    /**
-     * @return array{string, string}|null
-     */
-    private function componentFromFragment(string $fragment): ?array
-    {
-        if ($fragment === '') {
-            return null;
-        }
-
-        $tokens = explode('/', substr($fragment, 1));
-        if (count($tokens) !== 3 || $tokens[0] !== 'components') {
-            return null;
-        }
-
-        foreach ($tokens as &$token) {
-            if (preg_match('/~(?![01])/', $token) === 1) {
-                return null;
-            }
-            $token = str_replace(['~1', '~0'], ['/', '~'], $token);
-        }
-
-        return [$tokens[1], $tokens[2]];
-    }
-
     /**
      * @return array<string, mixed>
      */
@@ -808,174 +723,13 @@ class LocalReferenceResolver
         return $this->documentCache[$path];
     }
 
-    /**
-     * Reserve root component names before resolving any of their nested refs.
-     * This lets several root components point into the same external registry
-     * without the first component treating the others as conflicting imports.
-     *
-     * @param array<string, mixed> $components
-     */
-    private function registerRootComponentSources(array $components): void
-    {
-        foreach ($components as $category => $items) {
-            if (!is_array($items)) {
-                continue;
-            }
-
-            foreach ($items as $name => $item) {
-                if (!is_array($item) || count($item) !== 1 || !isset($item['$ref']) || !is_string($item['$ref'])) {
-                    continue;
-                }
-
-                $location = ['components', (string) $category, (string) $name];
-                try {
-                    [$filePart, $fragment] = $this->splitReference(
-                        $item['$ref'],
-                        $this->rootPath,
-                        $location,
-                    );
-                    $targetPath = $filePart !== ''
-                        ? $this->canonicalPath(rawurldecode($filePart), $this->rootDirectory)
-                        : $this->rootPath;
-                } catch (ReferenceResolutionException $exception) {
-                    if ($this->diagnostics === null) {
-                        throw $exception;
-                    }
-                    // The normal traversal reports this reference at its source.
-                    continue;
-                }
-                $targetComponent = $this->componentFromFragment($fragment);
-
-                if ($category === 'schemas' && $targetComponent === null
-                    && (isset($this->bundledNames[$targetPath]) || ($this->isBundle && $targetPath === $this->rootPath && $fragment !== ''))
-                ) {
-                    $targetId = $targetPath . '#' . $fragment;
-                    $existing = $this->bundledSchemaAliases[$targetId] ?? (string) $name;
-                    $this->bundledSchemaAliases[$targetId] = strcmp($existing, (string) $name) <= 0 ? $existing : (string) $name;
-                }
-
-                if ($filePart === '' || $targetComponent === null || $targetComponent[0] !== (string) $category
-                    || ($category !== 'schemas' && $targetComponent[1] !== (string) $name)
-                ) {
-                    continue;
-                }
-
-                $this->componentSources[(string) $category . '/' . (string) $name] = $targetPath . '#' . $fragment;
-                if ($category === 'schemas') {
-                    $targetId = $targetPath . '#' . $fragment;
-                    $existing = $this->schemaTargets[$targetId] ?? (string) $name;
-                    $this->schemaTargets[$targetId] = strcmp($existing, (string) $name) <= 0 ? $existing : (string) $name;
-                }
-            }
-
-        }
-    }
-
-    private function prepareSchemaImports(): void
-    {
-        $targets = [];
-        $visited = [];
-        $this->collectSchemaImports($this->rootDocument, $this->rootPath, [], $targets, $visited);
-        $candidates = [];
-        $alternatives = [];
-        $identities = [];
-        $naming = new NamingStrategy(new GeneratorConfig());
-        foreach ($targets as $targetId => [$path, $name]) {
-            if (isset($this->schemaTargets[$targetId])) {
-                continue;
-            }
-            $relative = $this->relativeDocumentPath($path);
-            $identity = $relative . substr($targetId, strlen($path));
-            $identities[$identity] = $targetId;
-            $candidates[$identity] = $name;
-            $segments = explode('/', $relative);
-            $segments[count($segments) - 1] = pathinfo($relative, PATHINFO_FILENAME);
-            $prefix = '';
-            foreach (array_reverse($segments) as $segment) {
-                if ($segment === '..' || $segment === '') {
-                    continue;
-                }
-                $prefix = $naming->className($segment) . $prefix;
-                $alternatives[$identity][] = $prefix . $naming->className($name);
-            }
-        }
-        $reserved = array_map('strval', array_keys($this->rootDocument['components']['schemas'] ?? []));
-        $names = $naming->makeUniqueNames($candidates, false, $alternatives, [], $reserved);
-        foreach ($names as $identity => $name) {
-            $this->schemaTargets[$identities[$identity]] = $name;
-        }
-    }
-
-    /**
-     * Discover identities before allocating names so import order cannot decide
-     * which of two external User schemas keeps the unqualified name.
-     *
-     * @param string[] $location
-     * @param array<string, array{string, string}> $targets
-     * @param array<string, true> $visited
-     */
-    private function collectSchemaImports(mixed $node, string $documentPath, array $location, array &$targets, array &$visited): void
-    {
-        if (!is_array($node) || $this->referenceContext($location) === 'data') {
-            return;
-        }
-        $context = $this->referenceContext($location);
-        if (!ReferenceContext::isContainer($context) && isset($node['$ref']) && is_string($node['$ref'])) {
-            try {
-                [$filePart, $fragment] = $this->splitReference($node['$ref'], $documentPath, $location);
-                $path = $filePart === '' ? $documentPath : $this->canonicalPath(rawurldecode($filePart), dirname($documentPath));
-                $target = $this->evaluatePointer($this->loadDocument($path), $fragment, $path, $node['$ref']);
-                $targetId = $path . '#' . $fragment;
-                $component = $this->componentFromFragment($fragment);
-                if ($path !== $this->rootPath && $component !== null && $component[0] === 'schemas') {
-                    $targets[$targetId] = [$path, $component[1]];
-                }
-                if (!isset($visited[$targetId]) && ($path !== $this->rootPath || $component === null)) {
-                    $visited[$targetId] = true;
-                    $this->collectSchemaImports($target, $path, $location, $targets, $visited);
-                }
-            } catch (ReferenceResolutionException $exception) {
-                if ($this->diagnostics === null) {
-                    throw $exception;
-                }
-                // Resolution reports the failure at its original source.
-            }
-        }
-        if ($context === 'schema' && isset($node['discriminator']['mapping']) && is_array($node['discriminator']['mapping'])) {
-            foreach ($node['discriminator']['mapping'] as $reference) {
-                if (is_string($reference)) {
-                    $reference = $this->discriminatorReference($reference, $documentPath);
-                    $this->collectSchemaImports(['$ref' => $reference], $documentPath, $location, $targets, $visited);
-                }
-            }
-        }
-        foreach ($node as $key => $value) {
-            $this->collectSchemaImports($value, $documentPath, [...$location, (string) $key], $targets, $visited);
-        }
-    }
-
-    private function relativeDocumentPath(string $path): string
-    {
-        if (isset($this->bundledNames[$path])) {
-            return $this->bundledNames[$path];
-        }
-        $root = explode('/', str_replace('\\', '/', $this->rootDirectory));
-        $parts = explode('/', str_replace('\\', '/', $path));
-        while ($root !== [] && $parts !== [] && $root[0] === $parts[0]) {
-            array_shift($root);
-            array_shift($parts);
-        }
-
-        return implode('/', [...array_fill(0, count($root), '..'), ...$parts]);
-    }
-
     private function discriminatorReference(string $reference, string $documentPath): string
     {
         $document = $this->loadDocument($documentPath);
         if (isset($document['components']['schemas'][$reference])
             || (!str_contains($reference, '#') && !str_contains($reference, '/') && !str_contains($reference, '.'))
         ) {
-            return SchemaReference::COMPONENT_SCHEMA_PREFIX . $this->encodePointerToken($reference);
+            return SchemaReference::COMPONENT_SCHEMA_PREFIX . JsonPointer::encodeToken($reference);
         }
 
         return $reference;
@@ -1006,81 +760,16 @@ class LocalReferenceResolver
         ?string $baseDirectory,
         bool $root = false,
     ): string {
-        $candidate = $this->isAbsolutePath($path) || $baseDirectory === null
-            ? $path
-            : $baseDirectory . DIRECTORY_SEPARATOR . $path;
+        $candidate = DocumentPathResolver::candidatePath($path, $baseDirectory);
         if (isset($this->bundledNames[$candidate])) {
             return $candidate;
         }
-        $canonical = realpath($candidate);
 
-        if ($canonical === false || !is_file($canonical)) {
-            if ($root) {
-                throw new InvalidArgumentException(sprintf('OpenAPI spec file not found: %s', $path));
-            }
-
-            throw new ReferenceResolutionException(sprintf('Referenced OpenAPI file not found: %s', $candidate));
-        }
-
-        if (!$root && !$this->allowReferencesOutsideRoot && !$this->isWithinRoot($canonical)) {
-            throw new ReferenceResolutionException(
-                sprintf(
-                    'Referenced file "%s" is outside the root document directory "%s".',
-                    $canonical,
-                    $this->rootDirectory,
-                ),
-            );
-        }
-
-        return $canonical;
-    }
-
-    private function isAbsolutePath(string $path): bool
-    {
-        return str_starts_with($path, '/')
-            || str_starts_with($path, '\\\\')
-            || preg_match('/^[A-Za-z]:[\\\\\/]/', $path) === 1;
-    }
-
-    private function isWithinRoot(string $path): bool
-    {
-        $root = rtrim($this->rootDirectory, '/\\') . DIRECTORY_SEPARATOR;
-        $candidate = rtrim($path, '/\\');
-
-        if (DIRECTORY_SEPARATOR === '\\') {
-            $root = strtolower($root);
-            $candidate = strtolower($candidate);
-        }
-
-        return $candidate === rtrim($root, DIRECTORY_SEPARATOR) || str_starts_with($candidate, $root);
-    }
-
-    /**
-     * @param string[] $activeReferences
-     */
-    private function assertNoExternalCycle(string $targetId, array $activeReferences, bool $isExternal): void
-    {
-        if (!$isExternal) {
-            return;
-        }
-
-        $this->assertNoCycle($targetId, $activeReferences);
-    }
-
-    /**
-     * @param string[] $activeReferences
-     */
-    private function assertNoCycle(string $targetId, array $activeReferences): void
-    {
-        $cycleStart = array_search($targetId, $activeReferences, true);
-        if ($cycleStart === false) {
-            return;
-        }
-
-        $chain = [...array_slice($activeReferences, $cycleStart), $targetId];
-
-        throw new ReferenceResolutionException(
-            sprintf('Circular external $ref detected: %s', implode(' -> ', $chain)),
+        return $this->documentPathResolver->canonicalPath(
+            $path,
+            $baseDirectory,
+            $this->rootDirectory !== '' ? $this->rootDirectory : null,
+            $root,
         );
     }
 
@@ -1097,44 +786,22 @@ class LocalReferenceResolver
      */
     private function formatLocation(string $documentPath, array $location): string
     {
-        $pointer = implode('/', array_map($this->encodePointerToken(...), $location));
+        $pointer = implode('/', array_map(JsonPointer::encodeToken(...), $location));
 
         return $documentPath . '#/' . $pointer;
-    }
-
-    private function encodePointerToken(string $token): string
-    {
-        return str_replace(['~', '/'], ['~0', '~1'], $token);
     }
 
     /** @param string[] $location */
     private function recordSource(array $location, string $document, string $pointer): void
     {
         $outputPointer = $this->locationPointer($location);
-        $this->sources[$outputPointer] = [$document, $pointer];
+        $this->sourceLocations->record($outputPointer, $document, $pointer);
     }
 
     /** @param string[] $location */
     private function locationPointer(array $location): string
     {
-        return '/' . implode('/', array_map($this->encodePointerToken(...), $location));
+        return '/' . implode('/', array_map(JsonPointer::encodeToken(...), $location));
     }
 
-    private function normalise(mixed $value): mixed
-    {
-        if ($value instanceof Traversable) {
-            $value = iterator_to_array($value);
-        }
-
-        if (is_array($value)) {
-            $normalised = [];
-            foreach ($value as $key => $item) {
-                $normalised[$key] = $this->normalise($item);
-            }
-
-            return $normalised;
-        }
-
-        return $value;
-    }
 }

@@ -14,7 +14,7 @@ namespace MaxBeckers\OpenApiGenerator\Plugin\Extension;
 interface PropertyExtensionPluginInterface
 {
     /**
-     * Process the property context. May mutate $context->schema as a side-effect.
+     * Process the property context. May mutate the property's plugin data as a side-effect.
      *
      * Return a PropertyExtensionResult to inject extra code / attributes,
      * or null if this plugin makes no changes for the given property.

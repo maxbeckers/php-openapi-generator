@@ -1,0 +1,58 @@
+{% if group.securitySchemes is not empty %}
+
+    /**
+     * Picks the first security requirement alternative whose credentials are configured.
+     *
+     * @param list<list<string>> $alternatives
+     *
+     * @return array{headers: array<string, string>, query: list<array{string, string, string, bool, bool}>, cookies: list<string>}
+     */
+    private function resolveSecurity(array $alternatives): array
+    {
+        $security = ['headers' => [], 'query' => [], 'cookies' => []];
+        $credentials = $this->credentials;
+        if ($credentials === null) {
+            return $security;
+        }
+
+        foreach ($alternatives as $schemes) {
+            $candidate = $security;
+            foreach ($schemes as $scheme) {
+{% for scheme in group.securitySchemes %}
+                {% if not loop.first %}} else{% endif %}if ($scheme === '{{ scheme.name }}') {
+{% if scheme.kind == 'basic' %}
+                    if ($credentials->{{ scheme.propertyName }}Username === null || $credentials->{{ scheme.propertyName }}Password === null) {
+                        continue 2;
+                    }
+                    $candidate['headers']['Authorization'] = 'Basic ' . base64_encode(
+                        $credentials->{{ scheme.propertyName }}Username . ':' . $credentials->{{ scheme.propertyName }}Password,
+                    );
+{% elseif scheme.kind == 'apiKey' %}
+                    if ($credentials->{{ scheme.propertyName }} === null) {
+                        continue 2;
+                    }
+{% if scheme.in == 'query' %}
+                    $candidate['query'][] = ['{{ scheme.parameterName }}', $credentials->{{ scheme.propertyName }}, 'form', true, false];
+{% elseif scheme.in == 'cookie' %}
+                    $candidate['cookies'][] = '{{ scheme.parameterName }}=' . rawurlencode($credentials->{{ scheme.propertyName }});
+{% else %}
+                    $candidate['headers']['{{ scheme.parameterName }}'] = $credentials->{{ scheme.propertyName }};
+{% endif %}
+{% else %}
+                    if ($credentials->{{ scheme.propertyName }}Token === null) {
+                        continue 2;
+                    }
+                    $candidate['headers']['Authorization'] = '{{ scheme.kind == 'bearer' ? 'Bearer' : scheme.httpScheme }} ' . $credentials->{{ scheme.propertyName }}Token;
+{% endif %}
+{% endfor %}
+                } else {
+                    continue 2;
+                }
+            }
+
+            return $candidate;
+        }
+
+        return $security;
+    }
+{% endif %}

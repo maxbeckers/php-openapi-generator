@@ -22,13 +22,13 @@ final class RedundantStringUnionTest extends TestCase
         ];
         self::assertSame(
             ['description' => 'Model', 'x-note' => 'kept', 'type' => 'string', 'minLength' => 1],
-            RedundantStringUnion::simplify($schema),
+            RedundantStringUnion::normalize($schema),
         );
         $schema['anyOf'][0] = ['type' => 'string'];
         $schema['anyOf'][1]['enum'][] = '';
         self::assertSame(
             ['description' => 'Model', 'x-note' => 'kept', 'type' => 'string'],
-            RedundantStringUnion::simplify($schema),
+            RedundantStringUnion::normalize($schema),
         );
     }
 
@@ -93,7 +93,7 @@ final class RedundantStringUnionTest extends TestCase
         $case['anyOf'][] = ['type' => 'null'];
         $cases[] = $case;
         foreach ($cases as $schema) {
-            self::assertSame($schema, RedundantStringUnion::simplify($schema));
+            self::assertSame($schema, RedundantStringUnion::normalize($schema));
         }
     }
 
@@ -109,12 +109,12 @@ final class RedundantStringUnionTest extends TestCase
         ];
         self::assertSame(
             ['description' => 'Model', 'type' => 'string', 'minLength' => 1],
-            RedundantStringUnion::simplify($schema),
+            RedundantStringUnion::normalize($schema),
         );
         $schema['anyOf'][] = ['type' => 'null'];
         self::assertSame(
             ['description' => 'Model', 'type' => ['string', 'null'], 'minLength' => 1],
-            RedundantStringUnion::simplify($schema),
+            RedundantStringUnion::normalize($schema),
         );
     }
 

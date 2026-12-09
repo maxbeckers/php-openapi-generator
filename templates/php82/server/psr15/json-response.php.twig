@@ -1,0 +1,38 @@
+{% if hasParams or hasRequestBodies or hasJsonResponsePayloads or hasErrorMediaAlternatives %}
+{% if config.typedResponses or hasJsonSuccessContentTypes %}
+    /** @param array<string, string|list<string>> $headers */
+{% endif %}
+    private function jsonResponse(mixed $value, int $status{% if config.typedResponses or hasJsonSuccessContentTypes %}, array $headers = []{% if hasErrorMediaAlternatives %}, bool $objectRoot = false{% endif %}{% endif %}): ResponseInterface
+    {
+        $normalize = static function (mixed $item) use (&$normalize): mixed {
+            if ($item instanceof \BackedEnum) {
+                return $item->value;
+            }
+            if (is_object($item) && method_exists($item, 'toResponseJsonValue')) {
+                return $normalize($item->toResponseJsonValue());
+            }
+            if (is_object($item) && method_exists($item, 'toResponseArray')) {
+                return $normalize($item->toResponseArray());
+            }
+            if (is_array($item)) {
+                return array_map($normalize, $item);
+            }
+
+            return $item;
+        };
+        $response = $this->responseFactory->createResponse($status)->withHeader('Content-Type', 'application/json');
+{% if config.typedResponses or hasJsonSuccessContentTypes %}
+        foreach ($headers as $name => $headerValue) {
+            $response = $response->withHeader($name, $headerValue);
+        }
+{% endif %}
+{% if hasErrorMediaAlternatives %}
+        $normalized = $normalize($value);
+        $response->getBody()->write(json_encode($objectRoot ? (object) $normalized : $normalized, JSON_THROW_ON_ERROR));
+{% else %}
+        $response->getBody()->write(json_encode($normalize($value), JSON_THROW_ON_ERROR));
+{% endif %}
+
+        return $response;
+    }
+{% endif %}

@@ -1,0 +1,61 @@
+{% if stringSuccessMediaTypes is not empty %}
+        $stringMediaTypes = {{ stringSuccessMediaTypes|php_export_inline|raw }};
+        $declaredStringMediaTypes = $this->stringMediaTypesForStatus($stringMediaTypes, $statusCode);
+        $actualResponseContentType = {{ responseContentType }};
+        if ($declaredStringMediaTypes !== []
+            && $actualResponseContentType !== ''
+            && !in_array(strtolower(trim(explode(';', $actualResponseContentType, 2)[0])), $declaredStringMediaTypes, true)
+        ) {
+            throw new \UnexpectedValueException(sprintf(
+                'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                '{{ op.identity.operationId }}',
+                $actualResponseContentType,
+            ));
+        }
+{% endif %}
+{% if op.response.clientRawWildcardSuccessTypes() is not empty %}
+        $rawWildcardTypes = {{ op.response.clientRawWildcardSuccessTypes()|php_export_inline|raw }};
+        if (isset($rawWildcardTypes[$statusCode])) {
+            $contentTypeValues = array_change_key_case({{ responseHeaders }}, CASE_LOWER)['content-type'] ?? [];
+            if (count($contentTypeValues) > 1) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Multiple response Content-Type values for operation "%s".',
+                    '{{ op.identity.operationId }}',
+                ));
+            }
+            $contentType = {{ responseContentType }};
+            $actualType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            if ($contentType !== '' && (preg_match('/^[a-z0-9!#$%&\x27+.^_`|~-]+\/[a-z0-9!#$%&\x27+.^_`|~-]+$/', $actualType) !== 1
+                || !$this->responseContentTypeMatches($contentType, [$rawWildcardTypes[$statusCode]]))
+            ) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                    '{{ op.identity.operationId }}',
+                    $contentType,
+                ));
+            }
+            $data = {{ responseBody }};
+        } else {
+{% endif %}
+{% if op.response.hasStatusSpecificResponseContentTypes() %}
+        $responseContentTypesByStatus = {{ op.response.responseContentTypesByStatus()|php_export_inline|raw }};
+        $declaredResponseContentTypes = $this->responseContentTypesForStatus($responseContentTypesByStatus, $statusCode);
+{% endif %}
+{% set declaredTypes = op.response.hasStatusSpecificResponseContentTypes() ? '$declaredResponseContentTypes' : '[' ~ (op.response.responseContentTypes()|map(contentType => contentType|php_export)|join(', ')) ~ ']' %}
+{% if clientMediaArms is not empty or (op.response.returnsModel() and not op.response.returnsEnum) or (op.response.returnsArray and op.response.shortReturnItemType() ends with '[]') or op.response.unmodeledJsonObjectResponse %}
+        $responseBody = {{ responseBody }};
+        $data = $this->decodeResponseBody({{ responseContentType }}, $responseBody, '{{ op.identity.operationId }}', $defaultEncoding, {{ declaredTypes|raw }}{% if op.response.hasStatusSpecificResponseContentTypes() %}, false{% endif %});
+{% else %}
+        $data = $this->decodeResponseBody({{ responseContentType }}, {{ responseBody }}, '{{ op.identity.operationId }}', $defaultEncoding, {{ declaredTypes|raw }}{% if op.response.hasStatusSpecificResponseContentTypes() %}, false{% endif %});
+{% endif %}
+{% if op.response.clientRawWildcardSuccessTypes() is not empty %}
+        }
+{% endif %}
+{% if stringSuccessMediaTypes is not empty %}
+        if ($this->stringMediaTypesForStatus($stringMediaTypes, $statusCode) !== [] && !is_string($data)) {
+            throw new \UnexpectedValueException('Expected a string response for {{ op.identity.operationId }}.');
+        }
+{% endif %}
+{% if clientMediaArms is empty and op.response.returnsModel() and not op.response.returnsEnum %}
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+{% endif %}

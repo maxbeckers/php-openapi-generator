@@ -1,0 +1,84 @@
+{% if config.typedResponses and op.response.hasClientServerSentEventSuccessResponse() %}
+        $eventStreamStatus = in_array($statusCode, {{ op.response.clientServerSentEventSuccessStatuses()|php_export_inline|raw }}, true);
+        $responseContentTypes = array_change_key_case({{ responseHeaders }}, CASE_LOWER)['content-type'] ?? [];
+        $eventResponseContentType = $responseContentTypes[0] ?? '';
+        $responseMediaType = strtolower(trim(explode(';', $eventResponseContentType, 2)[0]));
+        if ($eventStreamStatus && count($responseContentTypes) > 1) {
+{% if config.httpClient.value == 'symfony' %}
+            $response->cancel();
+{% else %}
+            $response->getBody()->close();
+{% endif %}
+            throw new \UnexpectedValueException(sprintf(
+                'Multiple response Content-Type values for operation "%s" and status %d.',
+                '{{ op.identity.operationId }}',
+                $statusCode,
+            ));
+        }
+        if ($eventStreamStatus && $responseMediaType === 'text/event-stream') {
+            return new ApiResponse(
+                $statusCode,
+                new ServerSentEventStream(
+{% if config.httpClient.value == 'symfony' %}
+                    function () use ($response): iterable {
+                        foreach ($this->httpClient->stream($response) as $chunk) {
+                            if (!$chunk->isTimeout()) {
+                                yield $chunk->getContent();
+                            }
+                        }
+                    },
+                    static fn () => $response->cancel(),
+{% else %}
+                    static function () use ($response): iterable {
+                        $body = $response->getBody();
+                        while (!self::responseStreamIsAtEof($body)) {
+                            $content = $body->read(8192);
+                            if ($content === '') {
+                                if (self::responseStreamIsAtEof($body)) {
+                                    break;
+                                }
+                                throw new \RuntimeException('The response stream returned no data before EOF.');
+                            }
+                            yield $content;
+                        }
+                    },
+                    static fn () => $response->getBody()->close(),
+{% endif %}
+                ),
+                {{ responseHeaders }},
+            );
+        }
+{% if op.response.clientExclusiveServerSentEventStatuses() is not empty %}
+        if (in_array($statusCode, {{ op.response.clientExclusiveServerSentEventStatuses()|php_export_inline|raw }}, true)) {
+{% if config.httpClient.value == 'symfony' %}
+            $response->cancel();
+{% else %}
+            $response->getBody()->close();
+{% endif %}
+            throw new \UnexpectedValueException(sprintf(
+                'Expected text/event-stream for operation "%s" and status %d, got "%s".',
+                '{{ op.identity.operationId }}',
+                $statusCode,
+                $eventResponseContentType,
+            ));
+        }
+{% endif %}
+{% if op.response.clientServerSentEventSuccessStatuses()|filter(status => status not in op.response.clientExclusiveServerSentEventStatuses()) is not empty %}
+        if ($eventStreamStatus) {
+            $eventResponseMediaTypes = {{ op.response.responseContentTypesByStatus()|php_export_inline|raw }};
+            if (!in_array($responseMediaType, $eventResponseMediaTypes[$statusCode] ?? [], true)) {
+{% if config.httpClient.value == 'symfony' %}
+                $response->cancel();
+{% else %}
+                $response->getBody()->close();
+{% endif %}
+                throw new \UnexpectedValueException(sprintf(
+                    'Expected a declared response Content-Type for operation "%s" and status %d, got "%s".',
+                    '{{ op.identity.operationId }}',
+                    $statusCode,
+                    $eventResponseContentType,
+                ));
+            }
+        }
+{% endif %}
+{% endif %}

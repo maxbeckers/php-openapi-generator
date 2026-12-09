@@ -1,0 +1,105 @@
+{% if op.request.isEnum and op.request.requestBodyIsModel() %}
+        $data = $this->parseJsonRequestBodyValue($request{% if not op.request.required %}, false{% endif %});
+{% if not op.request.required %}
+        if ($data === null && trim($request->getContent()) === '') {
+            $body = null;
+        } else {
+{% endif %}
+        try {
+            $body = {{ bodyClass }}::fromArray($data);
+            if (!$body instanceof {{ bodyClass }}) {
+                throw new \InvalidArgumentException('Invalid enum value.');
+            }
+        } catch (\InvalidArgumentException|\ValueError|\TypeError $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body enum value.', $exception);
+        }
+{% if not op.request.required %}
+        }
+{% endif %}
+{% elseif op.request.type ends with '[]' and '\\' in op.request.type %}
+{% set itemClass = op.request.type|slice(0, -2)|split('\\')|last %}
+        $data = $this->parseJsonRequestBodyValue($request{% if not op.request.required %}, false{% endif %});
+{% if not op.request.required %}
+        if ($data === null && trim($request->getContent()) === '') {
+            $body = null;
+        } else {
+{% endif %}
+        $wireItems = json_decode($request->getContent(), false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($wireItems) || !is_array($data)) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON array.');
+        }
+        $body = [];
+        foreach ($data as $index => $item) {
+            try {
+{% if op.request.isEnum %}
+                $value = {{ itemClass }}::fromArray($item);
+                if (!$value instanceof {{ itemClass }}) {
+                    throw new \InvalidArgumentException('Invalid enum value.');
+                }
+{% else %}
+                if (!$wireItems[$index] instanceof \stdClass || !is_array($item)) {
+                    throw new \InvalidArgumentException('Request body items must be JSON objects.');
+                }
+                $value = {{ itemClass }}::fromRequestArray($item);
+{% endif %}
+                $body[] = $value;
+            } catch (\InvalidArgumentException|\ValueError|\TypeError $exception) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body item.', $exception);
+            }
+        }
+{% if not op.request.required %}
+        }
+{% endif %}
+{% elseif op.request.requestBodyIsModel() %}
+{% if op.request.requiresJsonObject %}
+        if (str_starts_with(ltrim($request->getContent()), '[')) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
+        }
+{% endif %}
+        $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.request.required %}, false{% endif %});
+{% else %}
+        $body = $this->parseJsonRequestBodyValue($request{% if not op.request.required %}, false{% endif %});
+{% set bodyTypes = op.request.type|split('|') %}
+{% set bodyTypeChecks = [] %}
+{% for type in bodyTypes %}
+{% if type == 'string' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_string($body)']) %}
+{% elseif type == 'int' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_int($body)']) %}
+{% elseif type == 'float' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_int($body) || is_float($body)']) %}
+{% elseif type == 'bool' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_bool($body)']) %}
+{% elseif type == 'array' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['is_array($body)']) %}
+{% elseif type == 'null' %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(['$body === null']) %}
+{% endif %}
+{% endfor %}
+{% if op.request.encoding == 'json' and op.request.type in ['string[]', 'int[]', 'float[]', 'bool[]'] %}
+{% set bodyTypeChecks = bodyTypeChecks|merge(["is_array($body) && array_is_list($body) && is_array(json_decode($request->getContent(), false, 512, JSON_THROW_ON_ERROR))"]) %}
+{% endif %}
+{% if bodyTypeChecks is not empty %}
+{% if op.request.allowsNull %}{% set bodyTypeChecks = bodyTypeChecks|merge(['$body === null']) %}{% elseif not op.request.required %}{% set bodyTypeChecks = bodyTypeChecks|merge(["($body === null && trim($request->getContent()) === '')"]) %}{% endif %}
+        if (!({{ bodyTypeChecks|join(' || ') }})) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body does not match the declared schema types.');
+        }
+{% endif %}
+{% if op.request.encoding == 'json' and op.request.type in ['string[]', 'int[]', 'float[]', 'bool[]'] %}
+        if ($body !== null) {
+            foreach ($body as $item) {
+{% if op.request.type == 'string[]' %}
+                if (!is_string($item)) {
+{% elseif op.request.type == 'int[]' %}
+                if (!is_int($item)) {
+{% elseif op.request.type == 'float[]' %}
+                if (!is_int($item) && !is_float($item)) {
+{% else %}
+                if (!is_bool($item)) {
+{% endif %}
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body contains an invalid array item.');
+                }
+            }
+        }
+{% endif %}
+{% endif %}

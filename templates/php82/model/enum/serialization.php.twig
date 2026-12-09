@@ -1,0 +1,45 @@
+{% if isBooleanEnum %}
+    public static function fromParameter(string $value): ?self
+    {
+        return match ($value) {
+{% for case in enumCases %}
+            {{ (case.value ? 'true' : 'false')|php_export }} => self::{{ case.caseName }},
+{% endfor %}
+            default => null,
+        };
+    }
+
+    public function toArray(): bool
+    {
+        return match ($this) {
+{% for case in enumCases %}
+            self::{{ case.caseName }} => {{ case.value ? 'true' : 'false' }},
+{% endfor %}
+        };
+    }
+{% else %}
+    public function toArray(): {{ isIntEnum ? 'int' : 'string' }}
+    {
+        return $this->value;
+    }
+{% endif %}
+
+    public function toRequestArray(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseArray(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }
+
+    public function toRequestJsonValue(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseJsonValue(): {{ isBooleanEnum ? 'bool' : (isIntEnum ? 'int' : 'string') }}
+    {
+        return $this->toArray();
+    }

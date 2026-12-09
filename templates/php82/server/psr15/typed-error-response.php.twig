@@ -1,0 +1,64 @@
+{% if op.response.serverErrorMediaAlternatives() is not empty %}
+        $errorMediaAlternatives = {{ op.response.serverErrorMediaAlternatives()|php_export_inline|raw }};
+        $errorAlternative = $this->responseAlternativesForStatus($errorMediaAlternatives, $result->statusCode);
+        if ($errorAlternative !== null) {
+            $mediaType = null;
+            foreach ($result->headers as $name => $value) {
+                if (!is_string($name)) {
+                    throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an invalid response header name.');
+                }
+                if (strtolower($name) === 'content-type') {
+                    $values = is_array($value) ? $value : [$value];
+                    if ($mediaType !== null || !array_is_list($values) || count($values) !== 1) {
+                        throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an invalid Content-Type.');
+                    }
+                    $mediaType = strtolower(trim(explode(';', $values[0], 2)[0]));
+                }
+            }
+            $alternative = $errorAlternative;
+            if ($mediaType === $alternative['raw']) {
+                if (!is_string($result->body)) {
+                    throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned a non-string raw error body.');
+                }
+                $response = $this->responseFactory->createResponse($result->statusCode);
+                foreach ($result->headers as $name => $value) {
+                    $response = $response->withHeader($name, $value);
+                }
+                $response->getBody()->write($result->body);
+
+                return $response;
+            }
+            if ($mediaType !== $alternative['json'] || !($result->body instanceof $alternative['model'])) {
+                throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an incompatible error representation.');
+            }
+{% if nativeResponse or symfonyResponse %}
+            $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result->body);
+{% endif %}
+            return $this->jsonResponse($result->body, $result->statusCode, $result->headers, true);
+        }
+{% endif %}
+{% if op.response.serverRawErrorContentTypes() is not empty %}
+        $rawErrorTypes = {{ op.response.serverRawErrorContentTypes()|php_export_inline|raw }};
+        $rawErrorType = self::contentTypeForStatus($rawErrorTypes, $result->statusCode);
+        if ($rawErrorType !== null) {
+            $rawBody = $this->rawResponseBody($result->body);
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            $hasContentType = false;
+            foreach ($result->headers as $name => $value) {
+                if (strtolower($name) === 'content-type') {
+                    $values = is_array($value) ? $value : [$value];
+                    if ($hasContentType || count($values) !== 1 || strtolower(trim(explode(';', $values[0], 2)[0])) !== strtolower(trim(explode(';', $rawErrorType, 2)[0]))) {
+                        throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an incompatible Content-Type.');
+                    }
+                    $hasContentType = true;
+                }
+                $response = $response->withHeader($name, $value);
+            }
+            if (!$response->hasHeader('Content-Type')) {
+                $response = $response->withHeader('Content-Type', $rawErrorType);
+            }
+            $response->getBody()->write($rawBody);
+
+            return $response;
+        }
+{% endif %}

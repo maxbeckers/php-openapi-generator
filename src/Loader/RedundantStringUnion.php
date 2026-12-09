@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
-final class RedundantStringUnion
+final class RedundantStringUnion implements SchemaNormalizer
 {
-    /** @param array<string, mixed> $schema
-     *  @return array<string, mixed>
+    /**
+     * @param array<string, mixed> $schema
+     *
+     * @return array<string, mixed>
      */
-    public static function simplify(array $schema): array
+    public static function normalize(array $schema): array
     {
         $branches = $schema['anyOf'] ?? null;
         if (!is_array($branches) || !array_is_list($branches) || count($branches) < 2
@@ -90,4 +92,13 @@ final class RedundantStringUnion
         return $schema;
     }
 
+    /**
+     * @param array<string, mixed> $schema
+     *
+     * @return array<string, mixed>
+     */
+    public static function simplify(array $schema): array
+    {
+        return self::normalize($schema);
+    }
 }

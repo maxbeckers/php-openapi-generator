@@ -1,0 +1,70 @@
+{% import 'shared/api-operation-macros.php.twig' as operation %}
+{% for op in group.operations %}
+
+{{ operation.renderDocblock(op, '    ', true, config.typedResponses, true, op.response.hasClientServerSentEventSuccessResponse()) }}{% set signature = operation.renderSignature(op, config.typedResponses, true)|trim("\n\r") %}
+    {{ signature }}
+    {
+{% if op.request.hasMultipartFiles() and not op.request.required %}
+        if ($body === null && ${{ op.request.multipartFilesParameterName }} !== []) {
+            throw new \InvalidArgumentException('Multipart file metadata requires a request body.');
+        }
+{% endif %}
+{% if op.request.contentTypes|length > 1 %}
+        ${{ op.request.mediaTypeParameterName }} = $this->resolveRequestMediaType(${{ op.request.mediaTypeParameterName }}, [{% for type in op.request.contentTypes %}{{ type|php_export|raw }}{% if not loop.last %}, {% endif %}{% endfor %}]);
+{% endif %}
+{% if config.validationStrategy.name == 'NativeMethod' and config.validateClientRequest %}
+{% for p in op.parameters.allParams() %}
+        $this->validateNativePayload(${{ p.identity.name }});
+{% endfor %}
+{% if op.request.type is not null %}
+        $this->validateNativeRequestPayload($body);
+{% endif %}
+{% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateClientRequest %}
+{% for p in op.parameters.allParams() %}
+        $this->validateSymfonyPayload(${{ p.identity.name }});
+{% endfor %}
+{% if op.request.type is not null %}
+        $this->validateSymfonyRequestPayload($body);
+{% endif %}
+{% endif %}
+{% set isSecured = op.security.alternatives is not null %}
+{% set opSecurityKinds = group.securityKinds(op) %}
+{% if isSecured %}
+        $security = $this->resolveSecurity([
+{% for alternative in op.security.alternatives %}
+            [{% for schemeName in alternative %}'{{ schemeName }}'{% if not loop.last %}, {% endif %}{% endfor %}],
+{% endfor %}
+        ]);
+{% endif %}
+{% set hasSecurityQuery = isSecured and 'apiKey:query' in opSecurityKinds %}
+{% set hasQuery = op.parameters.query is not empty or hasSecurityQuery %}
+{% if hasQuery %}
+        $queryString = $this->buildQueryString([
+{% for p in op.parameters.query %}
+            ['{{ p.identity.wireName }}', {{ p.wireValueExpression() }}, '{{ p.serialization.style }}', {{ p.serialization.explode ? 'true' : 'false' }}, {{ p.serialization.allowReserved ? 'true' : 'false' }}{% if p.constraints.queryMapBounds is not null or p.type.isObject %}, {{ p.constraints.queryMapBounds|php_export_inline|raw }}{% endif %}{% if p.type.isObject %}, {{ p.type.objectFieldTypes|keys|php_export_inline|raw }}{% endif %}{% if p.constraints.nullableDeepObject %}, true{% endif %}],
+{% endfor %}
+{% if hasSecurityQuery %}
+            ...$security['query'],
+{% endif %}
+        ]);
+{% endif %}
+        $url = rtrim($this->baseUrl, '/') . {{ op.identity.phpPath }}{% if hasQuery %} . ($queryString === '' ? '' : '?' . $queryString){% endif %};
+{% set hasSecurityCookies = isSecured and 'apiKey:cookie' in opSecurityKinds %}
+{% set hasCookies = op.parameters.cookie is not empty or hasSecurityCookies %}
+{% set hasHeaders = op.parameters.header is not empty or hasCookies or isSecured or op.response.responseAcceptHeader() != '' %}
+{% include 'client/partials/header-and-cookie-serialization.php.twig' %}
+{% if op.response.responseAcceptHeader() != '' %}
+{% if op.parameters.header is empty and not hasCookies and not isSecured %}
+        $headers = [];
+{% endif %}
+        $headers['Accept'] = {{ op.response.responseAcceptHeader()|php_export|raw }};
+{% endif %}
+{% if config.httpClient.value == 'symfony' %}
+{% include 'client/operation/symfony.php.twig' %}
+{% elseif config.httpClient.value == 'guzzle' %}
+{% include 'client/operation/guzzle.php.twig' %}
+{% elseif config.httpClient.value == 'psr18' %}
+{% include 'client/operation/psr18.php.twig' %}
+{% endif %}
+    }
+{% endfor %}

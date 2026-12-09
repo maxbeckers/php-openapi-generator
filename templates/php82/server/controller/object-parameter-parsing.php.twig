@@ -1,0 +1,55 @@
+    /**
+     * @param {{ '%-160s'|format('array<string, string>') }} $fieldTypes
+     * @param array{minProperties: int|null, maxProperties: int|null, minKeyLength: int|null, maxKeyLength: int|null, minValueLength: int|null, maxValueLength: int|null}|null $mapBounds
+     */
+    protected function parseObjectParameter(
+        mixed $raw,
+        string $name,
+        bool $required,
+        ?string $class,
+        array $fieldTypes,
+        ?array $mapBounds = null,
+        bool $nullableLiteral = false,
+    ): mixed {
+{% if group.operations|filter(op => op.parameters.query|filter(p => p.constraints.nullableDeepObject)|length > 0)|length > 0 %}
+        if ($raw === UnsetValue::Value) {
+            return $raw;
+        }
+{% endif %}
+        if ($raw === null) {
+            return null;
+        }
+        if (!is_array($raw)) {
+            $raw = [];
+        }
+        $values = [];
+        foreach ($raw as $key => $value) {
+            if (is_scalar($value)) {
+                $fieldName = (string) $key;
+                $values[$fieldName] = isset($fieldTypes[$fieldName])
+                    ? $this->castParameterValue((string) $value, $name, $fieldTypes[$fieldName])
+                    : (string) $value;
+            }
+        }
+        if ($values === []) {
+{% if group.operations|filter(op => op.parameters.query|filter(p => p.constraints.nullableDeepObject)|length > 0)|length > 0 %}
+            if ($nullableLiteral) {
+                return UnsetValue::Value;
+            }
+{% endif %}
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Missing required parameter "%s".', $name));
+            }
+
+            return null;
+        }
+        if ($mapBounds !== null) {
+            $this->validateQueryMap($values, $name, $mapBounds);
+        }
+        if ($class === null) {
+            return $values;
+        }
+
+        return $class::fromArray($values);
+    }
+

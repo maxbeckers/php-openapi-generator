@@ -1,88 +1,19 @@
-{% if op.requestBodyEncoding == 'raw-multipart' %}
-{% set multipartClass = op.multipartRequestModelType()|php_fqcn %}
-            $contentType = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
-            $this->assertContentType($request, ['application/sdp', 'multipart/form-data']);
-            if ($contentType === 'multipart/form-data') {
-                $data = $this->multipartBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, true, true);
-                if ($data === null) {
-                    throw new \InvalidArgumentException('Request body is required.');
-                }
-                $body = {{ multipartClass }}::fromRequestArray($data);
-            } else {
-                $body = (string) $request->getBody();
-            }
-{% elseif op.requestBodyEncoding in ['json-multipart', 'json-multipart-distinct'] %}
-            $contentType = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
-{% if not op.requestBodyRequired %}
-            if ($contentType === '' && (string) $request->getBody() === '' && $request->getParsedBody() === null && $request->getUploadedFiles() === []) {
-                $data = null;
-            } else {
-{% endif %}
-{{ op.requestBodyRequired ? '' : '    ' }}            $this->assertContentType($request, ['application/json', 'multipart/form-data']);
-{{ op.requestBodyRequired ? '' : '    ' }}            if ($contentType === 'application/json' && trim((string) $request->getBody()) !== '' && !str_starts_with(ltrim((string) $request->getBody()), '{')) {
-{{ op.requestBodyRequired ? '' : '    ' }}                throw new \InvalidArgumentException('Request body must be a JSON object.');
-{{ op.requestBodyRequired ? '' : '    ' }}            }
-{{ op.requestBodyRequired ? '' : '    ' }}            $data = $contentType === 'multipart/form-data'
-{{ op.requestBodyRequired ? '' : '    ' }}                ? $this->multipartBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }}, true)
-{{ op.requestBodyRequired ? '' : '    ' }}                : $this->jsonBody($request, {{ op.requestBodyRequired ? 'true' : 'false' }});
-{% if not op.requestBodyRequired %}            }
-{% endif %}
-{% if op.requestBodyEncoding == 'json-multipart-distinct' %}
-{% set multipartClass = op.multipartRequestModelType()|php_fqcn %}
-{% set jsonClass = op.jsonRequestModelType()|php_fqcn %}
+{% include 'server/psr15/request-body-encoding.php.twig' %}
+{% if op.request.encoding in ['raw-multipart', 'json-multipart-distinct'] %}
+{% elseif op.request.requestBodyIsModel() %}
+{% set class = op.request.type|php_fqcn %}
             if ($data === null) {
-{% if op.requestBodyRequired %}
+{% if op.request.required %}
                 throw new \InvalidArgumentException('Request body must not be null.');
 {% else %}
                 $body = null;
 {% endif %}
-            } elseif (!is_array($data)) {
-                throw new \InvalidArgumentException('Request body must be an object.');
-            } elseif ($contentType === 'multipart/form-data') {
-{% if not op.requestBodyMultipartAllowsAdditionalProperties %}
-                if (array_diff_key($data, array_fill_keys({{ op.requestBodyFormFields|keys|php_export_inline|raw }}, true)) !== []) {
-                    throw new \InvalidArgumentException('Unknown multipart field.');
-                }
-{% endif %}
-                $body = {{ multipartClass }}::fromRequestArray($data);
-            } else {
-{% if not op.requestBodyJsonAllowsAdditionalProperties %}
-                if (array_diff_key($data, array_fill_keys({{ op.requestBodyJsonFields|php_export_inline|raw }}, true)) !== []) {
-                    throw new \InvalidArgumentException('Unknown JSON field.');
-                }
-{% endif %}
-                $body = {{ jsonClass }}::fromRequestArray($data);
-            }
-{% endif %}
-{% elseif op.requestBodyEncoding == 'multipart' %}
-            $data = $this->multipartBody($request, {{ op.requestBodyFormFields|php_export_inline|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }});
-{% elseif op.requestBodyEncoding == 'form' %}
-            $data = $this->urlEncodedBody($request, {{ op.requestBodyFormFields|php_export|raw }}, {{ op.requestBodyRequired ? 'true' : 'false' }});
-{% elseif op.requestBodyEncoding == 'raw' %}
-            $data = $this->rawBody($request, {% if op.requestBodyContentTypes|length > 1 %}[{% for type in op.requestBodyContentTypes %}{{ type|php_export|raw }}{% if not loop.last %}, {% endif %}{% endfor %}]{% else %}{{ op.requestBodyContentType|php_export|raw }}{% endif %}, {{ op.requestBodyRequired ? 'true' : 'false' }});
-{% if op.requestBodyRequired %}
-            if ($data === null) {
-                throw new \InvalidArgumentException('Request body is required.');
-            }
-{% endif %}
-{% else %}
-            $data = $this->jsonBody($request, {{ op.requestBodyRequired ? 'true' : 'false' }});
-{% endif %}
-{% if op.requestBodyEncoding in ['raw-multipart', 'json-multipart-distinct'] %}
-{% elseif op.requestBodyIsModel() %}
-{% set class = op.requestBodyType|php_fqcn %}
-            if ($data === null) {
-{% if op.requestBodyRequired %}
-                throw new \InvalidArgumentException('Request body must not be null.');
-{% else %}
-                $body = null;
-{% endif %}
-{% if op.requestBodyIsEnum %}
+{% if op.request.isEnum %}
             } else {
                 $body = $this->requireEnumValue({{ class }}::fromArray($data));
 {% else %}
             } else {
-{% if op.requestBodyEncoding != 'multipart' and op.requestBodyEncoding != 'form' %}
+{% if op.request.encoding != 'multipart' and op.request.encoding != 'form' %}
                 if (!is_array($data)) {
                     throw new \InvalidArgumentException('Request body must be an object or array.');
                 }
@@ -90,19 +21,19 @@
                 $body = {{ class }}::fromRequestArray($data);
 {% endif %}
             }
-{% elseif op.requestBodyType ends with '[]' and '\\' in op.requestBodyType %}
-{% set class = op.requestBodyType|slice(0, -2)|php_fqcn %}
+{% elseif op.request.type ends with '[]' and '\\' in op.request.type %}
+{% set class = op.request.type|slice(0, -2)|php_fqcn %}
             $wireItems = trim((string) $request->getBody()) === '' ? null : json_decode((string) $request->getBody(), false, 512, JSON_THROW_ON_ERROR);
             if ($data !== null && (!is_array($data) || !is_array($wireItems))) {
                 throw new \InvalidArgumentException('Request body must be an array.');
             }
-{% if op.requestBodyRequired %}
+{% if op.request.required %}
             if ($data === null) {
                 throw new \InvalidArgumentException('Request body must not be null.');
             }
 {% endif %}
-            $body = {% if not op.requestBodyRequired %}$data === null ? null : {% endif %}array_map({% if not op.requestBodyIsEnum %}static {% endif %}function (mixed $item, mixed $wireItem): {{ class }} {
-{% if op.requestBodyIsEnum %}
+            $body = {% if not op.request.required %}$data === null ? null : {% endif %}array_map({% if not op.request.isEnum %}static {% endif %}function (mixed $item, mixed $wireItem): {{ class }} {
+{% if op.request.isEnum %}
                 return $this->requireEnumValue({{ class }}::fromArray($item));
 {% else %}
                 if (!$wireItem instanceof \stdClass || !is_array($item)) {
@@ -115,41 +46,41 @@
 {% else %}
             $body = $data;
 {% set checks = [] %}
-{% for type in op.requestBodyType|split('|') %}
+{% for type in op.request.type|split('|') %}
 {% if type == 'string' %}{% set checks = checks|merge(['is_string($body)']) %}
 {% elseif type == 'int' %}{% set checks = checks|merge(['is_int($body)']) %}
 {% elseif type == 'float' %}{% set checks = checks|merge(['is_int($body) || is_float($body)']) %}
 {% elseif type == 'bool' %}{% set checks = checks|merge(['is_bool($body)']) %}
 {% elseif type == 'array' %}{% set checks = checks|merge(['is_array($body)']) %}
-{% elseif type ends with '[]' %}{% if op.requestBodyEncoding == 'json' %}{% set checks = checks|merge(["is_array($body) && array_is_list($body) && is_array(json_decode((string) $request->getBody(), false, 512, JSON_THROW_ON_ERROR))"]) %}{% else %}{% set checks = checks|merge(['is_array($body) && array_is_list($body)']) %}{% endif %}
+{% elseif type ends with '[]' %}{% if op.request.encoding == 'json' %}{% set checks = checks|merge(["is_array($body) && array_is_list($body) && is_array(json_decode((string) $request->getBody(), false, 512, JSON_THROW_ON_ERROR))"]) %}{% else %}{% set checks = checks|merge(['is_array($body) && array_is_list($body)']) %}{% endif %}
 {% elseif type == 'null' %}{% set checks = checks|merge(['$body === null']) %}
 {% endif %}
 {% endfor %}
-{% if checks is not empty and op.requestBodyEncoding != 'raw' %}
-{% if op.requestBodyAllowsNull %}{% set checks = checks|merge(['$body === null']) %}{% elseif not op.requestBodyRequired and op.requestBodyEncoding == 'json' %}{% set checks = checks|merge(["($body === null && trim((string) $request->getBody()) === '')"]) %}{% elseif not op.requestBodyRequired %}{% set checks = checks|merge(['$body === null']) %}{% endif %}
+{% if checks is not empty and op.request.encoding != 'raw' %}
+{% if op.request.allowsNull %}{% set checks = checks|merge(['$body === null']) %}{% elseif not op.request.required and op.request.encoding == 'json' %}{% set checks = checks|merge(["($body === null && trim((string) $request->getBody()) === '')"]) %}{% elseif not op.request.required %}{% set checks = checks|merge(['$body === null']) %}{% endif %}
             if (!({{ checks|join(' || ')|raw }})) {
                 throw new \InvalidArgumentException('Request body does not match the declared schema types.');
             }
 {% endif %}
-{% if op.requestBodyType in ['string[]', 'int[]', 'float[]', 'bool[]'] %}
-{% if not op.requestBodyRequired %}
+{% if op.request.type in ['string[]', 'int[]', 'float[]', 'bool[]'] %}
+{% if not op.request.required %}
             if ($body !== null) {
 {% endif %}
-{% if op.requestBodyRequired %}
+{% if op.request.required %}
             foreach ($body as $item) {
 {% else %}
                 foreach ($body as $item) {
 {% endif %}
-{% if op.requestBodyType == 'string[]' %}
+{% if op.request.type == 'string[]' %}
 {% set itemCheck = '!is_string($item)' %}
-{% elseif op.requestBodyType == 'int[]' %}
+{% elseif op.request.type == 'int[]' %}
 {% set itemCheck = '!is_int($item)' %}
-{% elseif op.requestBodyType == 'float[]' %}
+{% elseif op.request.type == 'float[]' %}
 {% set itemCheck = '!is_float($item) && !is_int($item)' %}
 {% else %}
 {% set itemCheck = '!is_bool($item)' %}
 {% endif %}
-{% if op.requestBodyRequired %}
+{% if op.request.required %}
                 if ({{ itemCheck|raw }}) {
                     throw new \InvalidArgumentException('Request body contains an invalid array item.');
                 }

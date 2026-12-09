@@ -68,7 +68,7 @@ readonly class ServerGenerator
         if ($this->config->typedResponses && $this->config->frameworkTarget !== FrameworkTarget::None) {
             foreach ($groups as $group) {
                 foreach ($group->operations as $operation) {
-                    if ($operation->hasServerSentEventSuccessResponse()) {
+                    if ($operation->response->hasServerSentEventSuccessResponse()) {
                         $files[$this->outputPath('ServerSentEvent.php')] = $this->templateEngine->render(
                             'client/ServerSentEvent.php.twig',
                             ['namespace' => $groups[0]->namespace],

@@ -1,0 +1,19 @@
+{% import 'shared/api-operation-macros.php.twig' as operation %}
+{% for op in group.operations %}
+{% if not loop.first %}
+
+{% endif %}
+{% if config.frameworkTarget.value == 'symfony' %}
+{% include 'server/controller/symfony-action.php.twig' %}
+{% elseif config.frameworkTarget.value == 'laravel' %}
+{% include 'server/controller/laravel-action.php.twig' %}
+{% endif %}
+{% endfor %}
+{% for op in group.operations %}
+
+{{ operation.renderDocblock(op, '    ', true, config.typedResponses, false, false, config.frameworkTarget.value in ['symfony', 'laravel', 'psr15'] and op.response.hasServerSentEventSuccessResponse()) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
+    {{ signature }}
+    {
+        throw new \BadMethodCallException('Override {{ op.identity.operationId }}() or {{ op.identity.operationId }}Action() to implement this operation.');
+    }
+{% endfor %}

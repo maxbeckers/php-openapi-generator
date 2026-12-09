@@ -63,7 +63,7 @@ readonly class ClientGenerator
         if ($this->config->typedResponses) {
             foreach ($groups as $group) {
                 foreach ($group->operations as $operation) {
-                    if ($operation->hasClientServerSentEventSuccessResponse()) {
+                    if ($operation->response->hasClientServerSentEventSuccessResponse()) {
                         $hasClientServerSentEvents = true;
                         break 2;
                     }
@@ -90,7 +90,7 @@ readonly class ClientGenerator
         $hasErrorAlternatives = false;
         foreach ($groups as $group) {
             foreach ($group->operations as $operation) {
-                $hasErrorAlternatives = $hasErrorAlternatives || $operation->hasErrorAlternatives();
+                $hasErrorAlternatives = $hasErrorAlternatives || $operation->response->hasErrorAlternatives();
             }
         }
         $exceptionNamespace = $firstGroup->namespace . '\\Exception';
@@ -105,7 +105,7 @@ readonly class ClientGenerator
             $exceptionClasses = [];
             foreach ($groups as $group) {
                 foreach ($group->operations as $operation) {
-                    $exceptionClasses += $operation->errorExceptionClasses();
+                    $exceptionClasses += $operation->response->errorExceptionClasses();
                 }
             }
             ksort($exceptionClasses);

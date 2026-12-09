@@ -1,0 +1,63 @@
+{% if hasFrameworkActions and hasFormEncodedRequestBodies %}
+    /**
+     * @template T
+     *
+     * @param array<string, array{type: string, array: bool}> $metadata
+     * @param \Closure(array<array-key, mixed>): T            $factory
+     *
+     * @return ($required is true ? T : T|null)
+     */
+    protected function parseUrlEncodedRequestBody({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, array $metadata, \Closure $factory, bool $required = true): mixed
+    {
+        $content = $request->getContent();
+        if ($content === '') {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        $this->assertRequestContentType($request, 'application/x-www-form-urlencoded');
+        $data = [];
+        foreach (explode('&', $content) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            if (preg_match('/%(?![A-Fa-f0-9]{2})/', $pair) === 1) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body contains invalid URL encoding.');
+            }
+
+            [$encodedName, $encodedValue] = array_pad(explode('=', $pair, 2), 2, '');
+            $name = urldecode($encodedName);
+            $value = urldecode($encodedValue);
+            $field = $metadata[$name] ?? ['type' => 'string', 'array' => false];
+            $value = $this->castUrlEncodedValue($value, $name, $field['type']);
+            if ($field['array']) {
+                $data[$name] ??= [];
+                if (!is_array($data[$name])) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Form field "%s" must contain repeated values.', $name));
+                }
+                $data[$name][] = $value;
+            } else {
+                $data[$name] = $value;
+            }
+        }
+        if ($data === []) {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        try {
+            return $factory($data);
+        } catch (\InvalidArgumentException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid URL-encoded request body: ' . $exception->getMessage(), $exception);
+        } catch (\TypeError|\ValueError $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid URL-encoded request body.', $exception);
+        }
+    }
+
+{% endif %}

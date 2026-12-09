@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
-final class NullableBooleanUnion
+final class NullableBooleanUnion implements SchemaNormalizer
 {
-    /** @param array<string, mixed> $schema
-     *  @return array<string, mixed>
+    /**
+     * @param array<string, mixed> $schema
+     *
+     * @return array<string, mixed>
      */
-    public static function simplify(array $schema): array
+    public static function normalize(array $schema): array
     {
         $annotations = ['title', 'description', 'default', 'example', 'examples', 'deprecated'];
         if (!is_array($schema['anyOf'] ?? null) || !array_is_list($schema['anyOf']) || count($schema['anyOf']) !== 2
@@ -34,5 +36,13 @@ final class NullableBooleanUnion
         $schema['type'] = ['boolean', 'null'];
 
         return $schema;
+    }
+
+    /** @param array<string, mixed> $schema
+     *  @return array<string, mixed>
+     */
+    public static function simplify(array $schema): array
+    {
+        return self::normalize($schema);
     }
 }

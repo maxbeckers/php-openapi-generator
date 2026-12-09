@@ -1,0 +1,17 @@
+
+{% if op.response.unmodeledJsonObjectResponse %}
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!$jsonShape instanceof \stdClass) {
+            throw new \UnexpectedValueException('Expected a JSON object response for {{ op.identity.operationId }}.');
+        }
+        $data = $jsonShape;
+{% endif %}
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $data, {{ responseHeaders }});
+{% else %}
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $data, {{ responseHeaders }});
+{% else %}
+        return $data;
+{% endif %}
+{% endif %}

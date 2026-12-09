@@ -14,6 +14,16 @@ use ReflectionProperty;
 
 final class GeneratorConfigCoverageTest extends TestCase
 {
+    private const CONFIG_GROUPS = [
+        'output',
+        'filter',
+        'api',
+        'contractTests',
+        'naming',
+        'model',
+        'validation',
+    ];
+
     public function testEveryPublicOptionIsConsumedByProductionCodeOrTemplates(): void
     {
         $root = dirname(__DIR__, 3);
@@ -35,6 +45,10 @@ final class GeneratorConfigCoverageTest extends TestCase
 
         $unused = [];
         foreach ((new ReflectionClass(GeneratorConfig::class))->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
+            if (in_array($property->getName(), self::CONFIG_GROUPS, true)) {
+                continue;
+            }
+
             $name = preg_quote($property->getName(), '/');
             if (preg_match('/(?:->|config\.)' . $name . '\b/', $production) !== 1) {
                 $unused[] = $property->getName();

@@ -1,0 +1,43 @@
+{% if hasTypedBodylessResponses %}
+    private static function hasResponseBody(mixed $body): bool
+    {
+        return $body !== null;
+    }
+
+{% endif %}
+{% if hasJsonSuccessContentTypes or hasRawErrorContentTypes %}
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+{% endif %}
+{% if not config.typedResponses and hasJsonSuccessContentTypes %}
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
+
+{% endif %}
+{% if hasSingleJsonSuccessModels %}
+    /**
+     * @param array<int, class-string> $models
+     */
+    private static function responseModelForStatus(array $models, int $statusCode): ?string
+    {
+        return $models[$statusCode] ?? null;
+    }
+
+{% endif %}

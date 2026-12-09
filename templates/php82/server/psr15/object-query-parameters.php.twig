@@ -1,0 +1,30 @@
+            $query = $request->getQueryParams();
+            if ($style === 'form') {
+                $raw = [];
+                foreach ($fieldNames as $fieldName) {
+                    if (array_key_exists($fieldName, $query) && is_scalar($query[$fieldName])) {
+                        $raw[$fieldName] = (string) $query[$fieldName];
+                    }
+                }
+            } else {
+                $raw = array_key_exists($name, $query) ? $query[$name] : [];
+                if ($nullableLiteral && $raw === 'null') {
+                    return null;
+                }
+            }
+            if ($strictMap) {
+                if (!is_array($raw)) {
+                    throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
+                }
+                $this->validateQueryMap($raw, $name, [
+                    'minProperties' => null, 'maxProperties' => null, 'minKeyLength' => 0,
+                    'maxKeyLength' => null, 'minValueLength' => null, 'maxValueLength' => null,
+                ]);
+
+                return $raw;
+            }
+            if (!is_array($raw)) {
+                return [];
+            }
+
+            return array_map('strval', array_filter($raw, 'is_scalar'));

@@ -1,5 +1,5 @@
         $headers = $result->headers;
-        $jsonContentTypes = {{ op.serverJsonSuccessContentTypes()|php_export_inline|raw }};
+        $jsonContentTypes = {{ op.response.serverJsonSuccessContentTypes()|php_export_inline|raw }};
         $expectedJsonContentType = self::contentTypeForStatus($jsonContentTypes, $result->statusCode);
         if ($expectedJsonContentType !== null) {
             $hasContentType = false;
@@ -11,7 +11,7 @@
                 if ($hasContentType || count($values) !== 1
                     || strtolower(trim(explode(';', $values[0], 2)[0])) !== $expectedJsonContentType
                 ) {
-                    throw new \UnexpectedValueException('Operation {{ op.operationId }} returned an incompatible Content-Type.');
+                    throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an incompatible Content-Type.');
                 }
                 $hasContentType = true;
             }

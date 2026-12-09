@@ -1,0 +1,37 @@
+        $statusMediaTypes = {{ op.response.clientStatusMediaResponses|php_export_inline|raw }};
+        $mediaTypes = $statusMediaTypes[$statusCode] ?? [];
+        $responseMediaType = strtolower(trim(explode(';', {{ responseContentType }}, 2)[0]));
+        if ($responseMediaType === '' && count($mediaTypes) === 1) {
+            $responseMediaType = (string) array_key_first($mediaTypes);
+        }
+        if (!isset($mediaTypes[$responseMediaType])) {
+            throw new \UnexpectedValueException(sprintf(
+                'Expected a declared response Content-Type for operation "%s" and status %d, got "%s".',
+                '{{ op.identity.operationId }}',
+                $statusCode,
+                {{ responseContentType }},
+            ));
+        }
+        $responseBody = {{ responseBody }};
+        $data = $this->decodeResponseBody($responseMediaType, $responseBody, '{{ op.identity.operationId }}', null, array_keys($mediaTypes){% if op.response.hasStatusSpecificResponseContentTypes() %}, false{% endif %});
+        $jsonShape = $mediaTypes[$responseMediaType] === 'string'
+            ? null
+            : json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        $result = match ($statusCode) {
+{% for status, mediaTypes in op.response.clientStatusMediaResponses %}
+            {{ status }} => match ($responseMediaType) {
+{% for mediaType, type in mediaTypes %}
+                {{ mediaType|php_export|raw }} => {% if type == 'string' %}is_string($data)
+                    ? $data
+                    : throw new \UnexpectedValueException('Expected a string response for {{ op.identity.operationId }}.'){% else %}$jsonShape instanceof \stdClass && is_array($data)
+                    ? {{ type|php_fqcn }}::fromResponseArray($data, $jsonShape)
+                    : throw new \UnexpectedValueException('Expected a JSON object response for {{ op.identity.operationId }}.'){% endif %},
+{% endfor %}
+                default => throw new \UnexpectedValueException('Unexpected response Content-Type for {{ op.identity.operationId }}.'),
+            },
+{% endfor %}
+            default => throw new \UnexpectedValueException('Unexpected response status for {{ op.identity.operationId }}.'),
+        };
+{% include 'client/operation/partials/response-validation.php.twig' %}
+
+{% include 'client/operation/partials/response-return.php.twig' %}

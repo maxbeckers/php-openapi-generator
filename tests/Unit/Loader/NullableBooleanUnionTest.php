@@ -17,7 +17,7 @@ final class NullableBooleanUnionTest extends TestCase
         ];
         self::assertSame(
             ['description' => 'Streaming mode', 'type' => ['boolean', 'null']],
-            NullableBooleanUnion::simplify($schema),
+            NullableBooleanUnion::normalize($schema),
         );
         foreach ([
             ['anyOf' => [['type' => 'boolean', 'const' => true], ['type' => 'null']]],
@@ -25,7 +25,7 @@ final class NullableBooleanUnionTest extends TestCase
             ['anyOf' => [['type' => 'boolean'], ['type' => 'null']], 'not' => ['const' => true]],
             ['anyOf' => [['type' => 'boolean'], ['type' => 'null'], ['type' => 'string']]],
         ] as $unsupported) {
-            self::assertSame($unsupported, NullableBooleanUnion::simplify($unsupported));
+            self::assertSame($unsupported, NullableBooleanUnion::normalize($unsupported));
         }
     }
 }

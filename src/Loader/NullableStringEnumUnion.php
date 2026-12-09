@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
-final class NullableStringEnumUnion
+final class NullableStringEnumUnion implements SchemaNormalizer
 {
     /**
      * @param array<string, mixed> $schema
      *
      * @return array<string, mixed>
      */
-    public static function simplify(array $schema): array
+    public static function normalize(array $schema): array
     {
         $annotations = ['title', 'description', 'default', 'example', 'examples', 'deprecated'];
         $branches = $schema['anyOf'] ?? null;
@@ -40,5 +40,13 @@ final class NullableStringEnumUnion
         }
 
         return $schema;
+    }
+
+    /** @param array<string, mixed> $schema
+     *  @return array<string, mixed>
+     */
+    public static function simplify(array $schema): array
+    {
+        return self::normalize($schema);
     }
 }

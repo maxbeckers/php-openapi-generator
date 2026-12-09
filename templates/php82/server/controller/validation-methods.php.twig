@@ -1,0 +1,27 @@
+{% import 'shared/payload-validation-macros.php.twig' as payloadValidation %}
+{% if config.validationStrategy.name == 'NativeMethod' and (needsServerRequestValidation or needsServerResponseValidation) %}
+{% set nativeMethod = payloadValidation.renderNativePayloadMethod(
+    '    ',
+    false,
+    needsServerRequestValidation,
+    needsServerResponseValidation
+) %}
+{{ needsServerResponseValidation ? nativeMethod : nativeMethod|trim("\n") }}
+{% endif %}
+{% if config.validationStrategy.name == 'SymfonyConstraints' and (needsServerRequestValidation or needsServerResponseValidation) %}
+{% set symfonyMethod = payloadValidation.renderSymfonyPayloadMethod(
+    '    ',
+    false,
+    needsServerRequestValidation,
+    needsServerResponseValidation
+) %}
+{{ needsServerResponseValidation ? symfonyMethod : symfonyMethod|trim("\n") }}
+{% endif %}
+{% if config.validationStrategy.name == 'LaravelValidation' and (needsServerRequestValidation or needsServerResponseValidation) %}
+{% set laravelMethod = payloadValidation.renderLaravelPayloadMethod(
+    '    ',
+    needsServerRequestValidation,
+    needsServerResponseValidation
+) %}
+{{ needsServerResponseValidation ? laravelMethod : laravelMethod|trim("\n") }}
+{% endif %}

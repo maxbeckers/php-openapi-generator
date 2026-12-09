@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Unit\Loader;
 
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
+use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use PHPUnit\Framework\TestCase;
 use InvalidArgumentException;
 
@@ -26,6 +27,34 @@ class OpenApiLoaderTest extends TestCase
 
         self::assertInstanceOf(OpenApiSpec::class, $spec);
         self::assertSame('3.0.0', $spec->openapi);
+    }
+
+    public function testInspectFileRetainsDocumentAndSourceLocation(): void
+    {
+        $diagnostics = new DiagnosticBag();
+        $spec = $this->loader->inspectFile($this->petstoreFixture, $diagnostics);
+
+        self::assertInstanceOf(OpenApiSpec::class, $spec);
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertSame('Petstore', $this->loader->inspectedDocument()['info']['title']);
+        self::assertSame(
+            [realpath($this->petstoreFixture), '/info/title'],
+            $this->loader->sourceLocation('/info/title'),
+        );
+    }
+
+    public function testInspectFileClearsStateWhenDocumentCannotBeRead(): void
+    {
+        $validDiagnostics = new DiagnosticBag();
+        $this->loader->inspectFile($this->petstoreFixture, $validDiagnostics);
+
+        $diagnostics = new DiagnosticBag();
+        $missingFile = $this->petstoreFixture . '.missing';
+        self::assertNull($this->loader->inspectFile($missingFile, $diagnostics));
+
+        self::assertSame([], $this->loader->inspectedDocument());
+        self::assertSame([null, '/info/title'], $this->loader->sourceLocation('/info/title'));
+        self::assertSame('document.unreadable', $diagnostics->all()[0]->code);
     }
 
     public function testInfoIsHydrated(): void

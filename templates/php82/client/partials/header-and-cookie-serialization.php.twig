@@ -1,0 +1,66 @@
+{% if op.parameters.header is not empty %}
+        $headers = {% if op.parameters.header|filter(p => not p.constraints.required)|length > 0 %}array_filter({% endif %}[
+{% for p in op.parameters.header %}
+{% if p.isArray() %}
+{% set serialized = "implode(',', array_map(fn($value) => $this->serializeParameterValue($value), $" ~ p.identity.name ~ "))" %}
+{% else %}
+{% set serialized = "$this->serializeParameterValue(" ~ p.wireValueExpression(false) ~ ")" %}
+{% endif %}
+{% if p.constraints.required %}
+            '{{ p.identity.wireName }}' => {{ serialized }},
+{% else %}
+            '{{ p.identity.wireName }}' => ${{ p.identity.name }} === null ? null : {{ serialized }},
+{% endif %}
+{% endfor %}
+        ]{% if op.parameters.header|filter(p => not p.constraints.required)|length > 0 %}, static fn($value) => $value !== null){% endif %};
+{% if isSecured %}
+        $headers = array_merge($headers, $security['headers']);
+{% endif %}
+{% elseif isSecured %}
+        $headers = $security['headers'];
+{% elseif hasCookies %}
+        $headers = [];
+{% endif %}
+{% if hasCookies %}
+{% if op.parameters.cookie is empty %}
+        $cookies = $security['cookies'];
+{% else %}
+        $cookies = [];
+{% endif %}
+{% for p in op.parameters.cookie %}
+{% if not p.constraints.required %}
+        if (${{ p.identity.name }} !== null) {
+{% endif %}
+{% if p.isArray() %}
+{% if p.serialization.explode %}
+        {% if not p.constraints.required %}    {% endif %}foreach (${{ p.identity.name }} as $cookieValue) {
+        {% if not p.constraints.required %}    {% endif %}    $cookies[] = '{{ p.identity.wireName }}=' . rawurlencode($this->serializeParameterValue($cookieValue));
+        {% if not p.constraints.required %}    {% endif %}}
+{% else %}
+        {% if not p.constraints.required %}    {% endif %}$cookies[] = '{{ p.identity.wireName }}=' . rawurlencode(implode(',', array_map(fn($value) => $this->serializeParameterValue($value), ${{ p.identity.name }})));
+{% endif %}
+{% else %}
+        {% if not p.constraints.required %}    {% endif %}$cookies[] = '{{ p.identity.wireName }}=' . rawurlencode($this->serializeParameterValue({{ p.wireValueExpression(false) }}));
+{% endif %}
+{% if not p.constraints.required %}
+        }
+{% endif %}
+{% endfor %}
+{% if hasSecurityCookies and op.parameters.cookie is not empty %}
+        $cookies = array_merge($cookies, $security['cookies']);
+{% endif %}
+{% set hasGuaranteedCookie = op.parameters.cookie|filter(p => p.constraints.required and (not p.isArray() or not p.serialization.explode))|length > 0 %}
+{% if not hasGuaranteedCookie %}
+        if ($cookies !== []) {
+{% endif %}
+{% if op.parameters.header|filter(p => p.identity.wireName|lower == 'cookie')|length > 0 %}
+        {% if not hasGuaranteedCookie %}    {% endif %}$headers['Cookie'] = isset($headers['Cookie'])
+        {% if not hasGuaranteedCookie %}    {% endif %}    ? $headers['Cookie'] . '; ' . implode('; ', $cookies)
+        {% if not hasGuaranteedCookie %}    {% endif %}    : implode('; ', $cookies);
+{% else %}
+        {% if not hasGuaranteedCookie %}    {% endif %}$headers['Cookie'] = implode('; ', $cookies);
+{% endif %}
+{% if not hasGuaranteedCookie %}
+        }
+{% endif %}
+{% endif %}

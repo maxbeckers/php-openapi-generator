@@ -1,0 +1,6 @@
+{% if hasScalarQueryParams %}
+{% include 'server/psr15/scalar-query-values.php.twig' %}
+{% endif %}
+{% if hasObjectQueryParams %}
+{% include 'server/psr15/object-query-values.php.twig' %}
+{% endif %}

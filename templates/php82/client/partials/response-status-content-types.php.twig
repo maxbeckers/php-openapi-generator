@@ -1,0 +1,26 @@
+{% if group.operations|filter(op => op.response.hasStatusSpecificResponseContentTypes() and op.response.clientStatusMediaResponses is empty and op.response.returnType != 'void')|length > 0 %}
+    /**
+     * @param array<int|string, list<string>> $contentTypesByStatus
+     *
+     * @return list<string>
+     */
+    private function responseContentTypesForStatus(array $contentTypesByStatus, int $statusCode): array
+    {
+        return $contentTypesByStatus[$statusCode]
+            ?? $contentTypesByStatus[(string) intdiv($statusCode, 100) . 'XX']
+            ?? $contentTypesByStatus['default']
+            ?? [];
+    }
+
+{% endif %}
+{% if group.operations|filter(op => op.response.clientStringSuccessMediaTypes() is not empty and op.response.clientStatusMediaResponses is empty)|length > 0 %}
+    /**
+     * @param array<int, list<string>> $mediaTypesByStatus
+     *
+     * @return list<string>
+     */
+    private function stringMediaTypesForStatus(array $mediaTypesByStatus, int $statusCode): array
+    {
+        return $mediaTypesByStatus[$statusCode] ?? [];
+    }
+{% endif %}

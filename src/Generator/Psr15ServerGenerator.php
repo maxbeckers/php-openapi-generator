@@ -21,29 +21,29 @@ readonly class Psr15ServerGenerator
         $routes = [];
         foreach ($groups as $groupIndex => $group) {
             foreach ($group->operations as $operationIndex => $operation) {
-                preg_match_all('/\{([^{}]+)\}/', $operation->path, $matches, PREG_OFFSET_CAPTURE);
+                preg_match_all('/\{([^{}]+)\}/', $operation->identity->path, $matches, PREG_OFFSET_CAPTURE);
                 $offset = 0;
                 $pattern = '';
                 $names = [];
-                $multiSegment = $operation->multiSegmentRequirements();
+                $multiSegment = $operation->parameters->multiSegmentRequirements();
                 foreach ($matches[0] as $index => [$placeholder, $position]) {
                     $name = $matches[1][$index][0];
-                    $pattern .= preg_quote(substr($operation->path, $offset, $position - $offset), '~')
+                    $pattern .= preg_quote(substr($operation->identity->path, $offset, $position - $offset), '~')
                         . (isset($multiSegment[$name]) ? '(' . $multiSegment[$name] . ')' : '([^/]+)');
                     $names[] = $name;
                     $offset = $position + strlen($placeholder);
                 }
-                $pattern .= preg_quote(substr($operation->path, $offset), '~');
-                $template = preg_replace('/\{[^{}]+\}/', '{}', $operation->path);
+                $pattern .= preg_quote(substr($operation->identity->path, $offset), '~');
+                $template = preg_replace('/\{[^{}]+\}/', '{}', $operation->identity->path);
                 $routes[] = [
-                    'path' => $operation->path,
-                    'template' => $template ?? $operation->path,
+                    'path' => $operation->identity->path,
+                    'template' => $template ?? $operation->identity->path,
                     'pattern' => '~^' . $pattern . '$~D',
                     'names' => $names,
-                    'method' => strtoupper($operation->httpMethod),
+                    'method' => strtoupper($operation->identity->httpMethod),
                     'group' => $groupIndex,
                     'operation' => $operationIndex,
-                    'literalLength' => strlen($operation->path) - array_sum(array_map('strlen', array_column($matches[0], 0))),
+                    'literalLength' => strlen($operation->identity->path) - array_sum(array_map('strlen', array_column($matches[0], 0))),
                 ];
             }
         }

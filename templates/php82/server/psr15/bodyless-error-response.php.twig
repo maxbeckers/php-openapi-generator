@@ -1,0 +1,13 @@
+{% if op.response.serverBodylessErrorCodes() is not empty %}
+        if (in_array($result->statusCode, [{{ op.response.serverBodylessErrorCodes()|join(', ') }}], true)) {
+            if (self::hasResponseBody($result->body)) {
+                throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned a body for a response declared without content.');
+            }
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            foreach ($result->headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+
+            return $response;
+        }
+{% endif %}

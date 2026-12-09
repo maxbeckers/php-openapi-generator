@@ -1,0 +1,46 @@
+{% if hasQueryParameters %}
+    /**
+     * Serializes query parameters according to their OpenAPI style and explode settings.
+     *
+     * @param list<array{string, mixed, string, bool, bool, 5?: array{minProperties: int|null, maxProperties: int|null, minKeyLength: int|null, maxKeyLength: int|null, minValueLength: int|null, maxValueLength: int|null}|null, 6?: list<string>|null, 7?: bool}> $parameters
+     */
+    private function buildQueryString(array $parameters): string
+    {
+        $pairs = [];
+        foreach ($parameters as $parameter) {
+{% include 'client/partials/query-parameter-serialization.php.twig' %}
+        }
+
+        return implode('&', $pairs);
+    }
+
+{% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\InvalidArgumentException'} %}
+    private function encodeQueryValue(string $value, bool $allowReserved): string
+    {
+        $encoded = rawurlencode($value);
+        if (!$allowReserved) {
+            return $encoded;
+        }
+
+        return strtr($encoded, [
+            '%3A' => ':',
+            '%2F' => '/',
+            '%3F' => '?',
+            '%5B' => '[',
+            '%5D' => ']',
+            '%40' => '@',
+            '%21' => '!',
+            '%24' => '$',
+            '%26' => '&',
+            '%27' => "'",
+            '%28' => '(',
+            '%29' => ')',
+            '%2A' => '*',
+            '%2B' => '+',
+            '%2C' => ',',
+            '%3B' => ';',
+            '%3D' => '=',
+        ]);
+    }
+
+{% endif %}

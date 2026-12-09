@@ -1,0 +1,54 @@
+{% if hasFormBodies %}
+    /**
+     * @param array<string, array{type: string, array: bool}> $metadata
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private function urlEncodedBody(ServerRequestInterface $request, array $metadata, bool $required): ?array
+    {
+        $content = (string) $request->getBody();
+        if ($content === '') {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        $this->assertContentType($request, 'application/x-www-form-urlencoded');
+        $data = [];
+        foreach (explode('&', $content) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            if (preg_match('/%(?![A-Fa-f0-9]{2})/', $pair) === 1) {
+                throw new \InvalidArgumentException('Request body contains invalid URL encoding.');
+            }
+
+            [$encodedName, $encodedValue] = array_pad(explode('=', $pair, 2), 2, '');
+            $name = urldecode($encodedName);
+            $value = urldecode($encodedValue);
+            $field = $metadata[$name] ?? ['type' => 'string', 'array' => false];
+            $value = $this->castUrlEncodedValue($value, $name, $field['type']);
+            if ($field['array']) {
+                $data[$name] ??= [];
+                if (!is_array($data[$name])) {
+                    throw new \InvalidArgumentException(sprintf('Form field "%s" must contain repeated values.', $name));
+                }
+                $data[$name][] = $value;
+            } else {
+                $data[$name] = $value;
+            }
+        }
+        if ($data === []) {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        return $data;
+    }
+
+{% endif %}

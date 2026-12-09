@@ -1,0 +1,12 @@
+    /**
+     * @param list<string> $fieldNames
+     *
+     * @return array<array-key, string>|null
+     */
+    private function queryObjectValues(ServerRequestInterface $request, string $name, bool $strictMap = false, string $style = 'deepObject', array $fieldNames = [], bool $nullableLiteral = false): array|null
+    {
+        if ($request->getUri()->getQuery() === '') {
+{% include 'server/psr15/object-query-parameters.php.twig' %}
+        }
+{% include 'server/psr15/object-query-string.php.twig' %}
+    }

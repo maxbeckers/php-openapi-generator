@@ -1,0 +1,53 @@
+{% if config.typedResponses and op.response.hasEmptyNotModifiedResponse() %}
+        if ($statusCode === 304) {
+            return new ApiResponse($statusCode, null, {{ responseHeaders }});
+        }
+{% endif %}
+{% if config.typedErrorResponses %}
+        if ($statusCode < 200 || $statusCode >= 300) {
+            $errorBody = {{ responseBody }};
+            $errorHeaders = {{ responseHeaders }};
+            $errorContentTypes = array_change_key_case($errorHeaders, CASE_LOWER)['content-type'] ?? [];
+            $payload = count($errorContentTypes) > 1
+                ? null
+                : $this->decodeErrorPayload({{ responseContentType }}, $errorBody);
+{% set errorArms = op.response.errorModelArms() %}
+{% if errorArms|filter(arm => arm[1] is not null) is not empty %}
+
+            try {
+                $errorShape = is_array($payload) ? json_decode($errorBody) : null;
+                if ($errorShape instanceof \stdClass) {
+                    $payload = match (true) {
+{% for arm in errorArms %}
+                        {{ arm[0] == 'true' ? 'default' : arm[0] }} => {% if arm[2] is not empty %}match (strtolower(trim(explode(';', {{ responseContentType }}, 2)[0]))) {
+{% for mediaType, model in arm[2] %}
+                            {{ mediaType|php_export|raw }} => {{ model|php_fqcn }}::fromResponseArray($payload, $errorShape),
+{% endfor %}
+                            default => $payload,
+                        }{% elseif arm[1] is not null %}{{ arm[1] }}::fromResponseArray($payload, $errorShape){% else %}$payload{% endif %},
+{% endfor %}
+{% if errorArms|filter(arm => arm[0] == 'true') is empty %}
+                        default => $payload,
+{% endif %}
+                    };
+                }
+            } catch (\Throwable) {
+                // Keep the decoded payload when it does not match the documented error model.
+            }
+{% endif %}
+
+            throw $this->createApiException($statusCode, '{{ op.identity.operationId }}', $errorBody, $payload, $errorHeaders);
+        }
+{% elseif op.response.hasErrorAlternatives() %}
+        if ($statusCode < 200 || $statusCode >= 300) {
+            throw new ApiException(
+                sprintf('API operation "%s" failed with HTTP status %d.', '{{ op.identity.operationId }}', $statusCode),
+                $statusCode,
+                '{{ op.identity.operationId }}',
+                {{ responseBody }},
+                headers: {{ responseHeaders }},
+            );
+        }
+{% else %}
+        $this->assertSuccessfulStatus($statusCode, '{{ op.identity.operationId }}');
+{% endif %}

@@ -1,0 +1,86 @@
+{%- macro renderLaravelValidationRules(config, prop, direction = 'all') -%}
+{% if config.validationStrategy.name == 'LaravelValidation' and prop.constraints.schema is not null %}
+{% if not ((direction == 'request' and prop.constraints.readOnly) or (direction == 'response' and prop.constraints.writeOnly)) %}
+{% set isStringType = prop.constraints.schema.type == 'string' %}
+{% set isNumericType = prop.constraints.schema.type == 'number' or prop.constraints.schema.type == 'integer' %}
+{% set isArrayType = prop.constraints.schema.type == 'array' %}
+{% set unionTypes = prop.constraints.schema.types|filter(type => type != 'null') %}
+{% set isTypeUnion = unionTypes|length > 1 %}
+{% set rules = [] %}
+{% if prop.constraints.required and not prop.type.nullable %}
+{% set rules = rules|merge(['required']) %}
+{% else %}
+{% set rules = rules|merge(['nullable']) %}
+{% endif %}
+{% if isStringType %}
+{% set rules = rules|merge(['string']) %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.type == 'integer' %}
+{% set rules = rules|merge(['integer']) %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.type == 'number' %}
+{% set rules = rules|merge(['numeric']) %}
+{% endif %}
+{% if isArrayType %}
+{% set rules = rules|merge(['array']) %}
+{% endif %}
+{% if isStringType and prop.constraints.schema.minLength is not null %}
+{% set rules = rules|merge(['min:' ~ prop.constraints.schema.minLength]) %}
+{% endif %}
+{% if isStringType and prop.constraints.schema.maxLength is not null %}
+{% set rules = rules|merge(['max:' ~ prop.constraints.schema.maxLength]) %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.minimum is not null %}
+{% if prop.constraints.schema.exclusiveMinimum %}
+{% set rules = rules|merge(['gt:' ~ prop.constraints.schema.minimum]) %}
+{% else %}
+{% set rules = rules|merge(['gte:' ~ prop.constraints.schema.minimum]) %}
+{% endif %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.maximum is not null %}
+{% if prop.constraints.schema.exclusiveMaximum %}
+{% set rules = rules|merge(['lt:' ~ prop.constraints.schema.maximum]) %}
+{% else %}
+{% set rules = rules|merge(['lte:' ~ prop.constraints.schema.maximum]) %}
+{% endif %}
+{% endif %}
+{% if isStringType %}
+{% set patterns = prop.constraints.schema.patterns is not empty ? prop.constraints.schema.patterns : (prop.constraints.schema.pattern is not null ? [prop.constraints.schema.pattern] : []) %}
+{% for pattern in patterns %}
+{% set rules = rules|merge(['regex:~' ~ (pattern|replace({'~': '\\~'})) ~ '~']) %}
+{% endfor %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.multipleOf is not null %}
+{% set rules = rules|merge(['multiple_of:' ~ prop.constraints.schema.multipleOf]) %}
+{% endif %}
+{% if isArrayType and prop.constraints.schema.minItems is not null %}
+{% set rules = rules|merge(['min:' ~ prop.constraints.schema.minItems]) %}
+{% endif %}
+{% if isArrayType and prop.constraints.schema.maxItems is not null %}
+{% set rules = rules|merge(['max:' ~ prop.constraints.schema.maxItems]) %}
+{% endif %}
+{% if prop.constraints.schema.enum is not null and prop.constraints.schema.enum is not empty %}
+{% set rules = rules|merge(['in:' ~ prop.constraints.schema.enum|join(',')]) %}
+{% endif %}
+{% if isStringType and prop.constraints.schema.format in ['email', 'uuid', 'date', 'url'] %}
+{% set rules = rules|merge([prop.constraints.schema.format]) %}
+{% elseif isStringType and prop.constraints.schema.format in ['date-time', 'date-time-only'] %}
+{% set rules = rules|merge(['date']) %}
+{% elseif isStringType and prop.constraints.schema.format == 'uri' %}
+{% set rules = rules|merge(['url']) %}
+{% endif %}
+[{{ rules|map(rule => rule|php_export)|join(', ') }}{% if isTypeUnion %}{% if rules is not empty %}, {% endif %}static function ($attribute, $value, $fail): void {
+{% if prop.type.nullable %}
+    if ($value === null) {
+        return;
+    }
+{% endif %}
+    if (!({% for type in unionTypes %}{% if type == 'string' %}is_string($value){% elseif type == 'integer' %}is_int($value){% elseif type == 'number' %}(is_int($value) || is_float($value)){% elseif type == 'boolean' %}is_bool($value){% elseif type == 'array' %}(is_array($value) && array_is_list($value)){% elseif type == 'object' %}(is_array($value) && (!array_is_list($value) || $value === [])){% else %}false{% endif %}{% if not loop.last %} || {% endif %}{% endfor %})) {
+        $fail('{{ prop.identity.wireName }} must match one of its declared schema types.');
+    }
+}{% endif %}]
+{% else %}
+[]
+{% endif %}
+{% endif %}
+{%- endmacro -%}

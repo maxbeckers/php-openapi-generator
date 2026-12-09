@@ -1,0 +1,117 @@
+        foreach ($fields as $name => $value) {
+            $fieldName = (string) $name;
+            $fieldMetadata = $metadata[$fieldName] ?? ['binary' => false, 'contentType' => null];
+            if ($value === null && !($fieldMetadata['jsonScalar'] ?? false) && !($fieldMetadata['jsonStringObject'] ?? false)) {
+                continue;
+            }
+
+            $isArray = ($fieldMetadata['array'] ?? false)
+                || (($fieldMetadata['binaryChoice'] ?? false) && is_array($value));
+            if (($fieldMetadata['binaryChoice'] ?? false) && $isArray && !array_is_list($value)) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a list.', $fieldName));
+            }
+            if (($fieldMetadata['repeatedBinaryChoice'] ?? false) && $isArray && $value === []) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $fieldName));
+            }
+            if (($fieldMetadata['repeatedBinaryChoice'] ?? false) && $isArray
+                && isset($fieldMetadata['maxItems']) && count($value) > $fieldMetadata['maxItems']
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" contains too many files.', $fieldName));
+            }
+            if (($fieldMetadata['array'] ?? false) && (!is_array($value) || !array_is_list($value) || $value === [])) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $fieldName));
+            }
+            if ((($fieldMetadata['scalarArray'] ?? false) || ($fieldMetadata['repeatedScalarArray'] ?? false))
+                && (!is_array($value) || !array_is_list($value) || $value === [])) {
+                throw new \InvalidArgumentException(sprintf('Multipart field "%s" must be a non-empty list.', $fieldName));
+            }
+            $values = is_array($value) && (!$fieldMetadata['binary'] || ($fieldMetadata['array'] ?? false)
+                || ($fieldMetadata['binaryChoice'] ?? false)) && !($fieldMetadata['json'] ?? false)
+                && !($fieldMetadata['jsonStringObject'] ?? false) ? $value : [$value];
+            foreach ($values as $index => $item) {
+                $isObjectAlternative = ($fieldMetadata['binaryObjectChoice'] ?? false) && !is_string($item);
+                $isBinary = $fieldMetadata['binary'] && !$isObjectAlternative;
+                if ($isObjectAlternative) {
+                    if (is_object($item) && method_exists($item, 'toArray')) {
+                        $item = $item->toArray();
+                    } elseif ($item instanceof \stdClass) {
+                        $item = get_object_vars($item);
+                    }
+                    if (!is_array($item) || ($item !== [] && array_is_list($item))) {
+                        throw new \InvalidArgumentException(sprintf('Multipart object field "%s" must be an object.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode((object) $item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
+                } elseif ($isBinary) {
+                    if (!is_string($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be supplied as a byte string.', $fieldName));
+                    }
+                    $contents = $item;
+                } elseif ($fieldMetadata['jsonStringObject'] ?? false) {
+                    if (is_array($item) && ($item === [] || !array_is_list($item))) {
+                        $item = (object) $item;
+                    }
+                    if ($item !== null && !is_string($item) && !$item instanceof \stdClass) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be a string, object or null.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode($item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
+                } elseif ($fieldMetadata['jsonScalar'] ?? false) {
+                    if ($item !== null && !is_scalar($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be a scalar or null.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode($item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
+                } elseif ($fieldMetadata['json'] ?? false) {
+                    if (!is_array($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart JSON field "%s" must be an object.', $fieldName));
+                    }
+                    try {
+                        $contents = json_encode((object) $item, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $exception) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart JSON field "%s".', $fieldName), previous: $exception);
+                    }
+                } else {
+                    if ($item instanceof \BackedEnum) {
+                        $item = $item->value;
+                    } elseif (is_object($item) && method_exists($item, 'toArray')) {
+                        $item = $item->toArray();
+                    } elseif ($item instanceof \DateTimeInterface) {
+                        $item = $item->format(\DateTimeInterface::ATOM);
+                    }
+                    if (!is_scalar($item)) {
+                        throw new \InvalidArgumentException(sprintf('Multipart field "%s" must contain scalar values.', $fieldName));
+                    }
+                    if (is_bool($item)) {
+                        $item = $item ? 'true' : 'false';
+                    }
+                    $contents = (string) $item;
+                }
+
+                $partName = $fieldName . (($isArray && !($fieldMetadata['repeatedBinaryChoice'] ?? false))
+                    || ($fieldMetadata['scalarArray'] ?? false) ? '[]' : '');
+                $safeName = str_replace(['\\', '"', "\r", "\n"], ['\\\\', '\\"', '', ''], $partName);
+                $part = '--' . $boundary . "\r\n";
+                $part .= 'Content-Disposition: form-data; name="' . $safeName . '"';
+                if ($isBinary) {
+                    $fileOptions = $isArray ? ($files[$fieldName][$index] ?? []) : ($files[$fieldName] ?? []);
+                    $filename = $fileOptions['filename'] ?? str_replace(["\r", "\n"], '', $fieldName);
+                    $safeFilename = str_replace(['\\', '"'], ['\\\\', '\\"'], $filename);
+                    $part .= '; filename="' . $safeFilename . '"';
+                }
+                $part .= "\r\n";
+                $contentType = ($isBinary ? ($fileOptions['contentType'] ?? null) : null) ?? $fieldMetadata['contentType']
+                    ?? ($isBinary ? 'application/octet-stream' : (($fieldMetadata['json'] ?? false) || $isObjectAlternative ? 'application/json' : 'text/plain'));
+                $part .= 'Content-Type: ' . $contentType . "\r\n\r\n";
+                $parts[] = $part . $contents . "\r\n";
+            }
+        }

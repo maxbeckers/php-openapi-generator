@@ -1,0 +1,34 @@
+        foreach ($metadata as $name => $field) {
+            if (!($field['bracketedObject'] ?? false) || !array_key_exists($name, $fields)) {
+                continue;
+            }
+            $object = $fields[$name];
+            unset($fields[$name]);
+            if ($object === null) {
+                $fields[$name] = null;
+                $metadata[$name]['jsonScalar'] = true;
+                $metadata[$name]['contentType'] = 'application/json';
+                continue;
+            }
+            if (!is_array($object) || $object === [] || array_is_list($object)
+                || array_diff(array_keys($object), ['model', 'reasoning']) !== []
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart object "%s" must have supported non-empty fields.', $name));
+            }
+            if (array_key_exists('model', $object)) {
+                $fields[$name . '[model]'] = $object['model'];
+                $metadata[$name . '[model]'] = ['binary' => false, 'contentType' => null];
+            }
+            if (array_key_exists('reasoning', $object)) {
+                $reasoning = $object['reasoning'];
+                if ($reasoning === null) {
+                    $fields[$name . '[reasoning]'] = null;
+                    $metadata[$name . '[reasoning]'] = ['binary' => false, 'contentType' => 'application/json', 'jsonScalar' => true];
+                } elseif (is_array($reasoning) && array_keys($reasoning) === ['effort']) {
+                    $fields[$name . '[reasoning][effort]'] = $reasoning['effort'];
+                    $metadata[$name . '[reasoning][effort]'] = ['binary' => false, 'contentType' => null];
+                } else {
+                    throw new \InvalidArgumentException(sprintf('Multipart object "%s[reasoning]" must have supported non-empty fields.', $name));
+                }
+            }
+        }

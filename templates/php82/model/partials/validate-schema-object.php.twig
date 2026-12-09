@@ -1,0 +1,58 @@
+        if (is_array($value) && ({% if hasRawArrayUnionBranch %}$isObjectValue || !array_is_list($value){% else %}!array_is_list($value) || $value === []{% endif %})) {
+            if (isset($schema['minProperties']) && count($value) < $schema['minProperties']) {
+                $errors[] = $path . ' has fewer properties than permitted.';
+            }
+            if (isset($schema['maxProperties']) && count($value) > $schema['maxProperties']) {
+                $errors[] = $path . ' has more properties than permitted.';
+            }
+            foreach ($schema['required'] ?? [] as $required) {
+                $propertySchema = $schema['properties'][$required] ?? [];
+                if (($direction === 'request' && ($propertySchema['readOnly'] ?? false))
+                    || ($direction === 'response' && ($propertySchema['writeOnly'] ?? false))
+                ) {
+                    continue;
+                }
+                if (!array_key_exists($required, $value)) {
+                    $errors[] = $path . '.' . $required . ' is required.';
+                }
+            }
+            foreach ($schema['properties'] ?? [] as $name => $propertySchema) {
+                if (!array_key_exists($name, $value) || !is_array($propertySchema)) {
+                    continue;
+                }
+                if (($direction === 'request' && ($propertySchema['readOnly'] ?? false))
+                    || ($direction === 'response' && ($propertySchema['writeOnly'] ?? false))
+                ) {
+                    continue;
+                }
+                $errors = [...$errors, ...self::validateSchemaValue(
+                    $value[$name],
+                    $propertySchema,
+                    $references,
+                    $direction,
+                    $path . '.' . $name,
+                    $depth + 1,
+                    is_array($jsonShapeValues) && array_key_exists($name, $jsonShapeValues) ? $jsonShapeValues[$name] : null,
+                )];
+            }
+            if (array_key_exists('additionalProperties', $schema)) {
+                foreach ($value as $name => $propertyValue) {
+                    if (isset($schema['properties'][$name])) {
+                        continue;
+                    }
+                    if ($schema['additionalProperties'] === false) {
+                        $errors[] = $path . '.' . $name . ' is not an allowed property.';
+                    } elseif (is_array($schema['additionalProperties'])) {
+                        $errors = [...$errors, ...self::validateSchemaValue(
+                            $propertyValue,
+                            $schema['additionalProperties'],
+                            $references,
+                            $direction,
+                            $path . '.' . $name,
+                            $depth + 1,
+                            is_array($jsonShapeValues) && array_key_exists($name, $jsonShapeValues) ? $jsonShapeValues[$name] : null,
+                        )];
+                    }
+                }
+            }
+        }

@@ -1,0 +1,41 @@
+        $parsed = $request->getParsedBody();
+        if ($parsed !== null && !is_array($parsed)) {
+            throw new \InvalidArgumentException('Multipart request body must be an array.');
+        }
+        $files = $request->getUploadedFiles();
+        foreach (array_intersect_key($metadata, $parsed ?? [], $files) as $name => $_field) {
+            throw new \InvalidArgumentException(sprintf('Multipart field "%s" cannot be both a form field and an uploaded file.', $name));
+        }
+        $data = array_replace_recursive($parsed ?? [], $files);
+        foreach ($metadata as $name => $field) {
+            if ($field['array'] && !in_array($field['type'], ['binary-array', 'binary-choice'], true)
+                && array_key_exists($name, $data)
+                && (!is_array($data[$name]) || !array_is_list($data[$name]) || $data[$name] === [])
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart field "%s" must be a non-empty list.', $name));
+            }
+            if ($field['type'] === 'binary-choice' && array_key_exists($name, $data)) {
+                $files = is_array($data[$name]) ? $data[$name] : [$data[$name]];
+                if (is_array($data[$name]) && !array_is_list($data[$name])) {
+                    throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a list.', $name));
+                }
+                foreach ($files as $file) {
+                    if (!$file instanceof UploadedFileInterface) {
+                        throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                    }
+                }
+                continue;
+            }
+            if ($field['type'] !== 'binary-array' || !array_key_exists($name, $data)) {
+                continue;
+            }
+            if (!is_array($data[$name]) || !array_is_list($data[$name]) || $data[$name] === []) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $name));
+            }
+            foreach ($data[$name] as $file) {
+                if (!$file instanceof UploadedFileInterface) {
+                    throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must contain uploaded files.', $name));
+                }
+            }
+        }
+        $data = $this->normalizeUploads($data);

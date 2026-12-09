@@ -1,0 +1,35 @@
+{% set unionBranches = schema.identity.schema.oneOf is not empty ? schema.identity.schema.oneOf : schema.identity.schema.anyOf %}
+{% if schema.structure.unionTypes|length != unionBranches|length or not schema.validation.hasAdvancedRules %}
+        throw new \LogicException('Cannot hydrate {{ schema.identity.schemaName }} because its union branches are not all supported.');
+{% else %}
+        $validationErrors = self::validateSchemaValue(
+            $data,
+            self::VALIDATION_SCHEMA,
+            self::VALIDATION_SCHEMAS,
+            'all',
+            {{ schema.identity.schemaName|php_export }},
+        );
+        if ($validationErrors !== []) {
+            throw new \InvalidArgumentException(implode('; ', $validationErrors));
+        }
+
+        $matches = [];
+{% for branch in unionBranches %}
+{% if schema.structure.unionAssignable[loop.index0] %}
+        if (self::validateSchemaValue(
+            $data,
+            self::VALIDATION_SCHEMA[{{ schema.identity.schema.oneOf is not empty ? "'oneOf'" : "'anyOf'" }}][{{ loop.index0 }}],
+            self::VALIDATION_SCHEMAS,
+            'all',
+            {{ schema.identity.schemaName|php_export }},
+        ) === []) {
+            $matches[] = {{ schema.structure.unionTypes[loop.index0] }}::fromArray($data);
+        }
+{% endif %}
+{% endfor %}
+        if ($matches === []) {
+            throw new \InvalidArgumentException('No schema branch matched {{ schema.identity.schemaName }}.');
+        }
+
+        return $matches[0];
+{% endif %}

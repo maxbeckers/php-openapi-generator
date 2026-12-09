@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Command;
 
-use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
-use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
-use MaxBeckers\OpenApiGenerator\Config\HttpClientAdapter;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\ConfigFileLoader;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
@@ -15,13 +12,18 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
-use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Formatter\OutputFormatter;
+use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
 
 #[AsCommand(name: 'generate', description: 'Generate PHP model classes from an OpenAPI spec')]
 class GenerateCommand extends Command
 {
+    public function __construct(private readonly bool $validationOnly = false)
+    {
+        parent::__construct();
+    }
+
     protected function configure(): void
     {
         $this->addOption('strict', null, InputOption::VALUE_NONE, 'Treat preflight compatibility warnings as errors');
@@ -78,43 +80,14 @@ class GenerateCommand extends Command
             return Command::FAILURE;
         }
 
-        // CLI overrides
-        $targetOption = $input->getOption('target');
-        if ($targetOption !== null) {
-            $target = GenerationTarget::tryFrom($targetOption);
-            if ($target === null) {
-                $output->writeln('<error>Invalid --target value "' . $targetOption . '". Expected: server or client.</error>');
+        $optionError = (new CommandOptionsMapper())->apply($config, $input);
+        if ($optionError !== null) {
+            $output->writeln('<error>' . $optionError . '</error>');
 
-                return Command::INVALID;
-            }
-            $config->setGenerationTarget($target);
-        }
-        $httpClientOption = $input->getOption('http-client');
-        if ($httpClientOption !== null) {
-            $adapter = HttpClientAdapter::tryFrom($httpClientOption);
-            if ($adapter === null) {
-                $output->writeln('<error>Invalid --http-client value "' . $httpClientOption . '". Expected: symfony, guzzle, or psr18.</error>');
-
-                return Command::INVALID;
-            }
-            $config->setHttpClient($adapter);
-        }
-        $frameworkOption = $input->getOption('framework');
-        if ($frameworkOption !== null) {
-            $fw = FrameworkTarget::tryFrom($frameworkOption);
-            if ($fw === null) {
-                $output->writeln('<error>Invalid --framework value "' . $frameworkOption . '". Expected: none, symfony, laravel, or psr15.</error>');
-
-                return Command::INVALID;
-            }
-            $config->setFrameworkTarget($fw);
+            return Command::INVALID;
         }
 
-        if ($input->getOption('strict')) {
-            $config->strictSpecValidation = true;
-        }
-
-        $validating = $this->isValidationOnly();
+        $validating = $this->validationOnly;
         $checking = (bool) $input->getOption('check');
         if (($validating && ($checking || $input->getOption('adopt'))) || ($checking && $input->getOption('adopt'))) {
             $output->writeln('<error>--check and --adopt cannot be combined, and neither is available for validate.</error>');
@@ -133,17 +106,14 @@ class GenerateCommand extends Command
                     ? $service->validate($config, dirname($configFile))
                     : $service->generate($config, dirname($configFile), (bool) $input->getOption('adopt'));
             }
-            foreach ($diagnostics->all() as $diagnostic) {
-                $output->writeln(OutputFormatter::escape((string) $diagnostic));
-            }
+            $printer = new DiagnosticPrinter();
+            $printer->writeDiagnostics($diagnostics, $output);
             if ($diagnostics->hasErrors()) {
                 $output->writeln('<error>Validation failed.</error>');
 
                 return Command::FAILURE;
             }
-            foreach ($differences as $difference) {
-                $output->writeln(OutputFormatter::escape($difference));
-            }
+            $printer->writeDifferences($differences, $output);
             if ($differences !== []) {
                 $output->writeln('<error>Generated output differs.</error>');
 
@@ -160,10 +130,5 @@ class GenerateCommand extends Command
         }
 
         return Command::SUCCESS;
-    }
-
-    protected function isValidationOnly(): bool
-    {
-        return false;
     }
 }

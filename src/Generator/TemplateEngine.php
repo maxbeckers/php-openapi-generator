@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
 use Twig\TwigFilter;
+use MaxBeckers\OpenApiGenerator\Generator\Context\PhpExportable;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
@@ -96,10 +97,12 @@ class TemplateEngine
 
         // php_export: like var_export but returns the string
         $this->twig->addFilter(new TwigFilter('php_export', function (mixed $value): string {
-            return var_export($value, true);
+            return var_export($this->normalizePhpExportValue($value), true);
         }));
 
         $this->twig->addFilter(new TwigFilter('php_export_array', function (mixed $value): string {
+            $value = $this->normalizePhpExportValue($value);
+
             return is_array($value) ? $this->exportPhpArray($value) : var_export($value, true);
         }));
 
@@ -112,6 +115,9 @@ class TemplateEngine
 
     private function exportPhpInline(mixed $value): string
     {
+        if ($value instanceof PhpExportable) {
+            return $this->exportPhpInline($value->toArray());
+        }
         if (!is_array($value)) {
             return match ($value) {
                 null => 'null',
@@ -128,6 +134,20 @@ class TemplateEngine
         }
 
         return '[' . implode(', ', $items) . ']';
+    }
+
+    private function normalizePhpExportValue(mixed $value): mixed
+    {
+        if ($value instanceof PhpExportable) {
+            return $this->normalizePhpExportValue($value->toArray());
+        }
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                $value[$key] = $this->normalizePhpExportValue($item);
+            }
+        }
+
+        return $value;
     }
 
     /**

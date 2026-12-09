@@ -1,141 +1,14 @@
-{% set requestBodyContentTypeValue = op.requestBodyContentTypes|length > 1 ? '$' ~ op.requestMediaTypeParameterName : ((op.requestBodyContentType ?? 'application/json')|php_export|raw) %}
+{% set requestBodyContentTypeValue = op.request.contentTypes|length > 1 ? '$' ~ op.request.mediaTypeParameterName : ((op.request.contentType ?? 'application/json')|php_export|raw) %}
         $options = [];
-{% if op.requestBodyEncoding == 'raw-multipart' %}
-{% set multipartClass = op.multipartRequestModelType()|split('\\')|last %}
-{% if not hasHeaders %}        $headers = [];
-{% endif %}
-        if (strtolower(trim(explode(';', ${{ op.requestMediaTypeParameterName }}, 2)[0])) === 'multipart/form-data') {
-{% if op.multipartRequestModelType() != op.requestBodyType %}
-            if (!$body instanceof {{ multipartClass }}) {
-                throw new \InvalidArgumentException('Multipart request requires a {{ multipartClass }} body.');
-            }
-{% endif %}
-            $encodedBody = $this->encodeMultipartRequestBody($body->toRequestArray(), {{ op.requestBodyMultipartFields|php_export_inline|raw }}{% if op.hasMultipartFiles() %}, ${{ op.multipartFilesParameterName }}{% endif %});
-            $headers['Content-Type'] = $encodedBody['contentType'];
-            $options[RequestOptions::BODY] = $encodedBody['body'];
-        } else {
-            if (!is_string($body)) {
-                throw new \InvalidArgumentException('SDP request requires a string body.');
-            }
-{% if op.hasMultipartFiles() %}
-            if (${{ op.multipartFilesParameterName }} !== []) {
-                throw new \InvalidArgumentException('Multipart file metadata requires a multipart request.');
-            }
-{% endif %}
-            $headers['Content-Type'] = ${{ op.requestMediaTypeParameterName }};
-            $options[RequestOptions::BODY] = $body;
-        }
-        $options[RequestOptions::HEADERS] = $headers;
-{% elseif op.requestBodyType is not null and op.requestBodyEncoding in ['json-multipart', 'json-multipart-distinct'] %}
-{% if op.requestBodyEncoding == 'json-multipart-distinct' %}
-{% set multipartClass = op.multipartRequestModelType()|split('\\')|last %}
-{% set jsonClass = op.jsonRequestModelType()|split('\\')|last %}
-{% endif %}
-{% if not hasHeaders %}        $headers = [];
-{% endif %}
-{% if op.hasMultipartFiles() %}
-        if (strtolower(trim(explode(';', ${{ op.requestMediaTypeParameterName }}, 2)[0])) !== 'multipart/form-data' && ${{ op.multipartFilesParameterName }} !== []) {
-            throw new \InvalidArgumentException('Multipart file metadata requires a multipart request.');
-        }
-{% endif %}
-{% if not op.requestBodyRequired %}        if ($body !== null) {
-{% endif %}
-{{ op.requestBodyRequired ? '' : '    ' }}        if (strtolower(trim(explode(';', ${{ op.requestMediaTypeParameterName }}, 2)[0])) === 'multipart/form-data') {
-{% if op.requestBodyEncoding == 'json-multipart-distinct' %}
-{% if op.requestBodyMultipartTypeCheckRequired %}
-{{ op.requestBodyRequired ? '' : '    ' }}            if (!$body instanceof {{ multipartClass }}) {
-{{ op.requestBodyRequired ? '' : '    ' }}                throw new \InvalidArgumentException('Multipart request requires a {{ multipartClass }} body.');
-{{ op.requestBodyRequired ? '' : '    ' }}            }
-{% endif %}
-{% endif %}
-{{ op.requestBodyRequired ? '' : '    ' }}            $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyEncoding == 'json-multipart-distinct' ? '$body->toRequestArray()' : op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export_inline|raw }}{% if op.hasMultipartFiles() %}, ${{ op.multipartFilesParameterName }}{% endif %});
-{{ op.requestBodyRequired ? '' : '    ' }}            $headers['Content-Type'] = $encodedBody['contentType'];
-{{ op.requestBodyRequired ? '' : '    ' }}            $options[RequestOptions::BODY] = $encodedBody['body'];
-{{ op.requestBodyRequired ? '' : '    ' }}        } else {
-{% if op.requestBodyEncoding == 'json-multipart-distinct' %}
-{% if op.requestBodyJsonTypeCheckRequired %}
-{{ op.requestBodyRequired ? '' : '    ' }}            if (!$body instanceof {{ jsonClass }}) {
-{{ op.requestBodyRequired ? '' : '    ' }}                throw new \InvalidArgumentException('JSON request requires a {{ jsonClass }} body.');
-{{ op.requestBodyRequired ? '' : '    ' }}            }
-{% endif %}
-{% endif %}
-{{ op.requestBodyRequired ? '' : '    ' }}            $headers['Content-Type'] = ${{ op.requestMediaTypeParameterName }};
-{{ op.requestBodyRequired ? '' : '    ' }}            $options[RequestOptions::BODY] = json_encode((object) {{ op.requestBodyEncoding == 'json-multipart-distinct' ? '$body->toRequestJsonValue()' : op.requestBodyWireExpression(false, true) }}, JSON_THROW_ON_ERROR);
-{{ op.requestBodyRequired ? '' : '    ' }}        }
-{{ op.requestBodyRequired ? '' : '    ' }}        $options[RequestOptions::HEADERS] = $headers;
-{% if not op.requestBodyRequired %}        }
-{% endif %}
-{% else %}
-{% if op.requestBodyType is not null and op.requestBodyRequired %}
-{% if op.requestBodyEncoding == 'json' %}
-        $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression(false, true) }};
-{% if op.requestBodyContentTypes|length > 1 or op.requestBodyContentType != 'application/json' %}
-{% if not hasHeaders %}        $headers = [];
-{% endif %}
-        $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
-        $options[RequestOptions::HEADERS] = $headers;
-{% endif %}
-{% elseif op.requestBodyEncoding == 'raw' %}
-        $options[RequestOptions::BODY] = {{ op.requestBodyWireExpression() }};
-{% if not hasHeaders %}        $headers = [];
-{% endif %}
-        $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
-        $options[RequestOptions::HEADERS] = $headers;
-{% elseif op.requestBodyEncoding == 'multipart' %}
-        $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export_inline|raw }}{% if op.hasMultipartFiles() %}, ${{ op.multipartFilesParameterName }}{% endif %});
-        $options[RequestOptions::BODY] = $encodedBody['body'];
-{% if not hasHeaders %}        $headers = [];
-{% endif %}
-        $headers['Content-Type'] = $encodedBody['contentType'];
-        $options[RequestOptions::HEADERS] = $headers;
-{% elseif op.requestBodyEncoding == 'form' %}
-        $options[RequestOptions::BODY] = $this->encodeUrlEncodedRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyFormFields|php_export|raw }});
-{% if not hasHeaders %}        $headers = [];
-{% endif %}
-        $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
-        $options[RequestOptions::HEADERS] = $headers;
-{% endif %}
-{% elseif op.requestBodyType is not null %}
-        if ($body !== null) {
-{% if op.requestBodyEncoding == 'json' %}
-            $options[RequestOptions::JSON] = {{ op.requestBodyWireExpression(false, true) }};
-{% if op.requestBodyContentTypes|length > 1 or op.requestBodyContentType != 'application/json' %}
-{% if not hasHeaders %}            $headers = [];
-{% endif %}
-            $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
-            $options[RequestOptions::HEADERS] = $headers;
-{% endif %}
-{% elseif op.requestBodyEncoding == 'raw' %}
-            $options[RequestOptions::BODY] = {{ op.requestBodyWireExpression() }};
-{% if not hasHeaders %}            $headers = [];
-{% endif %}
-            $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
-            $options[RequestOptions::HEADERS] = $headers;
-{% elseif op.requestBodyEncoding == 'multipart' %}
-            $encodedBody = $this->encodeMultipartRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyMultipartFields|php_export_inline|raw }}{% if op.hasMultipartFiles() %}, ${{ op.multipartFilesParameterName }}{% endif %});
-            $options[RequestOptions::BODY] = $encodedBody['body'];
-{% if not hasHeaders %}            $headers = [];
-{% endif %}
-            $headers['Content-Type'] = $encodedBody['contentType'];
-            $options[RequestOptions::HEADERS] = $headers;
-{% elseif op.requestBodyEncoding == 'form' %}
-            $options[RequestOptions::BODY] = $this->encodeUrlEncodedRequestBody({{ op.requestBodyWireExpression() }}, {{ op.requestBodyFormFields|php_export|raw }});
-{% if not hasHeaders %}            $headers = [];
-{% endif %}
-            $headers['Content-Type'] = {{ requestBodyContentTypeValue|raw }};
-            $options[RequestOptions::HEADERS] = $headers;
-{% endif %}
-        }
-{% endif %}
-{% endif %}
+{% include 'client/operation/partials/guzzle-request-body.php.twig' %}
 {% if hasHeaders %}
         $options[RequestOptions::HEADERS] = $headers;
 {% endif %}
         $options[RequestOptions::HTTP_ERRORS] = false;
-{% if config.typedResponses and op.hasClientServerSentEventSuccessResponse() %}
+{% if config.typedResponses and op.response.hasClientServerSentEventSuccessResponse() %}
         $options[RequestOptions::STREAM] = true;
 {% endif %}
-        $response = $this->httpClient->request('{{ op.httpMethod|upper }}', $url, $options);
+        $response = $this->httpClient->request('{{ op.identity.httpMethod|upper }}', $url, $options);
 {% set responseContentType = "$response->getHeaderLine('Content-Type')" %}
 {% set responseBody = '(string) $response->getBody()' %}
 {% set responseHeaders = "array_map('array_values', $response->getHeaders())" %}

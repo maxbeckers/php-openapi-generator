@@ -1,0 +1,5 @@
+{% if config.typedResponses %}
+        return new ApiResponse($statusCode, $result, {{ responseHeaders }});
+{% else %}
+        return $result;
+{% endif %}
