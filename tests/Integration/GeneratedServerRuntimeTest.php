@@ -356,6 +356,9 @@ final class GeneratedServerRuntimeTest extends TestCase
     public function testMetadataQueryMapsAreParsedAndValidated(FrameworkTarget $framework): void
     {
         $controller = $this->createController($framework, [], fixture: 'openai-metadata-query.yaml');
+        $source = file_get_contents($this->generatedCodeOutputDir . DIRECTORY_SEPARATOR . 'Api' . DIRECTORY_SEPARATOR . 'WidgetsApiController.php');
+        self::assertIsString($source);
+        self::assertStringNotContainsString('if ($strictMap && $key === $name)', $source);
         $response = $this->call($controller, 'listSessions', '/sessions', Request::create('/sessions?metadata%5Bk%20ey%5D=&metadata%5Btopic%5D=a%26b&limit=3'));
         self::assertSame(204, $response->getStatusCode());
         self::assertSame(['k ey' => '', 'topic' => 'a&b'], $controller->calls['listSessions'][0]);
@@ -411,7 +414,7 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame(204, $this->call($controller, 'listFineTuningJobs', '/fine-tuning/jobs', Request::create('/fine-tuning/jobs?metadata%5B%5D=value'))->getStatusCode());
         self::assertSame(['' => 'value'], $controller->calls['listFineTuningJobs'][0]);
 
-        foreach (['metadata=other', 'metadata=null&metadata%5Bk%5D=value', 'metadata=null&metadata=null'] as $query) {
+        foreach (['metadata=other', 'metadata=null&metadata%5Bk%5D=value', 'metadata%5Bk%5D=value&metadata=null', 'metadata=null&metadata=null'] as $query) {
             try {
                 $this->call($controller, 'listFineTuningJobs', '/fine-tuning/jobs', Request::create('/fine-tuning/jobs?' . $query));
                 self::fail('Invalid nullable metadata encoding should be rejected.');

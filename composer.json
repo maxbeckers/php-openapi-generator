@@ -76,7 +76,10 @@
       "Composer\\Config::disableProcessTimeout",
       "@php -d xdebug.mode=off vendor/bin/phpunit"
     ],
-    "check-generated": "@php tests/Quality/check-generated.php",
+    "check-generated": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php tests/Quality/check-generated.php"
+    ],
     "corpus:download": [
       "Composer\\Config::disableProcessTimeout",
       "@php -d xdebug.mode=off tests/Corpus/run.php download"

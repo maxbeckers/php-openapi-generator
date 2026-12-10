@@ -33,9 +33,6 @@
                 continue;
             }
 {% if hasStrictQueryMap %}
-            if ($strictMap && $key === $name) {
-                throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
-            }
             if ($strictMap && str_starts_with($key, $prefix) && !str_ends_with($key, ']')) {
                 throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
             }

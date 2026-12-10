@@ -198,6 +198,9 @@ final class Psr15ServerRuntimeTest extends TestCase
     public function testMetadataQueryMapsAreParsedAndValidated(): void
     {
         [$router, $widgets] = $this->router(fixture: 'openai-metadata-query.yaml');
+        $source = file_get_contents($this->generatedCodeOutputDir . DIRECTORY_SEPARATOR . 'Api' . DIRECTORY_SEPARATOR . 'Psr15Router.php');
+        self::assertIsString($source);
+        self::assertStringNotContainsString('if ($strictMap && $key === $name)', $source);
         $widgets->expects(self::exactly(2))->method('listSessions')
             ->willReturnCallback(static function (?array $metadata, ?int $limit): void {
                 self::assertContains([$metadata, $limit], [[['k ey' => '', 'topic' => 'a&b'], 3], [[0 => '', 'é' => 'é'], null]]);
@@ -244,6 +247,9 @@ final class Psr15ServerRuntimeTest extends TestCase
         self::assertSame(204, $router->handle(new ServerRequest('GET', '/fine-tuning/jobs?metadata%5Bk%5D=value'))->getStatusCode());
         self::assertSame(204, $router->handle(new ServerRequest('GET', '/fine-tuning/jobs?metadata%5B%5D=value'))->getStatusCode());
         self::assertSame(400, $router->handle(new ServerRequest('GET', '/fine-tuning/jobs?metadata=null&metadata%5Bk%5D=value'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('GET', '/fine-tuning/jobs?metadata%5Bk%5D=value&metadata=null'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('GET', '/fine-tuning/jobs?metadata=null&metadata=null'))->getStatusCode());
+        self::assertSame(400, $router->handle(new ServerRequest('GET', '/fine-tuning/jobs?metadata=other'))->getStatusCode());
     }
 
     public function testBooleanEnumParametersAreParsedFromWireStrings(): void
