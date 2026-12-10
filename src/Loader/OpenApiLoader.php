@@ -294,10 +294,11 @@ class OpenApiLoader
     {
         $rawType = $data['type'] ?? null;
         if (is_array($rawType)) {
-            $nonNull = array_values(array_filter($rawType, fn ($t) => $t !== 'null'));
-            $schema->types = $rawType;
+            $types = array_values(array_filter($rawType, static fn (mixed $type): bool => is_string($type)));
+            $nonNull = array_values(array_filter($types, static fn (string $type): bool => $type !== 'null'));
+            $schema->types = $types;
             $schema->type = count($nonNull) === 1 ? $nonNull[0] : null;
-            $schema->nullable = in_array('null', $rawType, true);
+            $schema->nullable = in_array('null', $types, true);
         } else {
             $schema->type = $rawType !== null ? (string) $rawType : null;
             $schema->types = $schema->type !== null && $schema->type !== 'null' ? [$schema->type] : [];

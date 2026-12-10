@@ -1,3 +1,6 @@
+[![PHP Version](https://img.shields.io/badge/php-%5E8.2-blue)](https://php.net)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Tests](https://github.com/maxbeckers/php-openapi-generator/workflows/Tests/badge.svg)](https://github.com/maxbeckers/php-openapi-generator/actions)
 # PHP OpenAPI Generator
 
 Generate typed PHP models, server contracts and API clients from OpenAPI 3.x

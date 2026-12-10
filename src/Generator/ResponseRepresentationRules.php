@@ -155,7 +155,11 @@ final class ResponseRepresentationRules
             if ($reference === null || !$this->isPlainModelReference($reference, $components)) {
                 return false;
             }
-            $name = SchemaReference::componentName($reference->ref);
+            $ref = $reference->ref;
+            if ($ref === null) {
+                return false;
+            }
+            $name = SchemaReference::componentName($ref);
             $model = $components->schemas[$name];
             if ($model->nullable || in_array('null', $model->types, true)
                 || $model->oneOf !== [] || $model->anyOf !== []
@@ -184,7 +188,11 @@ final class ResponseRepresentationRules
         ) {
             return false;
         }
-        $name = SchemaReference::componentName($reference->ref);
+        $ref = $reference->ref;
+        if ($ref === null) {
+            return false;
+        }
+        $name = SchemaReference::componentName($ref);
         $model = $components->schemas[$name];
 
         return !$model->nullable && !in_array('null', $model->types, true)
@@ -329,7 +337,11 @@ final class ResponseRepresentationRules
             )) {
                 return false;
             }
-            $name = SchemaReference::componentName($reference->ref);
+            $ref = $reference->ref;
+            if ($ref === null) {
+                return false;
+            }
+            $name = SchemaReference::componentName($ref);
             $model = $components->schemas[$name];
             if ($model->nullable || in_array('null', $model->types, true)) {
                 return false;
@@ -580,8 +592,12 @@ final class ResponseRepresentationRules
             if (!$this->isPlainModelReference($branch, $components)) {
                 return false;
             }
-            $name = SchemaReference::componentName($branch->ref);
-            if ($branch->ref !== SchemaReference::COMPONENT_SCHEMA_PREFIX . $name) {
+            $ref = $branch->ref;
+            if ($ref === null) {
+                return false;
+            }
+            $name = SchemaReference::componentName($ref);
+            if ($ref !== SchemaReference::COMPONENT_SCHEMA_PREFIX . $name) {
                 return false;
             }
             $model = $components->schemas[$name];
@@ -642,7 +658,11 @@ final class ResponseRepresentationRules
                 return false;
             }
 
-            $name = SchemaReference::componentName($branch->ref);
+            $ref = $branch->ref;
+            if ($ref === null) {
+                return false;
+            }
+            $name = SchemaReference::componentName($ref);
             $target = $components->schemas[$name] ?? null;
             if ($target === null) {
                 return false;
@@ -794,13 +814,15 @@ final class ResponseRepresentationRules
             return false;
         }
         foreach ($response->content as $type => $media) {
-            if ($this->kind($type) === 'json'
-                && ($media->schema === null || !$this->isPlainModelReference($media->schema, $components))
-            ) {
-                return false;
-            }
             if ($this->kind($type) === 'json') {
-                $ref = $media->schema->ref;
+                $schema = $media->schema;
+                if ($schema === null || !$this->isPlainModelReference($schema, $components)) {
+                    return false;
+                }
+                $ref = $schema->ref;
+                if ($ref === null) {
+                    return false;
+                }
                 $name = SchemaReference::componentName($ref);
                 $model = $components->schemas[$name];
                 if ($model->nullable || in_array('null', $model->types, true)) {

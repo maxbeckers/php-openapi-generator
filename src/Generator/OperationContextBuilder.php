@@ -41,7 +41,7 @@ readonly class OperationContextBuilder
     }
 
     /**
-     * @return ApiGroupContext[]
+     * @return list<ApiGroupContext>
      */
     public function build(OpenApiSpec $spec): array
     {

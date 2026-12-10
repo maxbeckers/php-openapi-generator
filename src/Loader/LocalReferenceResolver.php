@@ -223,7 +223,7 @@ class LocalReferenceResolver
 
     /**
      * @param mixed $node
-     * @param string[] $location
+     * @param list<string> $location
      * @param list<string> $activeReferences
      *
      * @return mixed
@@ -256,7 +256,7 @@ class LocalReferenceResolver
     }
 
     /**
-     * @param string[] $location
+     * @param list<string> $location
      * @param list<string> $activeReferences
      */
     private function resolveNodeValue(mixed $node, string $documentPath, array $location, array $activeReferences): mixed
@@ -290,9 +290,13 @@ class LocalReferenceResolver
                 $resolved = $this->resolveReference($node['$ref'], $documentPath, $location, $activeReferences);
                 while ($context !== 'schema' && isset($resolved['$ref'])) {
                     $reference = $resolved['$ref'];
-                    $targetId = $this->rootPath . substr($reference, strpos($reference, '#'));
+                    $hashPosition = strpos($reference, '#');
+                    if ($hashPosition === false) {
+                        break;
+                    }
+                    $targetId = $this->rootPath . substr($reference, $hashPosition);
                     ReferenceCycleGuard::assertNoCycle($targetId, $activeReferences);
-                    $fragment = substr($reference, strpos($reference, '#') + 1);
+                    $fragment = substr($reference, $hashPosition + 1);
                     $target = JsonPointer::evaluate($this->mergeImports($this->rootDocument), $fragment, $this->rootPath, $reference);
                     $activeReferences[] = $targetId;
                     $resolved = $this->resolveNode($target, $this->rootPath, $location, $activeReferences);
@@ -383,7 +387,7 @@ class LocalReferenceResolver
         return $resolved;
     }
 
-    /** @param string[] $location */
+    /** @param list<string> $location */
     private function referenceContext(array $location): string
     {
         $kind = 'document';
@@ -392,7 +396,10 @@ class LocalReferenceResolver
                 return 'data';
             }
             if (str_ends_with($kind, '-map') || str_ends_with($kind, '-list')) {
-                $kind = substr($kind, 0, strrpos($kind, '-'));
+                $separator = strrpos($kind, '-');
+                if ($separator !== false) {
+                    $kind = substr($kind, 0, $separator);
+                }
                 continue;
             }
             if (str_starts_with($token, 'x-')) {
@@ -479,7 +486,7 @@ class LocalReferenceResolver
     }
 
     /**
-     * @param string[] $location
+     * @param list<string> $location
      * @param list<string> $activeReferences
      *
      * @return array<string, mixed>
@@ -624,7 +631,7 @@ class LocalReferenceResolver
     }
 
     /**
-     * @param string[] $location
+     * @param list<string> $location
      *
      * @return array{string, string}
      */
@@ -774,7 +781,7 @@ class LocalReferenceResolver
     }
 
     /**
-     * @param string[] $location
+     * @param list<string> $location
      */
     private function isRootComponentLocation(array $location, string $category, string $name): bool
     {
@@ -782,7 +789,7 @@ class LocalReferenceResolver
     }
 
     /**
-     * @param string[] $location
+     * @param list<string> $location
      */
     private function formatLocation(string $documentPath, array $location): string
     {
@@ -791,14 +798,14 @@ class LocalReferenceResolver
         return $documentPath . '#/' . $pointer;
     }
 
-    /** @param string[] $location */
+    /** @param list<string> $location */
     private function recordSource(array $location, string $document, string $pointer): void
     {
         $outputPointer = $this->locationPointer($location);
         $this->sourceLocations->record($outputPointer, $document, $pointer);
     }
 
-    /** @param string[] $location */
+    /** @param list<string> $location */
     private function locationPointer(array $location): string
     {
         return '/' . implode('/', array_map(JsonPointer::encodeToken(...), $location));

@@ -198,7 +198,7 @@ final class IntersectionAnalyzer
                 $enum,
                 fn (mixed $value): bool => $this->enumValueSatisfiesConstraints(
                     $value,
-                    $typeSet ?? [],
+                    array_values($typeSet ?? []),
                     $allowsNull ?? false,
                     $minLength,
                     $maxLength,

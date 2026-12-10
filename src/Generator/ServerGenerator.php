@@ -20,7 +20,7 @@ readonly class ServerGenerator
     }
 
     /**
-     * @param ApiGroupContext[] $groups
+     * @param list<ApiGroupContext> $groups
      *
      * @return array<string, string>  relative-path → content
      */
