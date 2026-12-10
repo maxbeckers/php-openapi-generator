@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Generator\Context\SchemaValidation;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
@@ -16,7 +17,7 @@ readonly class ValidationSchemaBuilder
         $references = [];
         $validationSchema = $this->serializeSchema($schema, $components, $references);
         if ($omitRootType) {
-            unset($validationSchema['type']);
+            unset($validationSchema[OpenApi::TYPE]);
         }
 
         $registry = $this->buildRegistry($schema, $components);
@@ -70,75 +71,75 @@ readonly class ValidationSchemaBuilder
                 if ($schema->nullable && $schema->type === null && $schema->types === []
                     && $schema->anyOf === [] && $schema->oneOf === []
                 ) {
-                    $definition['anyOf'] = [['$ref' => $name], ['type' => 'null']];
+                    $definition[OpenApi::ANY_OF] = [[OpenApi::REF => $name], [OpenApi::TYPE => 'null']];
                 } else {
-                    $definition['$ref'] = $name;
+                    $definition[OpenApi::REF] = $name;
                 }
                 $references[$name] = true;
             }
         }
         $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
-        if ($schema->nullable && !isset($definition['anyOf']) && !in_array('null', $types, true)) {
+        if ($schema->nullable && !isset($definition[OpenApi::ANY_OF]) && !in_array('null', $types, true)) {
             $types[] = 'null';
         }
         if ($types !== []) {
-            $definition['type'] = count($types) === 1 ? $types[0] : array_values(array_unique($types));
+            $definition[OpenApi::TYPE] = count($types) === 1 ? $types[0] : array_values(array_unique($types));
         }
         if ($schema->enum !== null) {
-            $definition['enum'] = $schema->enum;
+            $definition[OpenApi::ENUM] = $schema->enum;
         }
         if ($schema->patterns !== []) {
             $definition['patterns'] = $schema->patterns;
         }
         if ($schema->hasConst) {
-            $definition['const'] = $schema->const;
+            $definition[OpenApi::CONST] = $schema->const;
         }
         if ($schema->properties !== []) {
-            $definition['properties'] = [];
+            $definition[OpenApi::PROPERTIES] = [];
             foreach ($schema->properties as $name => $property) {
-                $definition['properties'][$name] = $this->serializeSchema($property, $components, $references);
+                $definition[OpenApi::PROPERTIES][$name] = $this->serializeSchema($property, $components, $references);
             }
         }
         if ($schema->required !== []) {
-            $definition['required'] = $schema->required;
+            $definition[OpenApi::REQUIRED] = $schema->required;
         }
         if ($schema->additionalProperties instanceof Schema) {
-            $definition['additionalProperties'] = $this->serializeSchema($schema->additionalProperties, $components, $references);
+            $definition[OpenApi::ADDITIONAL_PROPERTIES] = $this->serializeSchema($schema->additionalProperties, $components, $references);
         } elseif ($schema->additionalProperties !== null) {
-            $definition['additionalProperties'] = $schema->additionalProperties;
+            $definition[OpenApi::ADDITIONAL_PROPERTIES] = $schema->additionalProperties;
         }
         if ($schema->items !== null) {
-            $definition['items'] = $this->serializeSchema($schema->items, $components, $references);
+            $definition[OpenApi::ITEMS] = $this->serializeSchema($schema->items, $components, $references);
         }
         foreach ([
-            'minLength' => $schema->minLength,
-            'maxLength' => $schema->maxLength,
-            'pattern' => $schema->pattern,
-            'format' => $schema->format,
-            'minimum' => $schema->minimum,
-            'maximum' => $schema->maximum,
-            'multipleOf' => $schema->multipleOf,
-            'minItems' => $schema->minItems,
-            'maxItems' => $schema->maxItems,
-            'minProperties' => $schema->minProperties,
-            'maxProperties' => $schema->maxProperties,
+            OpenApi::MIN_LENGTH => $schema->minLength,
+            OpenApi::MAX_LENGTH => $schema->maxLength,
+            OpenApi::PATTERN => $schema->pattern,
+            OpenApi::FORMAT => $schema->format,
+            OpenApi::MINIMUM => $schema->minimum,
+            OpenApi::MAXIMUM => $schema->maximum,
+            OpenApi::MULTIPLE_OF => $schema->multipleOf,
+            OpenApi::MIN_ITEMS => $schema->minItems,
+            OpenApi::MAX_ITEMS => $schema->maxItems,
+            OpenApi::MIN_PROPERTIES => $schema->minProperties,
+            OpenApi::MAX_PROPERTIES => $schema->maxProperties,
         ] as $keyword => $value) {
             if ($value !== null) {
                 $definition[$keyword] = $value;
             }
         }
         foreach ([
-            'exclusiveMinimum' => $schema->exclusiveMinimum,
-            'exclusiveMaximum' => $schema->exclusiveMaximum,
-            'uniqueItems' => $schema->uniqueItems,
-            'readOnly' => $schema->readOnly,
-            'writeOnly' => $schema->writeOnly,
+            OpenApi::EXCLUSIVE_MINIMUM => $schema->exclusiveMinimum,
+            OpenApi::EXCLUSIVE_MAXIMUM => $schema->exclusiveMaximum,
+            OpenApi::UNIQUE_ITEMS => $schema->uniqueItems,
+            OpenApi::READ_ONLY => $schema->readOnly,
+            OpenApi::WRITE_ONLY => $schema->writeOnly,
         ] as $keyword => $value) {
             if ($value) {
                 $definition[$keyword] = true;
             }
         }
-        foreach (['allOf', 'oneOf', 'anyOf'] as $keyword) {
+        foreach ([OpenApi::ALL_OF, OpenApi::ONE_OF, OpenApi::ANY_OF] as $keyword) {
             if ($schema->$keyword !== []) {
                 $definition[$keyword] = [];
                 foreach ($schema->$keyword as $member) {
@@ -146,7 +147,7 @@ readonly class ValidationSchemaBuilder
                 }
             }
         }
-        foreach (['not', 'if', 'then', 'else'] as $keyword) {
+        foreach ([OpenApi::NOT, OpenApi::IF, OpenApi::THEN, OpenApi::ELSE] as $keyword) {
             $member = $schema->$keyword ?? null;
             if ($member instanceof Schema) {
                 $definition[$keyword] = $this->serializeSchema($member, $components, $references);
@@ -162,7 +163,7 @@ readonly class ValidationSchemaBuilder
     private function containsAdvancedRules(array $definitions): bool
     {
         foreach ($definitions as $key => $value) {
-            if (in_array($key, ['not', 'if', 'then', 'else', 'oneOf', 'anyOf'], true)) {
+            if (in_array($key, [OpenApi::NOT, OpenApi::IF, OpenApi::THEN, OpenApi::ELSE, OpenApi::ONE_OF, OpenApi::ANY_OF], true)) {
                 return true;
             }
             if (is_array($value) && $this->containsAdvancedRules($value)) {

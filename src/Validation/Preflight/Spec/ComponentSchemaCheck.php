@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec;
 
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticReporter;
@@ -33,9 +34,9 @@ final class ComponentSchemaCheck implements SpecCheck
             $wire = (string) $wire;
             $propertyPointer = Diagnostic::append($pointer . '/properties', $wire);
             $inlineName = $context->naming->inlineSchemaName($name, $wire);
-            if ($property->ref === null && ($property->type === 'object' || $property->properties !== [])) {
+            if ($property->ref === null && ($property->type === OpenApi::TYPE_OBJECT || $property->properties !== [])) {
                 $this->checkNames($inlineName, $property, $propertyPointer, $context);
-            } elseif ($property->items !== null && $property->items->ref === null && ($property->items->type === 'object' || $property->items->properties !== [])) {
+            } elseif ($property->items !== null && $property->items->ref === null && ($property->items->type === OpenApi::TYPE_OBJECT || $property->items->properties !== [])) {
                 $this->checkNames($inlineName, $property->items, $propertyPointer . '/items', $context);
             }
         }
@@ -43,6 +44,11 @@ final class ComponentSchemaCheck implements SpecCheck
 
     private function checkEnumCases(Schema $schema, string $pointer, NamingStrategy $naming, DiagnosticReporter $reporter): void
     {
+        if ($schema->type === OpenApi::TYPE_OBJECT && $schema->enum !== null
+            && $schema->enum !== [] && array_filter($schema->enum, static fn (mixed $value): bool => $value !== []) === []
+        ) {
+            return;
+        }
         $cases = [];
         $enumValues = array_filter($schema->enum ?? [], static fn (mixed $value): bool => $value !== null);
         if ($schema->enum !== null && $enumValues === []) {

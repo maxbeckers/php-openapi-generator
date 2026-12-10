@@ -416,6 +416,16 @@ final class CorpusSupportTest extends TestCase
             'visualcrossing.com:weather',
             'slack.com',
             'twilio.com:twilio_accounts_v1',
+            'stripe.com',
+            'httpbin.org',
+            'quotes.rest',
+            'stackexchange.com',
+            'docker.com:engine',
+            'docker.com:hub',
+            'digitalocean.com',
+            'notion.com',
+            'sendgrid.com',
+            'spotify.com',
         ];
         foreach ($ids as $id) {
             $catalog[$id] = [
@@ -439,10 +449,10 @@ final class CorpusSupportTest extends TestCase
         ], array_column($selected, 'id'));
         self::assertSame([0, 3, 5], CorpusSupport::parseApisGuruSelection('0,3,5'));
         self::assertSame([0, 1], CorpusSupport::parseApisGuruSelection('2'));
-        self::assertSame(range(0, 9), CorpusSupport::parseApisGuruSelection('10'));
+        self::assertSame(range(0, 19), CorpusSupport::parseApisGuruSelection('20'));
         self::assertCount(
-            10,
-            CorpusSupport::selectApisGuruSpecs($catalog, CorpusSupport::parseApisGuruSelection('10')),
+            20,
+            CorpusSupport::selectApisGuruSpecs($catalog, CorpusSupport::parseApisGuruSelection('20')),
         );
         self::assertCount(3, $selected);
         foreach ($selected as $specification) {
@@ -454,9 +464,9 @@ final class CorpusSupportTest extends TestCase
     public function testApisGuruSelectionRejectsAnUnboundedLimit(): void
     {
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('must be between 1 and 10');
+        $this->expectExceptionMessage('must be between 1 and 20');
 
-        CorpusSupport::parseApisGuruSelection('11');
+        CorpusSupport::parseApisGuruSelection('21');
     }
 
     public function testApisGuruSelectionRejectsRepeatedAndOutOfRangeIndexes(): void
@@ -469,10 +479,10 @@ final class CorpusSupportTest extends TestCase
         }
 
         try {
-            CorpusSupport::parseApisGuruSelection('0,10');
-            self::fail('Index 10 is outside the zero-based pool.');
+            CorpusSupport::parseApisGuruSelection('0,20');
+            self::fail('Index 20 is outside the zero-based pool.');
         } catch (RuntimeException $exception) {
-            self::assertStringContainsString('indexes range from 0 to 9', $exception->getMessage());
+            self::assertStringContainsString('indexes range from 0 to 19', $exception->getMessage());
         }
     }
 

@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight;
 
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 
 final class RawNode
 {
     /** @param array<string, mixed> $node */
     public static function referencePointer(array $node, string $pointer): string
     {
-        $ref = $node['$ref'] ?? null;
+        $ref = $node[OpenApi::REF] ?? null;
 
         return is_string($ref) && str_starts_with($ref, '#/') ? rawurldecode(substr($ref, 1)) : $pointer;
     }
@@ -23,9 +24,9 @@ final class RawNode
      */
     public static function isBareComponentReference(array $node): bool
     {
-        return is_string($node['$ref'] ?? null)
-            && SchemaReference::isComponentSchema($node['$ref'])
-            && array_diff(array_keys($node), ['$ref']) === [];
+        return is_string($node[OpenApi::REF] ?? null)
+            && SchemaReference::isComponentSchema($node[OpenApi::REF])
+            && array_diff(array_keys($node), [OpenApi::REF]) === [];
     }
 
     /**
@@ -36,7 +37,7 @@ final class RawNode
      */
     public static function targetsReference(array $node, array $raw): bool
     {
-        return isset(self::nodeAt($raw, substr($node['$ref'], 1))['$ref']);
+        return isset(self::nodeAt($raw, substr($node[OpenApi::REF], 1))[OpenApi::REF]);
     }
 
     /**
@@ -49,7 +50,7 @@ final class RawNode
     {
         $visited = [];
         for ($depth = 0; $depth < 16; $depth++) {
-            $ref = $schema['$ref'] ?? null;
+            $ref = $schema[OpenApi::REF] ?? null;
             if (!is_string($ref) || !str_starts_with($ref, '#/') || isset($visited[$ref])) {
                 break;
             }
@@ -58,7 +59,7 @@ final class RawNode
             if ($target === []) {
                 break;
             }
-            unset($schema['$ref']);
+            unset($schema[OpenApi::REF]);
             $schema = array_replace($target, $schema);
         }
 

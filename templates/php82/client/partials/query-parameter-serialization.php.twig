@@ -23,11 +23,13 @@
                 $value = $value->toArray();
             }
             if ($style === 'deepObject' && !is_array($value)) {
-                throw new \InvalidArgumentException('A deepObject query parameter must be an object or associative array.');
+                $pairs[] = $encodedName . '=' . $this->encodeQueryValue($this->serializeParameterValue($value), $allowReserved);
+
+                continue;
             }
             if ($style === 'form' && $explode && is_array($value) && $objectFields !== null) {
                 foreach ($value as $fieldName => $item) {
-                    if (!in_array((string) $fieldName, $objectFields, true)) {
+                    if ($mapBounds === null && !in_array((string) $fieldName, $objectFields, true)) {
                         throw new \InvalidArgumentException(sprintf(
                             'Unknown field "%s" in exploded object query parameter "%s".',
                             (string) $fieldName,
@@ -53,10 +55,7 @@
                 if ($mapBounds !== null) {
                     $this->validateQueryMap($value, $name, $mapBounds);
                 }
-                foreach ($value as $key => $item) {
-                    $pairs[] = $encodedName . ($mapBounds !== null ? '%5B' : '[') . rawurlencode((string) $key) . ($mapBounds !== null ? '%5D' : ']') . '='
-                        . $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved);
-                }
+                $this->appendDeepObjectQueryPairs($pairs, $encodedName, $value, $allowReserved, $mapBounds !== null);
 
                 continue;
             }

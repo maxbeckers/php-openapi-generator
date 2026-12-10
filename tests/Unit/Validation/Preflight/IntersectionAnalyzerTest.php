@@ -91,7 +91,22 @@ final class IntersectionAnalyzerTest extends TestCase
         self::assertSame('unsatisfiable', $analyzer->objectIntersectionStatus([
             'allOf' => [
                 ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 8]]],
+                ['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string', 'maxLength' => 2]]],
+            ],
+        ], []));
+        self::assertSame('supported', $analyzer->objectIntersectionStatus([
+            'allOf' => [
+                ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 8]]],
                 ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'maxLength' => 2]]],
+            ],
+        ], []));
+        self::assertSame('supported', $analyzer->scalarIntersectionStatus([
+            'allOf' => [
+                ['type' => 'array', 'items' => ['allOf' => [
+                    ['type' => 'string'],
+                    ['type' => 'integer'],
+                ]]],
+                ['type' => 'array', 'items' => ['type' => 'string']],
             ],
         ], []));
         self::assertSame('unsupported', $analyzer->objectIntersectionStatus([

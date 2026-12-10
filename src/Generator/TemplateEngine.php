@@ -108,6 +108,11 @@ class TemplateEngine
 
         $this->twig->addFilter(new TwigFilter('php_export_inline', fn (mixed $value): string => $this->exportPhpInline($value)));
 
+        $this->twig->addFilter(new TwigFilter(
+            'pcre_regex',
+            static fn (string $pattern): string => RegexPattern::toPcre($pattern),
+        ));
+
         $this->twig->addFilter(new TwigFilter('php_fqcn', static function (string $className): string {
             return '\\' . ltrim($className, '\\');
         }));

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Response;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
@@ -63,7 +64,7 @@ final class ResponseCheck implements OperationCheck
         $rules = $context->responseRules;
         $components = $context->spec->components;
         $pointer = RawNode::referencePointer(
-            $scope->raw['responses'][$status] ?? [],
+            $scope->raw[OpenApi::RESPONSES][$status] ?? [],
             Diagnostic::append($scope->pointer . '/responses', $status),
         );
         $typedServer = $context->target->isServer() && $config->typedResponses && $config->generateToArray && $scope->method !== 'head';

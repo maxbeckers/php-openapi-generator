@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\PathItem;
 
 final class StructureNodeRuleRegistry
@@ -22,24 +23,24 @@ final class StructureNodeRuleRegistry
     {
         return [
             'document' => new StructureNodeRule(
-                strings: ['openapi'],
-                objects: ['info' => 'info', 'components' => 'components'],
-                maps: ['paths' => 'path', 'webhooks' => 'path'],
-                lists: ['servers' => 'server', 'tags' => 'tag', 'security' => 'security'],
+                strings: [OpenApi::OPENAPI],
+                objects: [OpenApi::INFO => OpenApi::INFO, OpenApi::COMPONENTS => OpenApi::COMPONENTS],
+                maps: [OpenApi::PATHS => 'path', OpenApi::WEBHOOKS => 'path'],
+                lists: [OpenApi::SERVERS => 'server', OpenApi::TAGS => 'tag', OpenApi::SECURITY => OpenApi::SECURITY],
             ),
-            'info' => new StructureNodeRule(strings: ['title', 'version', 'description']),
-            'server' => new StructureNodeRule(strings: ['url', 'description']),
+            OpenApi::INFO => new StructureNodeRule(strings: [OpenApi::TITLE, 'version', OpenApi::DESCRIPTION]),
+            'server' => new StructureNodeRule(strings: ['url', OpenApi::DESCRIPTION]),
             'tag' => new StructureNodeRule(strings: $openApi32
-                ? ['name', 'description', 'parent', 'kind']
-                : ['name', 'description']),
-            'components' => new StructureNodeRule(
-                strings: ['description', 'summary'],
+                ? [OpenApi::NAME, OpenApi::DESCRIPTION, 'parent', 'kind']
+                : [OpenApi::NAME, OpenApi::DESCRIPTION]),
+            OpenApi::COMPONENTS => new StructureNodeRule(
+                strings: [OpenApi::DESCRIPTION, OpenApi::SUMMARY],
                 maps: [
-                    'schemas' => 'schema',
-                    'parameters' => 'parameter',
-                    'requestBodies' => 'body',
-                    'responses' => 'response',
-                    'securitySchemes' => 'scheme',
+                    OpenApi::SCHEMAS => OpenApi::SCHEMA,
+                    OpenApi::PARAMETERS => 'parameter',
+                    OpenApi::REQUEST_BODIES => 'body',
+                    OpenApi::RESPONSES => 'response',
+                    OpenApi::SECURITY_SCHEMES => 'scheme',
                 ],
             ),
         ];
@@ -55,17 +56,17 @@ final class StructureNodeRuleRegistry
 
         return [
             'path' => new StructureNodeRule(
-                strings: ['description', 'summary'],
+                strings: [OpenApi::DESCRIPTION, OpenApi::SUMMARY],
                 objects: $pathOperations,
-                lists: ['parameters' => 'parameter'],
+                lists: [OpenApi::PARAMETERS => 'parameter'],
             ),
             'operation' => new StructureNodeRule(
-                strings: ['description', 'summary', 'operationId'],
-                booleans: ['deprecated'],
-                objects: ['requestBody' => 'body'],
-                maps: ['responses' => 'response'],
-                lists: ['parameters' => 'parameter', 'security' => 'security'],
-                stringLists: ['tags'],
+                strings: [OpenApi::DESCRIPTION, OpenApi::SUMMARY, OpenApi::OPERATION_ID],
+                booleans: [OpenApi::DEPRECATED],
+                objects: [OpenApi::REQUEST_BODY => 'body'],
+                maps: [OpenApi::RESPONSES => 'response'],
+                lists: [OpenApi::PARAMETERS => 'parameter', OpenApi::SECURITY => OpenApi::SECURITY],
+                stringLists: [OpenApi::TAGS],
             ),
         ];
     }
@@ -75,35 +76,35 @@ final class StructureNodeRuleRegistry
     {
         return [
             'parameter' => new StructureNodeRule(
-                strings: ['name', 'in', 'description', 'style'],
-                booleans: ['required', 'deprecated', 'explode', 'allowReserved'],
-                objects: ['schema' => 'schema'],
+                strings: [OpenApi::NAME, OpenApi::IN, OpenApi::DESCRIPTION, OpenApi::STYLE],
+                booleans: [OpenApi::REQUIRED, OpenApi::DEPRECATED, OpenApi::EXPLODE, OpenApi::ALLOW_RESERVED],
+                objects: [OpenApi::SCHEMA => OpenApi::SCHEMA],
             ),
             'body' => new StructureNodeRule(
-                strings: ['description', 'summary'],
-                booleans: ['required'],
-                maps: ['content' => 'media'],
+                strings: [OpenApi::DESCRIPTION, OpenApi::SUMMARY],
+                booleans: [OpenApi::REQUIRED],
+                maps: [OpenApi::CONTENT => 'media'],
             ),
             'response' => new StructureNodeRule(
-                strings: ['description', 'summary'],
-                maps: ['content' => 'media'],
+                strings: [OpenApi::DESCRIPTION, OpenApi::SUMMARY],
+                maps: [OpenApi::CONTENT => 'media'],
             ),
             'media' => new StructureNodeRule(
-                strings: ['description', 'summary'],
-                objects: ['schema' => 'schema'],
-                maps: ['encoding' => 'encoding'],
+                strings: [OpenApi::DESCRIPTION, OpenApi::SUMMARY],
+                objects: [OpenApi::SCHEMA => OpenApi::SCHEMA],
+                maps: [OpenApi::ENCODING => OpenApi::ENCODING],
             ),
-            'encoding' => new StructureNodeRule(
-                strings: ['contentType', 'style'],
-                booleans: ['explode', 'allowReserved'],
-                maps: ['headers' => 'header'],
+            OpenApi::ENCODING => new StructureNodeRule(
+                strings: ['contentType', OpenApi::STYLE],
+                booleans: [OpenApi::EXPLODE, OpenApi::ALLOW_RESERVED],
+                maps: [OpenApi::HEADERS => 'header'],
             ),
             'header' => new StructureNodeRule(
-                strings: ['description', 'style'],
-                booleans: ['required', 'deprecated', 'explode'],
-                objects: ['schema' => 'schema'],
+                strings: [OpenApi::DESCRIPTION, OpenApi::STYLE],
+                booleans: [OpenApi::REQUIRED, OpenApi::DEPRECATED, OpenApi::EXPLODE],
+                objects: [OpenApi::SCHEMA => OpenApi::SCHEMA],
             ),
-            'scheme' => new StructureNodeRule(strings: ['type', 'description', 'name', 'in', 'scheme', 'bearerFormat']),
+            'scheme' => new StructureNodeRule(strings: [OpenApi::TYPE, OpenApi::DESCRIPTION, OpenApi::NAME, OpenApi::IN, 'scheme', 'bearerFormat']),
         ];
     }
 
@@ -111,23 +112,23 @@ final class StructureNodeRuleRegistry
     private static function schemaRules(): array
     {
         return [
-            'schema' => new StructureNodeRule(
-                strings: ['description', 'format', 'pattern'],
-                booleans: ['nullable', 'deprecated', 'readOnly', 'writeOnly', 'uniqueItems'],
+            OpenApi::SCHEMA => new StructureNodeRule(
+                strings: [OpenApi::DESCRIPTION, OpenApi::FORMAT, OpenApi::PATTERN],
+                booleans: [OpenApi::NULLABLE, OpenApi::DEPRECATED, OpenApi::READ_ONLY, OpenApi::WRITE_ONLY, OpenApi::UNIQUE_ITEMS],
                 objects: [
-                    'items' => 'schema',
-                    'not' => 'schema',
-                    'if' => 'schema',
-                    'then' => 'schema',
-                    'else' => 'schema',
-                    'discriminator' => 'discriminator',
+                    OpenApi::ITEMS => OpenApi::SCHEMA,
+                    OpenApi::NOT => OpenApi::SCHEMA,
+                    OpenApi::IF => OpenApi::SCHEMA,
+                    OpenApi::THEN => OpenApi::SCHEMA,
+                    OpenApi::ELSE => OpenApi::SCHEMA,
+                    OpenApi::DISCRIMINATOR => OpenApi::DISCRIMINATOR,
                 ],
-                maps: ['properties' => 'schema'],
-                lists: ['allOf' => 'schema', 'oneOf' => 'schema', 'anyOf' => 'schema'],
-                stringLists: ['required'],
+                maps: [OpenApi::PROPERTIES => OpenApi::SCHEMA],
+                lists: [OpenApi::ALL_OF => OpenApi::SCHEMA, OpenApi::ONE_OF => OpenApi::SCHEMA, OpenApi::ANY_OF => OpenApi::SCHEMA],
+                stringLists: [OpenApi::REQUIRED],
             ),
-            'discriminator' => new StructureNodeRule(strings: ['propertyName']),
-            'security' => new StructureNodeRule(),
+            OpenApi::DISCRIMINATOR => new StructureNodeRule(strings: ['propertyName']),
+            OpenApi::SECURITY => new StructureNodeRule(),
         ];
     }
 }

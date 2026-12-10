@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Generator\Context;
 
 use MaxBeckers\OpenApiGenerator\Generator\ImportManager;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 
 /**
- * Groups all operations belonging to one tag (or 'default' if untagged).
+ * Groups all operations belonging to one tag (or OpenApi::DEFAULT if untagged).
  */
 class ApiGroupContext
 {

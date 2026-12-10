@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
+use MaxBeckers\OpenApiGenerator\Spec\Response;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
 
@@ -26,7 +29,14 @@ final class ResponseContentCheck
                 $context->reporter->report('representation.response', $pointer, 'Response Content-Type is invalid.', 'Use a valid media type.', true);
                 continue;
             }
+            $rawSchema = $this->rawSchema($pointer, $context);
+            $resolvedSchema = RawNode::resolveLocalSchema($rawSchema, $context->raw);
             $kind = $context->responseRules->kind($type);
+            if ($context->target->isClient() && str_contains($type, '*') && isset($resolvedSchema[OpenApi::TYPE])
+                && $resolvedSchema[OpenApi::TYPE] !== OpenApi::TYPE_STRING
+            ) {
+                $kind = 'json';
+            }
             if ($kind === 'stream') {
                 $this->checkStream($scope, $pointer, $context);
                 continue;
@@ -34,7 +44,6 @@ final class ResponseContentCheck
             if ($kind !== 'json' && $context->target->isServer() && !$this->isSupportedServerRawBody($scope, $type, $rawSuccessType, $context)) {
                 $context->reporter->report('representation.response', $pointer, 'Generated server adapters currently serialize response bodies as JSON.', 'Use a JSON response representation for server generation.', true);
             }
-            $rawSchema = $this->rawSchema($pointer, $context);
             $this->checkTextSchema($kind, $rawSchema, $pointer, $context);
             $schemaKey = json_encode($rawSchema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             if ($firstSchemaKey !== null && $firstSchemaKey !== $schemaKey && !$this->allowsSchemaAlternatives($scope, $context)) {
@@ -108,14 +117,16 @@ final class ResponseContentCheck
     {
         $rawMedia = $context->nodeAt($contentPointer);
 
-        return is_array($rawMedia['schema'] ?? null) ? $rawMedia['schema'] : [];
+        return is_array($rawMedia[OpenApi::SCHEMA] ?? null) ? $rawMedia[OpenApi::SCHEMA] : [];
     }
 
     /** @param array<string, mixed> $rawSchema */
     private function checkTextSchema(string $kind, array $rawSchema, string $pointer, SpecValidationContext $context): void
     {
-        $schemaType = RawNode::resolveLocalSchema($rawSchema, $context->raw)['type'] ?? null;
-        if ($kind !== 'json' && $schemaType !== null && $schemaType !== 'string') {
+        $schemaType = RawNode::resolveLocalSchema($rawSchema, $context->raw)[OpenApi::TYPE] ?? null;
+        if ($kind !== 'json' && $schemaType !== null && $schemaType !== 'string'
+            && !$this->isStructuredMediaSchema($rawSchema, $schemaType)
+        ) {
             $context->reporter->report(
                 'representation.response',
                 $pointer,
@@ -124,6 +135,20 @@ final class ResponseContentCheck
                 true,
             );
         }
+    }
+
+    /** @param array<string, mixed> $rawSchema */
+    private function isStructuredMediaSchema(array $rawSchema, mixed $schemaType): bool
+    {
+        if ($schemaType === OpenApi::TYPE_OBJECT
+            && (($rawSchema[OpenApi::PROPERTIES] ?? []) !== []
+                || (is_string($rawSchema[OpenApi::REF] ?? null)
+                    && SchemaReference::isComponentSchema($rawSchema[OpenApi::REF])))
+        ) {
+            return true;
+        }
+
+        return $schemaType === OpenApi::TYPE_ARRAY && is_array($rawSchema[OpenApi::ITEMS] ?? null);
     }
 
     private function allowsSchemaAlternatives(ResponseScope $scope, SpecValidationContext $context): bool
@@ -154,10 +179,14 @@ final class ResponseContentCheck
         ) {
             return true;
         }
+        if ($scope->isError() && $this->supportsClientStructuredErrorAlternatives($response, $context)) {
+            return true;
+        }
         $singleBodySuccess = $rules->hasSingleBodySuccess($operation, $scope->status);
         if ($singleBodySuccess && $rules->supportsRawSuccessAlternatives($response)) {
             return true;
         }
+
         if ($scope->isSuccess() && $config->generateFromArray && $singleBodySuccess
             && $rules->supportsClientSuccessModelAlternatives($response, $components)
         ) {
@@ -169,5 +198,39 @@ final class ResponseContentCheck
                 || (!$config->typedErrorResponses && $rules->supportsUntypedJsonErrorAlternatives($response))
                 || ($config->typedErrorResponses && $config->generateFromArray
                     && $rules->supportsTypedJsonErrorAlternatives($response, $components)));
+    }
+
+    private function supportsClientStructuredErrorAlternatives(Response $response, SpecValidationContext $context): bool
+    {
+        if (count($response->content) !== 2) {
+            return false;
+        }
+        $hasJson = false;
+        $hasStructuredRaw = false;
+        foreach ($response->content as $type => $media) {
+            if (str_contains($type, '*')) {
+                return false;
+            }
+            $kind = $context->responseRules->kind($type);
+            if ($kind === 'json') {
+                if ($media->schema !== null) {
+                    return false;
+                }
+                $hasJson = true;
+                continue;
+            }
+            if (!in_array($kind, ['text', 'binary'], true) || $media->schema?->ref === null
+                || !SchemaReference::isComponentSchema($media->schema->ref)
+            ) {
+                return false;
+            }
+            $schema = $context->spec->components->schemas[SchemaReference::componentName($media->schema->ref)] ?? null;
+            if ($schema === null || ($schema->type !== OpenApi::TYPE_OBJECT && $schema->properties === [])) {
+                return false;
+            }
+            $hasStructuredRaw = true;
+        }
+
+        return $hasJson && $hasStructuredRaw;
     }
 }

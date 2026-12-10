@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Loader\RequiredPropertyUnion;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 
@@ -36,8 +37,8 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
     private function unionKeyword(mixed $schema, SpecValidationContext $context): ?string
     {
         if (!is_array($schema)
-            || isset($schema['discriminator'])
-            || (($schema['type'] ?? null) !== 'object' && empty($schema['properties']))
+            || isset($schema[OpenApi::DISCRIMINATOR])
+            || (($schema[OpenApi::TYPE] ?? null) !== OpenApi::TYPE_OBJECT && empty($schema[OpenApi::PROPERTIES]))
         ) {
             return null;
         }
@@ -49,7 +50,7 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
             return null;
         }
 
-        return !empty($schema['oneOf']) ? 'oneOf' : (!empty($schema['anyOf']) ? 'anyOf' : null);
+        return !empty($schema[OpenApi::ONE_OF]) ? OpenApi::ONE_OF : (!empty($schema[OpenApi::ANY_OF]) ? OpenApi::ANY_OF : null);
     }
 
     /**
@@ -61,7 +62,7 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
         if (is_array($branch) && $this->isSupportedInlineBranch($branch, $schema, $schemas)) {
             return;
         }
-        if (!is_array($branch) || !isset($branch['$ref']) || !is_string($branch['$ref'])) {
+        if (!is_array($branch) || !isset($branch[OpenApi::REF]) || !is_string($branch[OpenApi::REF])) {
             $context->reporter->report(
                 'feature.composition-branch',
                 $pointer,
@@ -72,10 +73,10 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
 
             return;
         }
-        $parts = explode('/', $branch['$ref']);
+        $parts = explode('/', $branch[OpenApi::REF]);
         $branchName = str_replace(['~1', '~0'], ['/', '~'], (string) end($parts));
         $branchSchema = $schemas[$branchName] ?? null;
-        if (!is_array($branchSchema) || !$this->isObjectSchema($branchSchema) || !empty($branchSchema['allOf'])) {
+        if (!is_array($branchSchema) || !$this->isObjectSchema($branchSchema) || !empty($branchSchema[OpenApi::ALL_OF])) {
             $context->reporter->report(
                 'feature.composition-branch',
                 $pointer,
@@ -93,28 +94,28 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
      */
     private function isSupportedInlineBranch(array $branch, array $schema, array $schemas): bool
     {
-        if (array_key_exists('$ref', $branch) || !empty($schema['allOf'])) {
+        if (array_key_exists(OpenApi::REF, $branch) || !empty($schema[OpenApi::ALL_OF])) {
             return false;
         }
         if ($this->isInlineComposedObjectBranch($branch, $schemas)) {
             return true;
         }
 
-        return empty($branch['allOf'])
+        return empty($branch[OpenApi::ALL_OF])
             && ($this->isObjectSchema($branch)
                 || $this->isRequiredPropertiesBranch($branch)
-                || (empty($schema['properties']) && empty($schema['required']) && $this->isScalarBranch($branch)));
+                || (empty($schema[OpenApi::PROPERTIES]) && empty($schema[OpenApi::REQUIRED]) && $this->isScalarBranch($branch)));
     }
 
     /** @param array<string, mixed> $branch */
     private function isRequiredPropertiesBranch(array $branch): bool
     {
-        return !array_key_exists('type', $branch)
-            && !array_key_exists('properties', $branch)
-            && is_array($branch['required'] ?? null)
-            && $branch['required'] !== []
-            && empty($branch['oneOf'])
-            && empty($branch['anyOf']);
+        return !array_key_exists(OpenApi::TYPE, $branch)
+            && !array_key_exists(OpenApi::PROPERTIES, $branch)
+            && is_array($branch[OpenApi::REQUIRED] ?? null)
+            && $branch[OpenApi::REQUIRED] !== []
+            && empty($branch[OpenApi::ONE_OF])
+            && empty($branch[OpenApi::ANY_OF]);
     }
 
     /**
@@ -123,15 +124,15 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
      */
     private function isInlineComposedObjectBranch(array $branch, array $schemas): bool
     {
-        if (isset($branch['$ref'])
-            || !is_array($branch['allOf'] ?? null)
-            || $branch['allOf'] === []
-            || !empty($branch['oneOf'])
-            || !empty($branch['anyOf'])
+        if (isset($branch[OpenApi::REF])
+            || !is_array($branch[OpenApi::ALL_OF] ?? null)
+            || $branch[OpenApi::ALL_OF] === []
+            || !empty($branch[OpenApi::ONE_OF])
+            || !empty($branch[OpenApi::ANY_OF])
         ) {
             return false;
         }
-        foreach ($branch['allOf'] as $member) {
+        foreach ($branch[OpenApi::ALL_OF] as $member) {
             if (!is_array($member) || $this->isComposed($member) || !$this->isSupportedComposedMember($member, $schemas)) {
                 return false;
             }
@@ -146,10 +147,10 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
      */
     private function isSupportedComposedMember(array $member, array $schemas): bool
     {
-        if (!isset($member['$ref'])) {
+        if (!isset($member[OpenApi::REF])) {
             return $this->isObjectSchema($member);
         }
-        $ref = $member['$ref'];
+        $ref = $member[OpenApi::REF];
         if (!is_string($ref) || !SchemaReference::isComponentSchema($ref)) {
             return false;
         }
@@ -161,21 +162,21 @@ final class UndiscriminatedUnionHydrationCheck implements SpecCheck
     /** @param array<string, mixed> $schema */
     private function isScalarBranch(array $schema): bool
     {
-        return in_array($schema['type'] ?? null, self::SCALAR_TYPES, true)
-            && empty($schema['properties'])
+        return in_array($schema[OpenApi::TYPE] ?? null, self::SCALAR_TYPES, true)
+            && empty($schema[OpenApi::PROPERTIES])
             && !$this->isComposed($schema)
-            && !isset($schema['$ref']);
+            && !isset($schema[OpenApi::REF]);
     }
 
     /** @param array<string, mixed> $schema */
     private function isObjectSchema(array $schema): bool
     {
-        return ($schema['type'] ?? null) === 'object' || !empty($schema['properties']);
+        return ($schema[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT || !empty($schema[OpenApi::PROPERTIES]);
     }
 
     /** @param array<string, mixed> $schema */
     private function isComposed(array $schema): bool
     {
-        return !empty($schema['allOf']) || !empty($schema['oneOf']) || !empty($schema['anyOf']);
+        return !empty($schema[OpenApi::ALL_OF]) || !empty($schema[OpenApi::ONE_OF]) || !empty($schema[OpenApi::ANY_OF]);
     }
 }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator\Context;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
+
 /**
  * All information about a single schema needed by templates and plugins.
  */
@@ -22,9 +24,9 @@ final readonly class SchemaContext
             static fn (PropertyContext $property): string => $property->identity->phpName,
             $this->structure->constructorProperties,
         );
-        $name = 'additionalProperties';
+        $name = OpenApi::ADDITIONAL_PROPERTIES;
         for ($suffix = 2; in_array($name, $names, true); ++$suffix) {
-            $name = 'additionalProperties' . $suffix;
+            $name = OpenApi::ADDITIONAL_PROPERTIES . $suffix;
         }
 
         return $name;

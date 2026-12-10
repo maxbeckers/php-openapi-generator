@@ -42,8 +42,8 @@
 {% if itemSchema.type == 'string' %}
 {% set itemPatterns = itemSchema.patterns is not empty ? itemSchema.patterns : (itemSchema.pattern is not null ? [itemSchema.pattern] : []) %}
 {% for pattern in itemPatterns %}
-{{ indent }}    if (preg_match({{ ('~' ~ (pattern|replace({'~': '\\~'})) ~ '~u')|php_export }}, $item) !== 1) {
-{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must match pattern {{ pattern|replace({"'": "\\'"}) }}.';
+{{ indent }}    if (preg_match({{ ('~' ~ (pattern|pcre_regex|replace({'~': '\\~'})) ~ '~u')|php_export }}, $item) !== 1) {
+{{ indent }}        $errors[] = {{ (prop.identity.phpName ~ '.')|php_export }} . $index . {{ (' must match pattern ' ~ pattern ~ '.')|php_export }};
 {{ indent }}    }
 {% endfor %}
 {% if itemSchema.format == 'email' %}

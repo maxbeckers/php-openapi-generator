@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
 /**
@@ -23,16 +24,16 @@ final readonly class DistinctJsonValueRules
      */
     public function supportsDistinctJsonObjectSchema(array $schema, array $raw, bool $allowValidatedUnions): bool
     {
-        $additionalProperties = $schema['additionalProperties'] ?? null;
+        $additionalProperties = $schema[OpenApi::ADDITIONAL_PROPERTIES] ?? null;
 
-        if (($schema['type'] ?? null) !== 'object'
-            || !is_array($schema['properties'] ?? null)
-            || isset($schema['allOf']) || isset($schema['anyOf']) || isset($schema['oneOf'])
-            || ($schema['nullable'] ?? false) !== false
+        if (($schema[OpenApi::TYPE] ?? null) !== OpenApi::TYPE_OBJECT
+            || !is_array($schema[OpenApi::PROPERTIES] ?? null)
+            || isset($schema[OpenApi::ALL_OF]) || isset($schema[OpenApi::ANY_OF]) || isset($schema[OpenApi::ONE_OF])
+            || ($schema[OpenApi::NULLABLE] ?? false) !== false
             || is_array($additionalProperties)
             || array_diff(array_keys($schema), [
-                'type', 'properties', 'required', 'additionalProperties', 'nullable',
-                'title', 'description', 'example', 'examples', 'deprecated',
+                OpenApi::TYPE, OpenApi::PROPERTIES, OpenApi::REQUIRED, OpenApi::ADDITIONAL_PROPERTIES, OpenApi::NULLABLE,
+                OpenApi::TITLE, OpenApi::DESCRIPTION, OpenApi::EXAMPLE, OpenApi::EXAMPLES, OpenApi::DEPRECATED,
             ]) !== []
         ) {
             return false;
@@ -48,10 +49,10 @@ final readonly class DistinctJsonValueRules
      */
     private function supportsDistinctJsonValueSchema(array $schema, array $raw, array $visited, bool $allowValidatedUnions): bool
     {
-        if (!isset($schema['$ref'])) {
+        if (!isset($schema[OpenApi::REF])) {
             return $this->supportsResolvedDistinctJsonValue($schema, $raw, $visited, $allowValidatedUnions);
         }
-        $reference = $schema['$ref'];
+        $reference = $schema[OpenApi::REF];
         if (!is_string($reference) || !SchemaReference::isComponentSchema($reference)) {
             return false;
         }
@@ -65,7 +66,7 @@ final readonly class DistinctJsonValueRules
         $visited[$reference] = true;
 
         return $this->supportsResolvedDistinctJsonValue(
-            array_replace($target, array_diff_key($schema, ['$ref' => true])),
+            array_replace($target, array_diff_key($schema, [OpenApi::REF => true])),
             $raw,
             $visited,
             $allowValidatedUnions,
@@ -83,13 +84,13 @@ final readonly class DistinctJsonValueRules
             return true;
         }
         if ($allowValidatedUnions && $this->isSingleOneOfWrapper($schema)) {
-            return $this->supportsEnumReferenceBranch($schema['oneOf'][0], $raw, $visited);
+            return $this->supportsEnumReferenceBranch($schema[OpenApi::ONE_OF][0], $raw, $visited);
         }
         if ($allowValidatedUnions && $this->isRequiredPropertyChoice($schema)) {
-            unset($schema['anyOf'], $schema['not']);
+            unset($schema[OpenApi::ANY_OF], $schema[OpenApi::NOT]);
         }
-        if (isset($schema['oneOf']) || isset($schema['anyOf']) || isset($schema['allOf']) || isset($schema['not'])
-            || ($schema['format'] ?? null) === 'binary'
+        if (isset($schema[OpenApi::ONE_OF]) || isset($schema[OpenApi::ANY_OF]) || isset($schema[OpenApi::ALL_OF]) || isset($schema[OpenApi::NOT])
+            || ($schema[OpenApi::FORMAT] ?? null) === 'binary'
         ) {
             return false;
         }
@@ -98,7 +99,7 @@ final readonly class DistinctJsonValueRules
             return true;
         }
         if ($type === 'array') {
-            return is_array($schema['items'] ?? null) && $this->supportsDistinctJsonValueSchema($schema['items'], $raw, $visited, $allowValidatedUnions);
+            return is_array($schema[OpenApi::ITEMS] ?? null) && $this->supportsDistinctJsonValueSchema($schema[OpenApi::ITEMS], $raw, $visited, $allowValidatedUnions);
         }
 
         return $type === 'object' && $this->supportsDistinctJsonObjectProperties($schema, $raw, $visited, $allowValidatedUnions);
@@ -107,10 +108,10 @@ final readonly class DistinctJsonValueRules
     /** @param array<string, mixed> $schema */
     private function isSingleOneOfWrapper(array $schema): bool
     {
-        return is_array($schema['oneOf'] ?? null)
-            && array_is_list($schema['oneOf']) && count($schema['oneOf']) === 1
-            && array_diff(array_keys($schema), ['oneOf', 'title', 'description', 'example', 'examples', 'deprecated']) === []
-            && is_array($schema['oneOf'][0]);
+        return is_array($schema[OpenApi::ONE_OF] ?? null)
+            && array_is_list($schema[OpenApi::ONE_OF]) && count($schema[OpenApi::ONE_OF]) === 1
+            && array_diff(array_keys($schema), [OpenApi::ONE_OF, OpenApi::TITLE, OpenApi::DESCRIPTION, OpenApi::EXAMPLE, OpenApi::EXAMPLES, OpenApi::DEPRECATED]) === []
+            && is_array($schema[OpenApi::ONE_OF][0]);
     }
 
     /**
@@ -120,15 +121,15 @@ final readonly class DistinctJsonValueRules
      */
     private function supportsEnumReferenceBranch(array $branch, array $raw, array $visited): bool
     {
-        $reference = $branch['$ref'] ?? null;
+        $reference = $branch[OpenApi::REF] ?? null;
         if (!is_string($reference) || !SchemaReference::isComponentSchema($reference)
-            || array_diff(array_keys($branch), ['$ref', 'title', 'description']) !== []
+            || array_diff(array_keys($branch), [OpenApi::REF, OpenApi::TITLE, OpenApi::DESCRIPTION]) !== []
         ) {
             return false;
         }
         $target = RawNode::nodeAt($raw, substr($reference, 1));
 
-        return ($target['type'] ?? null) === 'string' && is_array($target['enum'] ?? null)
+        return ($target[OpenApi::TYPE] ?? null) === 'string' && is_array($target[OpenApi::ENUM] ?? null)
             && $this->supportsDistinctJsonValueSchema($branch, $raw, $visited, true);
     }
 
@@ -139,7 +140,7 @@ final readonly class DistinctJsonValueRules
      */
     private function distinctJsonType(array $schema, bool $allowValidatedUnions): mixed
     {
-        $type = $schema['type'] ?? null;
+        $type = $schema[OpenApi::TYPE] ?? null;
         if ($allowValidatedUnions && is_array($type) && array_is_list($type)
             && array_filter($type, static fn (mixed $value): bool => !is_string($value)) === []
             && count($type) === 2 && count(array_unique($type, SORT_REGULAR)) === 2
@@ -154,8 +155,8 @@ final readonly class DistinctJsonValueRules
     /** @param array<string, mixed> $schema */
     private function hasScalarEnum(array $schema): bool
     {
-        return isset($schema['enum']) && is_array($schema['enum'])
-            && array_filter($schema['enum'], static fn (mixed $value): bool => !is_scalar($value) && $value !== null) === [];
+        return isset($schema[OpenApi::ENUM]) && is_array($schema[OpenApi::ENUM])
+            && array_filter($schema[OpenApi::ENUM], static fn (mixed $value): bool => !is_scalar($value) && $value !== null) === [];
     }
 
     /**
@@ -165,10 +166,10 @@ final readonly class DistinctJsonValueRules
      */
     private function supportsDistinctJsonObjectProperties(array $schema, array $raw, array $visited, bool $allowValidatedUnions): bool
     {
-        if (!is_array($schema['properties'] ?? null) || is_array($schema['additionalProperties'] ?? null)) {
+        if (!is_array($schema[OpenApi::PROPERTIES] ?? null) || is_array($schema[OpenApi::ADDITIONAL_PROPERTIES] ?? null)) {
             return false;
         }
-        foreach ($schema['properties'] as $property) {
+        foreach ($schema[OpenApi::PROPERTIES] as $property) {
             if (!is_array($property) || !$this->supportsDistinctJsonValueSchema($property, $raw, $visited, $allowValidatedUnions)) {
                 return false;
             }
@@ -184,16 +185,16 @@ final readonly class DistinctJsonValueRules
      */
     private function supportsNullableDistinctJsonUnion(array $schema, array $raw, array $visited): bool
     {
-        $branches = $schema['anyOf'] ?? null;
+        $branches = $schema[OpenApi::ANY_OF] ?? null;
         if (!is_array($branches) || !array_is_list($branches) || count($branches) < 2
-            || array_diff(array_keys($schema), ['anyOf', 'title', 'description', 'default', 'example', 'examples', 'deprecated', 'x-oaiTypeLabel']) !== []
+            || array_diff(array_keys($schema), [OpenApi::ANY_OF, OpenApi::TITLE, OpenApi::DESCRIPTION, OpenApi::DEFAULT, OpenApi::EXAMPLE, OpenApi::EXAMPLES, OpenApi::DEPRECATED, 'x-oaiTypeLabel']) !== []
         ) {
             return false;
         }
         $nonNull = [];
         $nullCount = 0;
         foreach ($branches as $branch) {
-            if ($branch === ['type' => 'null']) {
+            if ($branch === [OpenApi::TYPE => 'null']) {
                 ++$nullCount;
             } elseif (is_array($branch)) {
                 $nonNull[] = $branch;
@@ -208,40 +209,40 @@ final readonly class DistinctJsonValueRules
             return $this->supportsDistinctJsonValueSchema($nonNull[0], $raw, $visited, true);
         }
 
-        return $this->multipartSchemas->isRedundantMultipartScalarUnion(['anyOf' => $nonNull]);
+        return $this->multipartSchemas->isRedundantMultipartScalarUnion([OpenApi::ANY_OF => $nonNull]);
     }
 
     /** @param array<string, mixed> $schema */
     private function isRequiredPropertyChoice(array $schema): bool
     {
-        if (($schema['type'] ?? null) !== 'object'
-            || !is_array($schema['properties'] ?? null)
-            || !is_array($schema['anyOf'] ?? null)
-            || !array_is_list($schema['anyOf'])
-            || count($schema['anyOf']) !== 2
+        if (($schema[OpenApi::TYPE] ?? null) !== OpenApi::TYPE_OBJECT
+            || !is_array($schema[OpenApi::PROPERTIES] ?? null)
+            || !is_array($schema[OpenApi::ANY_OF] ?? null)
+            || !array_is_list($schema[OpenApi::ANY_OF])
+            || count($schema[OpenApi::ANY_OF]) !== 2
         ) {
             return false;
         }
         $names = [];
-        foreach ($schema['anyOf'] as $branch) {
-            if (!is_array($branch) || array_keys($branch) !== ['required']
-                || !is_array($branch['required']) || count($branch['required']) !== 1
-                || !is_string($branch['required'][0] ?? null)
-                || !array_key_exists($branch['required'][0], $schema['properties'])
+        foreach ($schema[OpenApi::ANY_OF] as $branch) {
+            if (!is_array($branch) || array_keys($branch) !== [OpenApi::REQUIRED]
+                || !is_array($branch[OpenApi::REQUIRED]) || count($branch[OpenApi::REQUIRED]) !== 1
+                || !is_string($branch[OpenApi::REQUIRED][0] ?? null)
+                || !array_key_exists($branch[OpenApi::REQUIRED][0], $schema[OpenApi::PROPERTIES])
             ) {
                 return false;
             }
-            $names[] = $branch['required'][0];
+            $names[] = $branch[OpenApi::REQUIRED][0];
         }
-        $not = $schema['not'] ?? null;
-        if (!is_array($not) || array_keys($not) !== ['required']
-            || !is_array($not['required']) || !array_is_list($not['required'])
-            || array_filter($not['required'], static fn (mixed $name): bool => !is_string($name)) !== []
-            || count($not['required']) !== 2 || count(array_unique($names)) !== 2
+        $not = $schema[OpenApi::NOT] ?? null;
+        if (!is_array($not) || array_keys($not) !== [OpenApi::REQUIRED]
+            || !is_array($not[OpenApi::REQUIRED]) || !array_is_list($not[OpenApi::REQUIRED])
+            || array_filter($not[OpenApi::REQUIRED], static fn (mixed $name): bool => !is_string($name)) !== []
+            || count($not[OpenApi::REQUIRED]) !== 2 || count(array_unique($names)) !== 2
         ) {
             return false;
         }
 
-        return array_diff($names, $not['required']) === [] && array_diff($not['required'], $names) === [];
+        return array_diff($names, $not[OpenApi::REQUIRED]) === [] && array_diff($not[OpenApi::REQUIRED], $names) === [];
     }
 }

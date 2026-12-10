@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 
 use MaxBeckers\OpenApiGenerator\Loader\OpenScalarObject;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\MediaTypeSyntax;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\SpecValidationContext;
@@ -28,6 +29,9 @@ final readonly class MultipartFieldInspector
     /** @param array<string, mixed> $bodySchema */
     public function inspect(MultipartField $field, array $bodySchema, RepresentationFindings $findings): void
     {
+        if ($this->supportsDeepObjectField($field)) {
+            return;
+        }
         if ($this->isAssumedJsonObject($field)) {
             return;
         }
@@ -48,6 +52,53 @@ final readonly class MultipartFieldInspector
             return;
         }
         $this->inspectScalar($field, $findings);
+    }
+
+    private function supportsDeepObjectField(MultipartField $field): bool
+    {
+        if (!is_array($field->encoding) || ($field->encoding[OpenApi::STYLE] ?? null) !== 'deepObject'
+            || ($field->encoding[OpenApi::EXPLODE] ?? true) !== true
+        ) {
+            return false;
+        }
+
+        return $this->isDeepObjectValue($field->resolved);
+    }
+
+    /** @param array<string, mixed> $schema */
+    private function isDeepObjectValue(array $schema): bool
+    {
+        $type = $schema[OpenApi::TYPE] ?? null;
+        if ($type === 'array') {
+            return is_array($schema[OpenApi::ITEMS] ?? null)
+                && $this->isDeepObjectValue(RawNode::resolveLocalSchema($schema[OpenApi::ITEMS], $this->context->raw));
+        }
+        if ($type === 'object' || isset($schema[OpenApi::PROPERTIES])) {
+            if (($schema[OpenApi::ADDITIONAL_PROPERTIES] ?? false) === true) {
+                return false;
+            }
+            foreach ($schema[OpenApi::PROPERTIES] ?? [] as $property) {
+                if (!is_array($property) || !$this->isDeepObjectValue(RawNode::resolveLocalSchema($property, $this->context->raw))) {
+                    return false;
+                }
+            }
+            $additionalProperties = $schema[OpenApi::ADDITIONAL_PROPERTIES] ?? false;
+
+            return !is_array($additionalProperties)
+                || $this->isDeepObjectValue(RawNode::resolveLocalSchema($additionalProperties, $this->context->raw));
+        }
+
+        if (isset($schema[OpenApi::ANY_OF])) {
+            foreach ($schema[OpenApi::ANY_OF] as $branch) {
+                if (!is_array($branch) || !$this->isDeepObjectValue(RawNode::resolveLocalSchema($branch, $this->context->raw))) {
+                    return false;
+                }
+            }
+
+            return $schema[OpenApi::ANY_OF] !== [];
+        }
+
+        return in_array($type, self::SCALAR_TYPES, true);
     }
 
     /** Bracketed objects and nullable string/object unions that the configuration opts into as JSON parts. */
@@ -82,7 +133,7 @@ final readonly class MultipartFieldInspector
         $target = $this->context->target;
         $multipartJson = $this->context->multipartJson;
         $enumIsSafe = (!$field->isReference() && !$candidate->fromReferencedEnum)
-            || !isset($candidate->schema['enum'])
+            || !isset($candidate->schema[OpenApi::ENUM])
             || $target->rejectsUnknownEnums();
         $constraintsAreValidated = !$multipartJson->hasMultipartJsonScalarConstraints($candidate->schema)
             || $target->validatesRequests();
@@ -98,10 +149,10 @@ final readonly class MultipartFieldInspector
 
     private function isNullableOrJsonScalarPart(MultipartField $field): bool
     {
-        $types = $field->resolved['type'] ?? [];
+        $types = $field->resolved[OpenApi::TYPE] ?? [];
         $types = is_array($types) ? $types : [$types];
 
-        return ($field->resolved['nullable'] ?? false) === true
+        return ($field->resolved[OpenApi::NULLABLE] ?? false) === true
             || in_array('null', $types, true)
             || ($field->isJsonPart() && in_array($field->resolvedType(), self::NON_OBJECT_TYPES, true));
     }
@@ -163,7 +214,7 @@ final readonly class MultipartFieldInspector
     {
         $type = $field->resolvedType();
         if ($type === 'array') {
-            $type = RawNode::resolveLocalSchema($field->resolved['items'] ?? [], $this->context->raw)['type'] ?? null;
+            $type = RawNode::resolveLocalSchema($field->resolved[OpenApi::ITEMS] ?? [], $this->context->raw)[OpenApi::TYPE] ?? null;
         }
         if (!in_array($type, self::SCALAR_TYPES, true)) {
             $findings->markUnsupported();

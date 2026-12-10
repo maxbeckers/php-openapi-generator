@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
-use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Generator\Context\FormField;
 use MaxBeckers\OpenApiGenerator\Generator\Context\MultipartField;
 use MaxBeckers\OpenApiGenerator\Generator\Context\OperationContext;
@@ -17,6 +17,7 @@ use MaxBeckers\OpenApiGenerator\Generator\Context\RequestBodyContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ResponseContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\SecurityRequirements;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
@@ -120,8 +121,8 @@ readonly class OperationContextFactory
             : $requestSchema;
         $requestShapeTypes = $requestShapeSchema->types ?? [];
         $requestBodyRequiresJsonObject = $requestShapeSchema !== null
-            && $requestShapeSchema->hasType('object')
-            && array_diff($requestShapeTypes, ['object', 'null']) === [];
+            && $requestShapeSchema->hasType(OpenApi::TYPE_OBJECT)
+            && array_diff($requestShapeTypes, [OpenApi::TYPE_OBJECT, 'null']) === [];
         $requestMediaTypeParameterName = 'requestMediaType';
         $parameterNames = array_map(
             static fn (ParameterContext $parameter): string => $parameter->identity->name,

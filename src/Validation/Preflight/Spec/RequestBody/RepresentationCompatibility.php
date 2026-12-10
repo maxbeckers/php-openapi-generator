@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\MediaTypeSyntax;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\SpecValidationContext;
@@ -16,11 +17,11 @@ final readonly class RepresentationCompatibility
     private const PAIR = 2;
     private const SDP = 'application/sdp';
     private const PLAIN_OBJECT_KEYWORDS = [
-        'type', 'properties', 'required', 'additionalProperties',
-        'title', 'description', 'example', 'examples', 'deprecated',
+        OpenApi::TYPE, OpenApi::PROPERTIES, OpenApi::REQUIRED, OpenApi::ADDITIONAL_PROPERTIES,
+        OpenApi::TITLE, OpenApi::DESCRIPTION, OpenApi::EXAMPLE, OpenApi::EXAMPLES, OpenApi::DEPRECATED,
     ];
-    private const PLAIN_STRING_KEYWORDS = ['type', 'title', 'description', 'example', 'examples', 'deprecated'];
-    private const COMPOSITION_KEYWORDS = ['enum', 'oneOf', 'anyOf', 'allOf'];
+    private const PLAIN_STRING_KEYWORDS = [OpenApi::TYPE, OpenApi::TITLE, OpenApi::DESCRIPTION, OpenApi::EXAMPLE, OpenApi::EXAMPLES, OpenApi::DEPRECATED];
+    private const COMPOSITION_KEYWORDS = [OpenApi::ENUM, OpenApi::ONE_OF, OpenApi::ANY_OF, OpenApi::ALL_OF];
 
     public function __construct(private SpecValidationContext $context)
     {
@@ -29,11 +30,14 @@ final readonly class RepresentationCompatibility
     /** @param list<RequestRepresentation> $representations */
     public function isCompatible(array $representations, bool $bodyRequired): bool
     {
-        $byType = array_column($representations, null, 'type');
+        $byType = array_column($representations, null, OpenApi::TYPE);
         $isPair = count($representations) === self::PAIR;
         $json = $byType[MediaTypeSyntax::JSON] ?? null;
         $multipart = $byType[MediaTypeSyntax::MULTIPART] ?? null;
         $sdp = $byType[self::SDP] ?? null;
+        if ($isPair && $json !== null && $this->shareRawSchemaWithJson($representations, $json)) {
+            return $this->allSupported($representations);
+        }
         if ($isPair && $multipart !== null
             && (($sdp !== null && $bodyRequired && $this->isRawMultipartPair($multipart, $sdp))
                 || ($json !== null && $this->isDistinctJsonMultipartPair($json, $multipart)))
@@ -42,6 +46,21 @@ final readonly class RepresentationCompatibility
         }
 
         return $this->shareOneSchema($representations, $isPair && $json !== null && $multipart !== null);
+    }
+
+    /** @param list<RequestRepresentation> $representations */
+    private function shareRawSchemaWithJson(array $representations, RequestRepresentation $json): bool
+    {
+        foreach ($representations as $representation) {
+            if ($representation !== $json && ($representation->encoding() !== 'raw'
+                || !in_array($representation->type, ['text/plain', 'application/octet-stream'], true)
+                || $representation->schema !== $json->schema || $representation->hasMediaEncoding())
+            ) {
+                return false;
+            }
+        }
+
+        return count($representations) === self::PAIR;
     }
 
     /** @param list<RequestRepresentation> $representations */
@@ -81,9 +100,9 @@ final readonly class RepresentationCompatibility
     {
         return RawNode::isBareComponentReference($first->schema)
             && $first->resolvedType() === 'object'
-            && ($first->resolvedSchema['nullable'] ?? false) !== true
+            && ($first->resolvedSchema[OpenApi::NULLABLE] ?? false) !== true
             && !RawNode::targetsReference($first->schema, $this->context->raw)
-            && !isset($first->resolvedSchema['enum'])
+            && !isset($first->resolvedSchema[OpenApi::ENUM])
             && $this->context->config->generateFromArray;
     }
 
@@ -92,10 +111,10 @@ final readonly class RepresentationCompatibility
         return !$multipart->unsupported && !$sdp->unsupported
             && RawNode::isBareComponentReference($multipart->schema)
             && $multipart->resolvedType() === 'object'
-            && ($multipart->resolvedSchema['nullable'] ?? false) !== true
-            && !isset($multipart->resolvedSchema['enum'])
+            && ($multipart->resolvedSchema[OpenApi::NULLABLE] ?? false) !== true
+            && !isset($multipart->resolvedSchema[OpenApi::ENUM])
             && !RawNode::targetsReference($multipart->schema, $this->context->raw)
-            && ($sdp->schema['type'] ?? null) === 'string'
+            && ($sdp->schema[OpenApi::TYPE] ?? null) === 'string'
             && array_diff(array_keys($sdp->schema), self::PLAIN_STRING_KEYWORDS) === []
             && !$sdp->hasMediaEncoding()
             && $this->context->target->mapsModels();
@@ -153,7 +172,7 @@ final readonly class RepresentationCompatibility
         }
 
         return $representation->resolvedType() === 'object'
-            && ($schema['nullable'] ?? false) === false
+            && ($schema[OpenApi::NULLABLE] ?? false) === false
             && array_diff(array_keys($schema), self::PLAIN_OBJECT_KEYWORDS) === [];
     }
 
@@ -161,8 +180,8 @@ final readonly class RepresentationCompatibility
     {
         $raw = $this->context->raw;
         foreach ($this->context->multipartSchemas->multipartObjectProperties($multipart->schema, $raw) ?? [] as $property) {
-            if (is_array($property) && (($property['readOnly'] ?? false) !== false
-                || (RawNode::resolveLocalSchema($property, $raw)['readOnly'] ?? false) !== false)
+            if (is_array($property) && (($property[OpenApi::READ_ONLY] ?? false) !== false
+                || (RawNode::resolveLocalSchema($property, $raw)[OpenApi::READ_ONLY] ?? false) !== false)
             ) {
                 return true;
             }

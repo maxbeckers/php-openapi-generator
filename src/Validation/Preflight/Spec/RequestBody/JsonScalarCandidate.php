@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 use MaxBeckers\OpenApiGenerator\Loader\NullableBooleanUnion;
 use MaxBeckers\OpenApiGenerator\Loader\NullableBoundedIntegerUnion;
 use MaxBeckers\OpenApiGenerator\Loader\NullableStringEnumUnion;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
 
@@ -15,11 +16,11 @@ use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
  */
 final readonly class JsonScalarCandidate
 {
-    private const NULL_SCHEMA = ['type' => 'null'];
+    private const NULL_SCHEMA = [OpenApi::TYPE => 'null'];
     private const UNION_BRANCH_COUNT = 2;
-    private const UNION_KEYWORDS = ['anyOf', 'title', 'description', 'default', 'example', 'examples', 'deprecated'];
-    private const REFERENCE_KEYWORDS = ['$ref', 'title', 'description'];
-    private const DOCUMENTED_REFERENCE_KEYWORDS = ['$ref', 'description', 'title'];
+    private const UNION_KEYWORDS = [OpenApi::ANY_OF, OpenApi::TITLE, OpenApi::DESCRIPTION, OpenApi::DEFAULT, OpenApi::EXAMPLE, OpenApi::EXAMPLES, OpenApi::DEPRECATED];
+    private const REFERENCE_KEYWORDS = [OpenApi::REF, OpenApi::TITLE, OpenApi::DESCRIPTION];
+    private const DOCUMENTED_REFERENCE_KEYWORDS = [OpenApi::REF, OpenApi::DESCRIPTION, OpenApi::TITLE];
 
     /** @param array<string, mixed> $schema */
     private function __construct(public array $schema, public bool $fromReferencedEnum)
@@ -49,7 +50,7 @@ final readonly class JsonScalarCandidate
      */
     private static function inlineSchema(array $property, array $raw): array
     {
-        return isset($property['$ref']) && array_diff(array_keys($property), self::DOCUMENTED_REFERENCE_KEYWORDS) === []
+        return isset($property[OpenApi::REF]) && array_diff(array_keys($property), self::DOCUMENTED_REFERENCE_KEYWORDS) === []
             ? RawNode::resolveLocalSchema($property, $raw)
             : $property;
     }
@@ -65,17 +66,17 @@ final readonly class JsonScalarCandidate
         if (!self::isTwoBranchUnion($property)) {
             return null;
         }
-        foreach ($property['anyOf'] as $branch) {
+        foreach ($property[OpenApi::ANY_OF] as $branch) {
             if (!self::isPlainReference($branch)) {
                 continue;
             }
-            $other = $property['anyOf'][0] === $branch ? $property['anyOf'][1] : $property['anyOf'][0];
-            $target = SchemaReference::isComponentSchema($branch['$ref'])
-                ? RawNode::nodeAt($raw, substr($branch['$ref'], 1))
+            $other = $property[OpenApi::ANY_OF][0] === $branch ? $property[OpenApi::ANY_OF][1] : $property[OpenApi::ANY_OF][0];
+            $target = SchemaReference::isComponentSchema($branch[OpenApi::REF])
+                ? RawNode::nodeAt($raw, substr($branch[OpenApi::REF], 1))
                 : [];
             if ($other === self::NULL_SCHEMA && self::isNonNullStringEnum($target)) {
-                $target['type'] = ['string', 'null'];
-                $target['enum'][] = null;
+                $target[OpenApi::TYPE] = ['string', 'null'];
+                $target[OpenApi::ENUM][] = null;
 
                 return new self($target, true);
             }
@@ -87,26 +88,26 @@ final readonly class JsonScalarCandidate
     /** @param array<string, mixed> $property */
     private static function isTwoBranchUnion(array $property): bool
     {
-        return is_array($property['anyOf'] ?? null)
-            && array_is_list($property['anyOf'])
-            && count($property['anyOf']) === self::UNION_BRANCH_COUNT
+        return is_array($property[OpenApi::ANY_OF] ?? null)
+            && array_is_list($property[OpenApi::ANY_OF])
+            && count($property[OpenApi::ANY_OF]) === self::UNION_BRANCH_COUNT
             && array_diff(array_keys($property), self::UNION_KEYWORDS) === [];
     }
 
     private static function isPlainReference(mixed $branch): bool
     {
         return is_array($branch)
-            && is_string($branch['$ref'] ?? null)
+            && is_string($branch[OpenApi::REF] ?? null)
             && array_diff(array_keys($branch), self::REFERENCE_KEYWORDS) === [];
     }
 
     /** @param array<string, mixed> $schema */
     private static function isNonNullStringEnum(array $schema): bool
     {
-        return ($schema['type'] ?? null) === 'string'
-            && is_array($schema['enum'] ?? null)
-            && !isset($schema['$ref'])
-            && !in_array(null, $schema['enum'], true);
+        return ($schema[OpenApi::TYPE] ?? null) === 'string'
+            && is_array($schema[OpenApi::ENUM] ?? null)
+            && !isset($schema[OpenApi::REF])
+            && !in_array(null, $schema[OpenApi::ENUM], true);
     }
 
     /**

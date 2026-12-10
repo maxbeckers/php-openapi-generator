@@ -47,7 +47,7 @@
 {% if isStringType %}
 {% set patterns = prop.constraints.schema.patterns is not empty ? prop.constraints.schema.patterns : (prop.constraints.schema.pattern is not null ? [prop.constraints.schema.pattern] : []) %}
 {% for pattern in patterns %}
-{% set rules = rules|merge(['regex:~' ~ (pattern|replace({'~': '\\~'})) ~ '~']) %}
+{% set rules = rules|merge(['regex:~' ~ (pattern|pcre_regex|replace({'~': '\\~'})) ~ '~']) %}
 {% endfor %}
 {% endif %}
 {% if isNumericType and prop.constraints.schema.multipleOf is not null %}

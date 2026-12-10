@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
 use Closure;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiTools\Document\ReferenceContext;
 
 final readonly class SchemaImportCollector
@@ -46,7 +47,7 @@ final readonly class SchemaImportCollector
         $componentSources = [];
         $schemaTargets = [];
         $bundledSchemaAliases = [];
-        $components = $rootDocument['components'] ?? [];
+        $components = $rootDocument[OpenApi::COMPONENTS] ?? [];
         if (is_array($components)) {
             $this->registerRootComponentSources(
                 $components,
@@ -72,7 +73,7 @@ final readonly class SchemaImportCollector
             $targets,
             $visited,
         );
-        $reserved = array_map('strval', array_keys($rootDocument['components']['schemas'] ?? []));
+        $reserved = array_map('strval', array_keys($rootDocument[OpenApi::COMPONENTS][OpenApi::SCHEMAS] ?? []));
         $allocator = new SchemaImportNameAllocator($rootDirectory, $bundledNames);
         $schemaTargets = array_replace(
             $schemaTargets,
@@ -112,13 +113,13 @@ final readonly class SchemaImportCollector
             }
 
             foreach ($items as $name => $item) {
-                if (!is_array($item) || count($item) !== 1 || !isset($item['$ref']) || !is_string($item['$ref'])) {
+                if (!is_array($item) || count($item) !== 1 || !isset($item[OpenApi::REF]) || !is_string($item[OpenApi::REF])) {
                     continue;
                 }
 
-                $location = ['components', (string) $category, (string) $name];
+                $location = [OpenApi::COMPONENTS, (string) $category, (string) $name];
                 try {
-                    [$filePart, $fragment] = ($this->splitReference)($item['$ref'], $rootPath, $location);
+                    [$filePart, $fragment] = ($this->splitReference)($item[OpenApi::REF], $rootPath, $location);
                     $targetPath = $filePart !== ''
                         ? ($this->canonicalPath)(rawurldecode($filePart), $rootDirectory)
                         : $rootPath;
@@ -130,7 +131,7 @@ final readonly class SchemaImportCollector
                 }
                 $targetComponent = JsonPointer::componentFromFragment($fragment);
 
-                if ($category === 'schemas' && $targetComponent === null
+                if ($category === OpenApi::SCHEMAS && $targetComponent === null
                     && (isset($bundledNames[$targetPath]) || ($isBundle && $targetPath === $rootPath && $fragment !== ''))
                 ) {
                     $targetId = $targetPath . '#' . $fragment;
@@ -139,13 +140,13 @@ final readonly class SchemaImportCollector
                 }
 
                 if ($filePart === '' || $targetComponent === null || $targetComponent[0] !== (string) $category
-                    || ($category !== 'schemas' && $targetComponent[1] !== (string) $name)
+                    || ($category !== OpenApi::SCHEMAS && $targetComponent[1] !== (string) $name)
                 ) {
                     continue;
                 }
 
                 $componentSources[(string) $category . '/' . (string) $name] = $targetPath . '#' . $fragment;
-                if ($category === 'schemas') {
+                if ($category === OpenApi::SCHEMAS) {
                     $targetId = $targetPath . '#' . $fragment;
                     $existing = $schemaTargets[$targetId] ?? (string) $name;
                     $schemaTargets[$targetId] = strcmp($existing, (string) $name) <= 0 ? $existing : (string) $name;
@@ -172,17 +173,24 @@ final readonly class SchemaImportCollector
             return;
         }
         $context = ($this->referenceContext)($location);
-        if (!ReferenceContext::isContainer($context) && isset($node['$ref']) && is_string($node['$ref'])) {
+        if (!ReferenceContext::isContainer($context) && isset($node[OpenApi::REF]) && is_string($node[OpenApi::REF])) {
             try {
-                [$filePart, $fragment] = ($this->splitReference)($node['$ref'], $documentPath, $location);
+                [$filePart, $fragment] = ($this->splitReference)($node[OpenApi::REF], $documentPath, $location);
                 $path = $filePart === ''
                     ? $documentPath
                     : ($this->canonicalPath)(rawurldecode($filePart), dirname($documentPath));
-                $target = JsonPointer::evaluate(($this->loadDocument)($path), $fragment, $path, $node['$ref']);
+                $target = JsonPointer::evaluate(($this->loadDocument)($path), $fragment, $path, $node[OpenApi::REF]);
                 $targetId = $path . '#' . $fragment;
                 $component = JsonPointer::componentFromFragment($fragment);
-                if ($path !== $rootPath && $component !== null && $component[0] === 'schemas') {
+                if ($path !== $rootPath && $component !== null && $component[0] === OpenApi::SCHEMAS) {
                     $targets[$targetId] = [$path, $component[1]];
+                } elseif ($context === OpenApi::SCHEMA && $fragment !== '') {
+                    $tokens = explode('/', substr($fragment, 1));
+                    $name = str_replace(['~1', '~0'], ['/', '~'], rawurldecode((string) end($tokens)));
+                    if ($name === '' || ctype_digit($name)) {
+                        $name = 'Schema' . ($name !== '' ? $name : pathinfo($path, PATHINFO_FILENAME));
+                    }
+                    $targets[$targetId] = [$path, $name];
                 }
                 if (!isset($visited[$targetId]) && ($path !== $rootPath || $component === null)) {
                     $visited[$targetId] = true;
@@ -202,12 +210,12 @@ final readonly class SchemaImportCollector
                 }
             }
         }
-        if ($context === 'schema' && isset($node['discriminator']['mapping']) && is_array($node['discriminator']['mapping'])) {
-            foreach ($node['discriminator']['mapping'] as $reference) {
+        if ($context === OpenApi::SCHEMA && isset($node[OpenApi::DISCRIMINATOR]['mapping']) && is_array($node[OpenApi::DISCRIMINATOR]['mapping'])) {
+            foreach ($node[OpenApi::DISCRIMINATOR]['mapping'] as $reference) {
                 if (is_string($reference)) {
                     $reference = ($this->discriminatorReference)($reference, $documentPath);
                     $this->collectSchemaImports(
-                        ['$ref' => $reference],
+                        [OpenApi::REF => $reference],
                         $documentPath,
                         $location,
                         $rootPath,

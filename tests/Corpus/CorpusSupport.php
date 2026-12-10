@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Corpus;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Loader\DocumentParser;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
@@ -18,7 +19,26 @@ use Throwable;
 final class CorpusSupport
 {
     public const APIS_GURU_DEFAULT_SMOKE_SPECS = 2;
-    public const APIS_GURU_MAX_SMOKE_SPECS = 10;
+    public const APIS_GURU_MAX_SMOKE_SPECS = 20;
+
+    private const DIGITALOCEAN_SOURCE_REVISION = 'f2177fe246fe1d39c7548bab2ab0a2c1ec31284c';
+    private const DIGITALOCEAN_SOURCE_FILES = [
+        'models/domain_record_types.yml' => 'specification/resources/domains/models/domain_record_types.yml',
+        'models/droplet_actions.yml' => 'specification/resources/droplets/models/droplet_actions.yml',
+        'models/floating_ip_actions.yml' => 'specification/resources/floating_ips/models/floating_ip_actions.yml',
+        'models/image_action.yml' => 'specification/resources/images/models/image_action.yml',
+        'models/reserved_ip_actions.yml' => 'specification/resources/reserved_ips/models/reserved_ip_actions.yml',
+        'models/volume_action_post_attach.yml' => 'specification/resources/volumes/models/volume_action_post_attach.yml',
+        'models/volume_action_post_detach.yml' => 'specification/resources/volumes/models/volume_action_post_detach.yml',
+        'models/volume_action_post_resize.yml' => 'specification/resources/volumes/models/volume_action_post_resize.yml',
+    ];
+
+    private const DIGITALOCEAN_DISCRIMINATOR_REFERENCES = [
+        '#/floating_ip_action_assign' => 'specification/resources/floating_ips/models/floating_ip_actions.yml#/floating_ip_action_assign',
+        '#/floating_ip_action_unassign' => 'specification/resources/floating_ips/models/floating_ip_actions.yml#/floating_ip_action_unassign',
+        '#/reserved_ip_action_assign' => 'specification/resources/reserved_ips/models/reserved_ip_actions.yml#/reserved_ip_action_assign',
+        '#/reserved_ip_action_unassign' => 'specification/resources/reserved_ips/models/reserved_ip_actions.yml#/reserved_ip_action_unassign',
+    ];
 
     /** @var list<array{id: string, focus: string}> */
     private const APIS_GURU_SMOKE_IDS = [
@@ -32,6 +52,16 @@ final class CorpusSupport
         ['id' => 'visualcrossing.com:weather', 'focus' => 'weather queries, authentication, and nested models'],
         ['id' => 'slack.com', 'focus' => 'messaging operations and form/query parameters'],
         ['id' => 'twilio.com:twilio_accounts_v1', 'focus' => 'account resources and parameterized paths'],
+        ['id' => 'stripe.com', 'focus' => 'parameter serialization and request representations'],
+        ['id' => 'httpbin.org', 'focus' => 'cookie parameter serialization'],
+        ['id' => 'quotes.rest', 'focus' => 'XML response representations'],
+        ['id' => 'stackexchange.com', 'focus' => 'wildcard response media type selection'],
+        ['id' => 'docker.com:engine', 'focus' => 'request and response representations and object-valued enums'],
+        ['id' => 'docker.com:hub', 'focus' => 'unresolved schema references'],
+        ['id' => 'digitalocean.com', 'focus' => 'external schema files and discriminator mappings'],
+        ['id' => 'notion.com', 'focus' => 'empty header parameter names'],
+        ['id' => 'sendgrid.com', 'focus' => 'contradictory property types in composed schemas'],
+        ['id' => 'spotify.com', 'focus' => 'OpenAPI 3.0 schema keywords beside $ref'],
     ];
 
     /**
@@ -55,12 +85,15 @@ final class CorpusSupport
         foreach ($values as $value) {
             if ($value === '' || !ctype_digit($value)) {
                 throw new RuntimeException(
-                    'Use a count from 1 to 10 or comma-separated zero-based indexes (for example 0,3,5).',
+                    'Use a count from 1 to ' . self::APIS_GURU_MAX_SMOKE_SPECS
+                    . ' or comma-separated zero-based indexes (for example 0,3,5).',
                 );
             }
             $index = (int) $value;
             if ($index >= self::APIS_GURU_MAX_SMOKE_SPECS) {
-                throw new RuntimeException('APIs.guru smoke indexes range from 0 to 9.');
+                throw new RuntimeException(
+                    'APIs.guru smoke indexes range from 0 to ' . (self::APIS_GURU_MAX_SMOKE_SPECS - 1) . '.',
+                );
             }
             if (in_array($index, $indexes, true)) {
                 throw new RuntimeException('APIs.guru smoke indexes must be unique.');
@@ -123,9 +156,14 @@ final class CorpusSupport
     public static function fetch(string $url, string $file, int $maxBytes): void
     {
         $parts = parse_url($url);
+        $isPinnedDigitalOceanSource = ($parts['host'] ?? null) === 'raw.githubusercontent.com'
+            && str_starts_with(
+                (string) ($parts['path'] ?? ''),
+                '/digitalocean/openapi/' . self::DIGITALOCEAN_SOURCE_REVISION . '/',
+            );
         if (
             ($parts['scheme'] ?? null) !== 'https'
-            || !in_array($parts['host'] ?? null, ['api.github.com', 'api.apis.guru'], true)
+            || (!in_array($parts['host'] ?? null, ['api.github.com', 'api.apis.guru'], true) && !$isPinnedDigitalOceanSource)
             || $maxBytes < 1
         ) {
             throw new RuntimeException('Refusing unsafe or unbounded input URL: ' . $url);
@@ -153,6 +191,228 @@ final class CorpusSupport
                 throw new RuntimeException('Unable to remove incomplete fetch: ' . $temporary, 0, $exception);
             }
             throw $exception;
+        }
+    }
+
+    /**
+     * @return array{directory: string, file: string}
+     */
+    public static function stageDigitalOceanInput(string $input): array
+    {
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-digitalocean-' . bin2hex(random_bytes(6));
+        if (!mkdir($directory)) {
+            throw new RuntimeException('Unable to create the DigitalOcean staging directory.');
+        }
+
+        try {
+            $document = json_decode(self::readFile($input), true, 512, JSON_THROW_ON_ERROR);
+            if (!is_array($document)) {
+                throw new RuntimeException('The DigitalOcean OpenAPI document must be a JSON object.');
+            }
+            self::rewriteDigitalOceanReferences($document);
+            $stagedFile = $directory . DIRECTORY_SEPARATOR . 'openapi.json';
+            $encoded = json_encode($document, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (file_put_contents($stagedFile, $encoded) === false) {
+                throw new RuntimeException('Unable to write the staged DigitalOcean OpenAPI document.');
+            }
+
+            $visited = [];
+            self::stageReferencedDocuments($document, 'openapi.json', $directory, $visited);
+
+            return ['directory' => $directory, 'file' => $stagedFile];
+        } catch (Throwable $exception) {
+            self::removeDigitalOceanStagingDirectory($directory);
+            throw $exception;
+        }
+    }
+
+    public static function removeDigitalOceanStagingDirectory(string $directory): void
+    {
+        $temporaryDirectory = realpath(sys_get_temp_dir());
+        $parentDirectory = realpath(dirname($directory));
+        if ($temporaryDirectory === false || $parentDirectory !== $temporaryDirectory
+            || !str_starts_with(basename($directory), 'corpus-digitalocean-')
+        ) {
+            throw new RuntimeException('Refusing to remove an unexpected DigitalOcean staging path.');
+        }
+        if (!is_dir($directory) || is_link($directory)) {
+            return;
+        }
+
+        foreach (new FilesystemIterator($directory, FilesystemIterator::SKIP_DOTS) as $entry) {
+            $path = $entry->getPathname();
+            if ($entry->isDir() && !$entry->isLink()) {
+                self::removeStagedDirectoryContents($path);
+                if (!rmdir($path)) {
+                    throw new RuntimeException('Unable to remove staged directory: ' . $path);
+                }
+            } elseif (!unlink($path)) {
+                throw new RuntimeException('Unable to remove staged file: ' . $path);
+            }
+        }
+        if (!rmdir($directory)) {
+            throw new RuntimeException('Unable to remove the DigitalOcean staging directory.');
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     */
+    private static function rewriteDigitalOceanReferences(array &$document): void
+    {
+        foreach ($document as $key => &$value) {
+            if ($key === '$ref' && is_string($value)) {
+                $value = self::rewriteDigitalOceanReference($value);
+            } elseif ($key === 'mapping' && is_array($value)) {
+                foreach ($value as &$reference) {
+                    if (is_string($reference)) {
+                        $reference = self::rewriteDigitalOceanReference($reference);
+                    }
+                }
+                unset($reference);
+            } elseif (is_array($value)) {
+                self::rewriteDigitalOceanReferences($value);
+            }
+        }
+        unset($value);
+    }
+
+    private static function rewriteDigitalOceanReference(string $reference): string
+    {
+        if (isset(self::DIGITALOCEAN_DISCRIMINATOR_REFERENCES[$reference])) {
+            return self::DIGITALOCEAN_DISCRIMINATOR_REFERENCES[$reference];
+        }
+
+        $fragmentPosition = strpos($reference, '#');
+        $file = $fragmentPosition === false ? $reference : substr($reference, 0, $fragmentPosition);
+        $replacement = self::DIGITALOCEAN_SOURCE_FILES[$file] ?? null;
+        if ($replacement === null) {
+            return $reference;
+        }
+
+        return $replacement . ($fragmentPosition === false ? '' : substr($reference, $fragmentPosition));
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     * @param array<string, true> $visited
+     */
+    private static function stageReferencedDocuments(
+        array $document,
+        string $sourcePath,
+        string $directory,
+        array &$visited,
+    ): void {
+        foreach (self::documentReferences($document) as $reference) {
+            $file = explode('#', $reference, 2)[0];
+            if ($file === '' || preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:/', $file) === 1) {
+                continue;
+            }
+            $repositoryPath = self::resolveRepositoryPath($sourcePath, $file);
+            if (isset($visited[$repositoryPath])) {
+                continue;
+            }
+            if (count($visited) >= 100) {
+                throw new RuntimeException('DigitalOcean specification references too many sibling documents.');
+            }
+            $visited[$repositoryPath] = true;
+            $contents = self::fetchDigitalOceanDocument($repositoryPath);
+            $stagedPath = $directory . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $repositoryPath);
+            self::makeDirectory(dirname($stagedPath));
+            if (file_put_contents($stagedPath, $contents) === false) {
+                throw new RuntimeException('Unable to write staged DigitalOcean document: ' . $repositoryPath);
+            }
+            $parsed = (new DocumentParser())->parse($stagedPath);
+            self::stageReferencedDocuments($parsed, $repositoryPath, $directory, $visited);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     *
+     * @return list<string>
+     */
+    private static function documentReferences(array $document): array
+    {
+        $references = [];
+        $walk = static function (array $node) use (&$walk, &$references): void {
+            foreach ($node as $key => $value) {
+                if ($key === '$ref' && is_string($value)) {
+                    $references[] = $value;
+                } elseif ($key === 'mapping' && is_array($value)) {
+                    foreach ($value as $reference) {
+                        if (is_string($reference)) {
+                            $references[] = $reference;
+                        }
+                    }
+                } elseif (is_array($value)) {
+                    $walk($value);
+                }
+            }
+        };
+        $walk($document);
+
+        return array_values(array_unique($references));
+    }
+
+    private static function resolveRepositoryPath(string $sourcePath, string $reference): string
+    {
+        if (str_contains($reference, '\\') || str_contains($reference, "\0") || str_starts_with($reference, '/')) {
+            throw new RuntimeException('Unsupported DigitalOcean reference path: ' . $reference);
+        }
+        $segments = dirname($sourcePath) === '.' ? [] : explode('/', dirname($sourcePath));
+        foreach (explode('/', rawurldecode($reference)) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                if ($segments === []) {
+                    throw new RuntimeException('DigitalOcean reference escapes the pinned repository: ' . $reference);
+                }
+                array_pop($segments);
+                continue;
+            }
+            if (preg_match('/^[A-Za-z0-9._-]+$/D', $segment) !== 1) {
+                throw new RuntimeException('Unsupported DigitalOcean reference path: ' . $reference);
+            }
+            $segments[] = $segment;
+        }
+
+        return implode('/', $segments);
+    }
+
+    private static function fetchDigitalOceanDocument(string $repositoryPath): string
+    {
+        $urlPath = implode('/', array_map('rawurlencode', explode('/', $repositoryPath)));
+        $url = 'https://raw.githubusercontent.com/digitalocean/openapi/' . self::DIGITALOCEAN_SOURCE_REVISION . '/' . $urlPath;
+        $temporaryFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-digitalocean-content-' . bin2hex(random_bytes(6)) . '.yml';
+        try {
+            self::fetch($url, $temporaryFile, 5 * 1024 * 1024);
+            $contents = self::readFile($temporaryFile);
+            if ($contents === '') {
+                throw new RuntimeException('Unable to decode DigitalOcean source file: ' . $repositoryPath);
+            }
+
+            return $contents;
+        } finally {
+            if (is_file($temporaryFile) && !unlink($temporaryFile)) {
+                throw new RuntimeException('Unable to remove temporary GitHub response: ' . $temporaryFile);
+            }
+        }
+    }
+
+    private static function removeStagedDirectoryContents(string $directory): void
+    {
+        foreach (new FilesystemIterator($directory, FilesystemIterator::SKIP_DOTS) as $entry) {
+            $path = $entry->getPathname();
+            if ($entry->isDir() && !$entry->isLink()) {
+                self::removeStagedDirectoryContents($path);
+                if (!rmdir($path)) {
+                    throw new RuntimeException('Unable to remove staged directory: ' . $path);
+                }
+            } elseif (!unlink($path)) {
+                throw new RuntimeException('Unable to remove staged file: ' . $path);
+            }
         }
     }
 

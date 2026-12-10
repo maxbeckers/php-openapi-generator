@@ -139,6 +139,61 @@ class LocalReferenceResolverTest extends TestCase
         self::assertCount(2, $resolved['components']['schemas']);
     }
 
+    public function testImportsExternalNonComponentSchemasAndPreservesCircularDiscriminatorReferences(): void
+    {
+        $directory = $this->createDirectory();
+        $this->write($directory . '/models.json', json_encode([
+            'BaseAction' => [
+                'type' => 'object',
+                'discriminator' => ['propertyName' => 'action', 'mapping' => ['create' => '#/CreateAction']],
+            ],
+            'CreateAction' => [
+                'allOf' => [['$ref' => '#/BaseAction']],
+            ],
+        ], JSON_THROW_ON_ERROR));
+        $this->write($directory . '/openapi.yaml', $this->baseSpec(
+            "components:\n  schemas:\n    Holder:\n      type: object\n      properties:\n        action:\n          \$ref: './models.json#/BaseAction'\n",
+        ));
+
+        $resolved = (new LocalReferenceResolver())->resolve($directory . '/openapi.yaml');
+        $schemas = $resolved['components']['schemas'];
+        $baseReference = $schemas['Holder']['properties']['action']['$ref'];
+        $baseName = substr($baseReference, strlen('#/components/schemas/'));
+        $base = $schemas[rawurldecode($baseName)];
+        $childReference = $base['discriminator']['mapping']['create'];
+        $childName = substr($childReference, strlen('#/components/schemas/'));
+
+        self::assertArrayHasKey(rawurldecode($childName), $schemas);
+        self::assertSame($baseReference, $schemas[rawurldecode($childName)]['allOf'][0]['$ref']);
+    }
+
+    public function testResolvesLocalReferencesToPathParameters(): void
+    {
+        $directory = $this->createDirectory();
+        $this->write(
+            $directory . '/openapi.yaml',
+            "openapi: 3.0.0\ninfo:\n  title: Test\n  version: 1.0.0\npaths:\n"
+            . "  /users/{userId}:\n"
+            . "    get:\n"
+            . "      parameters:\n"
+            . "        - name: userId\n"
+            . "          in: path\n"
+            . "          required: true\n"
+            . "          schema:\n"
+            . "            type: string\n"
+            . "    delete:\n"
+            . "      parameters:\n"
+            . "        - \$ref: '#/paths/~1users~1%7BuserId%7D/get/parameters/0'\n",
+        );
+
+        $resolved = (new LocalReferenceResolver())->resolve($directory . '/openapi.yaml');
+
+        self::assertSame(
+            $resolved['paths']['/users/{userId}']['get']['parameters'][0],
+            $resolved['paths']['/users/{userId}']['delete']['parameters'][0],
+        );
+    }
+
     public function testCrossFileHashFallbackUsesRootRelativeIdentity(): void
     {
         foreach ([false, true] as $reverse) {
@@ -259,13 +314,13 @@ class LocalReferenceResolverTest extends TestCase
         }
     }
 
-    public function testReferenceSiblingsAreRejectedExplicitly(): void
+    public function testOpenApi30ReferenceSiblingsAreIgnored(): void
     {
         $root = $this->createSpec("components:\n  schemas:\n    Invalid:\n      \$ref: '#/components/schemas/Base'\n      description: ignored otherwise\n    Base:\n      type: string\n");
 
-        $this->expectException(ReferenceResolutionException::class);
-        $this->expectExceptionMessage('Unsupported $ref siblings');
-        (new OpenApiLoader())->loadFile($root);
+        $spec = (new OpenApiLoader())->loadFile($root);
+
+        self::assertSame('#/components/schemas/Base', $spec->components->schemas['Invalid']->ref);
     }
 
     public function testSchemaReferenceAnnotationsAndRecursiveReferencesArePreservedIn31(): void

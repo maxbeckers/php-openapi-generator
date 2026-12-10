@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
+
 /**
  * Classifies how a Schema should be generated.
  */
@@ -13,7 +15,7 @@ enum SchemaKind: string
     case Object = 'object';
 
     /** A backed PHP enum */
-    case Enum = 'enum';
+    case Enum = OpenApi::ENUM;
 
     /**
      * A marker interface generated for oneOf/anyOf with discriminator,

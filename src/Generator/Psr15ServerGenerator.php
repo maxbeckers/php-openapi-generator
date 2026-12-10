@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ApiGroupContext;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 
 readonly class Psr15ServerGenerator
 {
@@ -38,7 +39,7 @@ readonly class Psr15ServerGenerator
                 $routes[] = [
                     'path' => $operation->identity->path,
                     'template' => $template ?? $operation->identity->path,
-                    'pattern' => '~^' . $pattern . '$~D',
+                    OpenApi::PATTERN => '~^' . $pattern . '$~D',
                     'names' => $names,
                     'method' => strtoupper($operation->identity->httpMethod),
                     'group' => $groupIndex,
@@ -51,7 +52,7 @@ readonly class Psr15ServerGenerator
         $routeData = array_map(static fn (array $route): array => [
             'path' => $route['path'],
             'template' => $route['template'],
-            'pattern' => $route['pattern'],
+            OpenApi::PATTERN => $route[OpenApi::PATTERN],
             'names' => $route['names'],
             'method' => $route['method'],
             'id' => $route['group'] . '_' . $route['operation'],

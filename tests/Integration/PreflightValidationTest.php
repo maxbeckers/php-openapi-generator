@@ -96,6 +96,22 @@ final class PreflightValidationTest extends TestCase
         self::assertFalse($diagnostics->hasErrors());
     }
 
+    public function testOpenApi30ReferenceSiblingsFollowReferenceReplacementSemantics(): void
+    {
+        $spec = $this->spec();
+        $spec['components']['schemas']['BaseName'] = ['type' => 'string', 'minLength' => 3];
+        $spec['components']['schemas']['Pet']['properties']['name'] = [
+            '$ref' => '#/components/schemas/BaseName',
+            'minLength' => 1,
+        ];
+        $this->writeSpec($spec);
+
+        $diagnostics = $this->service->validate($this->config, $this->directory);
+
+        self::assertFalse($diagnostics->hasErrors());
+        self::assertNotContains('feature.ref-sibling', array_column($diagnostics->all(), 'code'));
+    }
+
     public function testOpenApi31ObjectTypeRefSiblingDoesNotRelaxNonObjectReference(): void
     {
         $spec = $this->spec();

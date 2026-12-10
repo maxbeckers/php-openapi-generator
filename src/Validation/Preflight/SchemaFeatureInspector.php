@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticReporter;
@@ -19,15 +20,15 @@ final class SchemaFeatureInspector
     private const UNSATISFIABLE = 'unsatisfiable';
     private const COMBINED_CONSTRAINTS_HINT = 'Use a supported named schema with the combined constraints.';
     private const INTERSECTION_KEYWORDS = [
-        'enum', 'const', 'format', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
-        'minLength', 'maxLength', 'pattern', 'minItems', 'maxItems', 'uniqueItems', 'oneOf', 'anyOf',
+        OpenApi::ENUM, OpenApi::CONST, OpenApi::FORMAT, OpenApi::MINIMUM, OpenApi::MAXIMUM, OpenApi::EXCLUSIVE_MINIMUM, OpenApi::EXCLUSIVE_MAXIMUM, OpenApi::MULTIPLE_OF,
+        OpenApi::MIN_LENGTH, OpenApi::MAX_LENGTH, OpenApi::PATTERN, OpenApi::MIN_ITEMS, OpenApi::MAX_ITEMS, OpenApi::UNIQUE_ITEMS, OpenApi::ONE_OF, OpenApi::ANY_OF,
     ];
-    private const ADVANCED_VALIDATION_KEYWORDS = ['not', 'if', 'then', 'else', 'oneOf', 'anyOf'];
+    private const ADVANCED_VALIDATION_KEYWORDS = [OpenApi::NOT, OpenApi::IF, OpenApi::THEN, OpenApi::ELSE, OpenApi::ONE_OF, OpenApi::ANY_OF];
     private const UNSUPPORTED_KEYWORDS = ['patternProperties', 'unevaluatedProperties', 'prefixItems', 'contains', 'dependentSchemas', 'dependentRequired'];
     private const DATE_FORMATS = ['date', 'date-time', 'date-time-only'];
-    private const SCHEMA_FIELDS = ['schema', 'items', 'additionalProperties', 'not', 'if', 'then', 'else'];
-    private const SCHEMA_LIST_FIELDS = ['properties', 'allOf', 'oneOf', 'anyOf'];
-    private const DOCUMENT_LIST_FIELDS = ['content', 'responses', 'parameters'];
+    private const SCHEMA_FIELDS = [OpenApi::SCHEMA, OpenApi::ITEMS, OpenApi::ADDITIONAL_PROPERTIES, OpenApi::NOT, OpenApi::IF, OpenApi::THEN, OpenApi::ELSE];
+    private const SCHEMA_LIST_FIELDS = [OpenApi::PROPERTIES, OpenApi::ALL_OF, OpenApi::ONE_OF, OpenApi::ANY_OF];
+    private const DOCUMENT_LIST_FIELDS = [OpenApi::CONTENT, OpenApi::RESPONSES, OpenApi::PARAMETERS];
 
     private readonly IntersectionAnalyzer $intersections;
     private readonly ParameterSchemaRules $parameterSchemas;
@@ -43,26 +44,34 @@ final class SchemaFeatureInspector
     }
 
     /** @param array<string, mixed> $node */
-    public function checkFeatures(array $node, string $pointer, DiagnosticReporter $reporter, bool $isSchema = true): void
-    {
+    public function checkFeatures(
+        array $node,
+        string $pointer,
+        DiagnosticReporter $reporter,
+        bool $isSchema = true,
+        bool $allowUnsatisfiable = false,
+    ): void {
         if ($isSchema) {
+            if ($this->supportsOpenApi30Nullable && isset($node[OpenApi::REF])) {
+                $node = [OpenApi::REF => $node[OpenApi::REF]];
+            }
             $node = $this->distributeCompositionIntersection($node);
-            $this->checkSchema($node, $pointer, $reporter);
+            $this->checkSchema($node, $pointer, $reporter, $allowUnsatisfiable);
         }
         $this->walkChildren($node, $pointer, $reporter, $isSchema);
     }
 
     /** @param array<string, mixed> $node */
-    private function checkSchema(array $node, string $pointer, DiagnosticReporter $reporter): void
+    private function checkSchema(array $node, string $pointer, DiagnosticReporter $reporter, bool $allowUnsatisfiable): void
     {
-        $supportedIntersection = $this->checkIntersection($node, $pointer, $reporter);
+        $supportedIntersection = $this->checkIntersection($node, $pointer, $reporter, $allowUnsatisfiable);
         $this->checkReferenceSiblings($node, $pointer, $reporter);
         if (!$supportedIntersection) {
             $this->checkAllOfMembers($node, $pointer, $reporter);
         }
         $this->checkUnsupportedKeywords($node, $pointer, $reporter);
-        if (is_array($node['type'] ?? null)) {
-            $this->checkTypeUnion($node, array_values(array_unique(array_diff($node['type'], ['null']))), $pointer, $reporter);
+        if (is_array($node[OpenApi::TYPE] ?? null)) {
+            $this->checkTypeUnion($node, array_values(array_unique(array_diff($node[OpenApi::TYPE], ['null']))), $pointer, $reporter);
         }
     }
 
@@ -71,7 +80,7 @@ final class SchemaFeatureInspector
      *
      * @param array<string, mixed> $node
      */
-    private function checkIntersection(array $node, string $pointer, DiagnosticReporter $reporter): bool
+    private function checkIntersection(array $node, string $pointer, DiagnosticReporter $reporter, bool $allowUnsatisfiable): bool
     {
         $scalarStatus = $this->intersections->hasConflictingIntersectionTypes($node, $this->componentSchemas)
             ? self::UNSATISFIABLE
@@ -80,16 +89,25 @@ final class SchemaFeatureInspector
             ? $this->intersections->objectIntersectionStatus($node, $this->componentSchemas)
             : self::UNSUPPORTED;
         if ($scalarStatus === self::UNSATISFIABLE || $objectStatus === self::UNSATISFIABLE) {
-            $reporter->report(
-                'schema.intersection-unsatisfiable',
-                $pointer,
-                'The schema intersection has no possible values.',
-                'Make the intersected types, bounds, and enum values compatible.',
-                true,
-            );
+            if (!$allowUnsatisfiable) {
+                $reporter->report(
+                    'schema.intersection-unsatisfiable',
+                    $pointer,
+                    'The schema intersection has no possible values.',
+                    'Make the intersected types, bounds, and enum values compatible.',
+                    true,
+                );
+            }
+
+            return $allowUnsatisfiable;
         }
-        if ($scalarStatus !== self::UNSATISFIABLE && $objectStatus === self::UNSUPPORTED
-            && (isset($node['allOf']) || $this->hasReferenceAssertions($node))
+        $advancedIntersectionValidated = $this->advancedValidationEnabled
+            && ($this->containsAdvancedComposition($node)
+                || (str_contains($pointer, '/responses/')
+                    && $objectStatus === self::UNSUPPORTED
+                    && $this->containsObjectArraySchema($node)));
+        if ($objectStatus === self::UNSUPPORTED && !$advancedIntersectionValidated
+            && (isset($node[OpenApi::ALL_OF]) || $this->hasReferenceAssertions($node))
             && $this->intersections->containsObjectComposition($node, $this->componentSchemas)
         ) {
             $reporter->report(
@@ -101,7 +119,48 @@ final class SchemaFeatureInspector
             );
         }
 
-        return $scalarStatus === self::SUPPORTED || $objectStatus === self::SUPPORTED;
+        return $scalarStatus === self::SUPPORTED || $objectStatus === self::SUPPORTED || $advancedIntersectionValidated;
+    }
+
+    /** @param array<string, mixed> $node */
+    private function containsAdvancedComposition(array $node): bool
+    {
+        if (isset($node[OpenApi::ONE_OF]) || isset($node[OpenApi::ANY_OF])) {
+            return true;
+        }
+        foreach ($node[OpenApi::ALL_OF] ?? [] as $member) {
+            if (is_array($member)
+                && (isset($member[OpenApi::ONE_OF]) || isset($member[OpenApi::ANY_OF]))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string, mixed> $node */
+    private function containsObjectArraySchema(array $node): bool
+    {
+        if (($node[OpenApi::TYPE] ?? null) === OpenApi::TYPE_ARRAY
+            && is_array($node[OpenApi::ITEMS] ?? null)
+            && (($node[OpenApi::ITEMS][OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT
+                || isset($node[OpenApi::ITEMS][OpenApi::PROPERTIES]))
+        ) {
+            return true;
+        }
+        foreach ([OpenApi::ALL_OF, OpenApi::PROPERTIES, OpenApi::ITEMS, OpenApi::ADDITIONAL_PROPERTIES] as $keyword) {
+            $value = $node[$keyword] ?? null;
+            if (is_array($value)) {
+                foreach ($value as $child) {
+                    if (is_array($child) && $this->containsObjectArraySchema($child)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /** @param array<string, mixed> $node */
@@ -119,7 +178,7 @@ final class SchemaFeatureInspector
      */
     private function assertingReferenceSiblings(array $node): array
     {
-        if (!isset($node['$ref'])) {
+        if (!isset($node[OpenApi::REF])) {
             return [];
         }
 
@@ -131,10 +190,10 @@ final class SchemaFeatureInspector
 
     private function isAnnotatingReferenceSibling(int|string $keyword): bool
     {
-        return $keyword === '$ref'
+        return $keyword === OpenApi::REF
             || in_array($keyword, Schema::REFERENCE_ANNOTATIONS, true)
             || str_starts_with((string) $keyword, 'x-')
-            || ($keyword === 'nullable' && !$this->supportsOpenApi30Nullable);
+            || ($keyword === OpenApi::NULLABLE && !$this->supportsOpenApi30Nullable);
     }
 
     /** @param array<string, mixed> $node */
@@ -154,9 +213,9 @@ final class SchemaFeatureInspector
     /** @param array<string, mixed> $node */
     private function checkAllOfMembers(array $node, string $pointer, DiagnosticReporter $reporter): void
     {
-        foreach ($node['allOf'] ?? [] as $index => $member) {
+        foreach ($node[OpenApi::ALL_OF] ?? [] as $index => $member) {
             if (is_array($member)) {
-                $isReferenceSibling = $index === 1 && isset($node['allOf'][0]['$ref']);
+                $isReferenceSibling = $index === 1 && isset($node[OpenApi::ALL_OF][0][OpenApi::REF]);
                 $this->checkAllOfMember($member, $pointer . '/allOf/' . $index, $isReferenceSibling, $reporter);
             }
         }
@@ -165,7 +224,7 @@ final class SchemaFeatureInspector
     /** @param array<string, mixed> $member */
     private function checkAllOfMember(array $member, string $memberPointer, bool $isReferenceSibling, DiagnosticReporter $reporter): void
     {
-        if (isset($member['type']) && $member['type'] !== 'object') {
+        if (isset($member[OpenApi::TYPE]) && $member[OpenApi::TYPE] !== OpenApi::TYPE_OBJECT) {
             $reporter->report(
                 $isReferenceSibling ? 'feature.ref-sibling' : 'feature.intersection',
                 $memberPointer . '/type',
@@ -195,7 +254,7 @@ final class SchemaFeatureInspector
     private function intersectionKeywords(): array
     {
         return $this->supportsOpenApi30Nullable
-            ? [...self::INTERSECTION_KEYWORDS, 'nullable']
+            ? [...self::INTERSECTION_KEYWORDS, OpenApi::NULLABLE]
             : self::INTERSECTION_KEYWORDS;
     }
 
@@ -221,15 +280,15 @@ final class SchemaFeatureInspector
         if (count($types) < 2) {
             return;
         }
-        $hasObject = in_array('object', $types, true);
+        $hasObject = in_array(OpenApi::TYPE_OBJECT, $types, true);
         $report = static fn (string $message, string $hint) => $reporter->report('feature.type-union', $pointer . '/type', $message, $hint, true);
-        if ($hasObject && in_array('array', $types, true)) {
+        if ($hasObject && in_array(OpenApi::TYPE_ARRAY, $types, true)) {
             $report(
                 'The object and array schema types share PHP array representations and cannot be distinguished faithfully.',
                 'Separate object and array values or choose one container type.',
             );
         }
-        if (isset($node['enum']) || array_key_exists('const', $node)) {
+        if (isset($node[OpenApi::ENUM]) || array_key_exists(OpenApi::CONST, $node)) {
             $report('Enums and const constraints on multiple schema types are not mapped faithfully.', 'Use a single schema type or remove the enum/const constraint.');
         }
         if ($hasObject && $this->hasObjectConstraints($node)) {
@@ -238,7 +297,7 @@ final class SchemaFeatureInspector
                 'Use a standalone object schema or remove the object-specific constraints.',
             );
         }
-        if (in_array($node['format'] ?? null, self::DATE_FORMATS, true)) {
+        if (in_array($node[OpenApi::FORMAT] ?? null, self::DATE_FORMATS, true)) {
             $report(
                 'Date-formatted strings in a type union cannot be hydrated without coercing other union members.',
                 'Remove the date format or split the schema into separate contracts.',
@@ -249,8 +308,8 @@ final class SchemaFeatureInspector
     /** @param array<string, mixed> $node */
     private function hasObjectConstraints(array $node): bool
     {
-        return ($node['properties'] ?? []) !== []
-            || (is_array($node['additionalProperties'] ?? null) && !$this->parameterSchemas->supportsStringQueryMap($node));
+        return ($node[OpenApi::PROPERTIES] ?? []) !== []
+            || (is_array($node[OpenApi::ADDITIONAL_PROPERTIES] ?? null) && !$this->parameterSchemas->supportsStringQueryMap($node));
     }
 
     /** @param array<string, mixed> $node */
@@ -261,16 +320,27 @@ final class SchemaFeatureInspector
                 continue;
             }
             $childPointer = Diagnostic::append($pointer, (string) $field);
-            if (in_array($field, self::SCHEMA_FIELDS, true)) {
+            if ($field === OpenApi::ITEMS) {
+                $this->checkFeatures($value, $childPointer, $reporter, true, $this->arrayMayBeEmpty($node));
+            } elseif (in_array($field, self::SCHEMA_FIELDS, true)) {
                 $this->checkFeatures($value, $childPointer, $reporter);
-            } elseif ($field === 'requestBody') {
+            } elseif ($field === OpenApi::REQUEST_BODY) {
                 $this->checkFeatures($value, $childPointer, $reporter, false);
             } elseif (in_array($field, self::SCHEMA_LIST_FIELDS, true) || in_array($field, self::DOCUMENT_LIST_FIELDS, true)) {
                 $this->walkList($value, $childPointer, $reporter, in_array($field, self::SCHEMA_LIST_FIELDS, true));
-            } elseif (!$isSchema && $field === 'callbacks') {
+            } elseif (!$isSchema && $field === OpenApi::CALLBACKS) {
                 $reporter->report('feature.unsupported', $childPointer, 'Callbacks are not generated.', 'Implement callbacks separately.');
             }
+
         }
+    }
+
+    /** @param array<string, mixed> $node */
+    private function arrayMayBeEmpty(array $node): bool
+    {
+        $types = is_array($node[OpenApi::TYPE] ?? null) ? $node[OpenApi::TYPE] : [$node[OpenApi::TYPE] ?? null];
+
+        return in_array(OpenApi::TYPE_ARRAY, $types, true) && (!isset($node[OpenApi::MIN_ITEMS]) || $node[OpenApi::MIN_ITEMS] === 0);
     }
 
     /** @param array<mixed> $children */
@@ -290,8 +360,8 @@ final class SchemaFeatureInspector
      */
     private function distributeCompositionIntersection(array $node): array
     {
-        if (!isset($node['allOf']) || !is_array($node['allOf'])
-            || array_key_exists('oneOf', $node) || array_key_exists('anyOf', $node)
+        if (!isset($node[OpenApi::ALL_OF]) || !is_array($node[OpenApi::ALL_OF])
+            || array_key_exists(OpenApi::ONE_OF, $node) || array_key_exists(OpenApi::ANY_OF, $node)
         ) {
             return $node;
         }
@@ -299,12 +369,12 @@ final class SchemaFeatureInspector
         $composition = null;
         $compositionMember = null;
         $intersections = [];
-        foreach ($node['allOf'] as $member) {
+        foreach ($node[OpenApi::ALL_OF] as $member) {
             if ($this->isCompositionOnlyWrapper($member)) {
                 if ($composition !== null) {
                     return $node;
                 }
-                $composition = array_key_exists('oneOf', $member) ? 'oneOf' : 'anyOf';
+                $composition = array_key_exists(OpenApi::ONE_OF, $member) ? OpenApi::ONE_OF : OpenApi::ANY_OF;
                 $compositionMember = $member;
             } else {
                 $intersections[] = $member;
@@ -315,8 +385,8 @@ final class SchemaFeatureInspector
         }
         foreach ($intersections as $member) {
             if (!is_array($member)
-                || (($member['type'] ?? null) !== 'object'
-                    && (($member['type'] ?? null) !== null || ($member['properties'] ?? []) === []))
+                || (($member[OpenApi::TYPE] ?? null) !== OpenApi::TYPE_OBJECT
+                    && (($member[OpenApi::TYPE] ?? null) !== null || ($member[OpenApi::PROPERTIES] ?? []) === []))
             ) {
                 return $node;
             }
@@ -325,12 +395,12 @@ final class SchemaFeatureInspector
         $branches = $compositionMember[$composition];
         if ($intersections !== []) {
             $branches = array_map(
-                static fn (mixed $branch): array => ['allOf' => [$branch, ...$intersections]],
+                static fn (mixed $branch): array => [OpenApi::ALL_OF => [$branch, ...$intersections]],
                 $branches,
             );
         }
 
-        unset($node['allOf']);
+        unset($node[OpenApi::ALL_OF]);
         $node[$composition] = $branches;
 
         return $node;
@@ -347,15 +417,15 @@ final class SchemaFeatureInspector
             return false;
         }
 
-        $hasOneOf = isset($member['oneOf']) && is_array($member['oneOf']) && $member['oneOf'] !== [];
-        $hasAnyOf = isset($member['anyOf']) && is_array($member['anyOf']) && $member['anyOf'] !== [];
+        $hasOneOf = isset($member[OpenApi::ONE_OF]) && is_array($member[OpenApi::ONE_OF]) && $member[OpenApi::ONE_OF] !== [];
+        $hasAnyOf = isset($member[OpenApi::ANY_OF]) && is_array($member[OpenApi::ANY_OF]) && $member[OpenApi::ANY_OF] !== [];
         if ($hasOneOf === $hasAnyOf) {
             return false;
         }
-        $composition = $hasOneOf ? 'oneOf' : 'anyOf';
+        $composition = $hasOneOf ? OpenApi::ONE_OF : OpenApi::ANY_OF;
         foreach (array_keys($member) as $keyword) {
             if ($keyword === $composition || in_array($keyword, Schema::REFERENCE_ANNOTATIONS, true)
-                || in_array($keyword, ['examples', 'readOnly', 'writeOnly', '$comment'], true)
+                || in_array($keyword, [OpenApi::EXAMPLES, OpenApi::READ_ONLY, OpenApi::WRITE_ONLY, '$comment'], true)
                 || str_starts_with((string) $keyword, 'x-')
             ) {
                 continue;

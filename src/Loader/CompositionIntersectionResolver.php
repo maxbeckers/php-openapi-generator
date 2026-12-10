@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Loader;
 
 use Closure;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
 final readonly class CompositionIntersectionResolver
@@ -39,7 +40,7 @@ final readonly class CompositionIntersectionResolver
             return;
         }
         foreach ($intersections as $member) {
-            if ($member->type !== 'object' && ($member->type !== null || $member->properties === [])) {
+            if ($member->type !== OpenApi::TYPE_OBJECT && ($member->type !== null || $member->properties === [])) {
                 return;
             }
         }

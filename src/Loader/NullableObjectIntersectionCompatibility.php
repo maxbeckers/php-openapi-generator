@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
 final class NullableObjectIntersectionCompatibility
 {
@@ -14,11 +15,11 @@ final class NullableObjectIntersectionCompatibility
      */
     public function normalize(array &$document): void
     {
-        $schemas = $document['components']['schemas'] ?? [];
+        $schemas = $document[OpenApi::COMPONENTS][OpenApi::SCHEMAS] ?? [];
         if (!is_array($schemas)) {
             return;
         }
-        foreach ($document['components']['schemas'] as &$schema) {
+        foreach ($document[OpenApi::COMPONENTS][OpenApi::SCHEMAS] as &$schema) {
             if (is_array($schema)) {
                 $this->visit($schema, $schemas);
             }
@@ -32,21 +33,21 @@ final class NullableObjectIntersectionCompatibility
      */
     private function visit(array &$schema, array $components): void
     {
-        if (isset($schema['properties']) && is_array($schema['properties'])) {
-            foreach ($schema['properties'] as &$property) {
+        if (isset($schema[OpenApi::PROPERTIES]) && is_array($schema[OpenApi::PROPERTIES])) {
+            foreach ($schema[OpenApi::PROPERTIES] as &$property) {
                 if (!is_array($property)) {
                     continue;
                 }
                 if ($this->matches($property, $components)) {
-                    $reference = $property['allOf'][0];
-                    unset($property['type'], $property['allOf']);
-                    $property['anyOf'] = [$reference, ['type' => 'null']];
+                    $reference = $property[OpenApi::ALL_OF][0];
+                    unset($property[OpenApi::TYPE], $property[OpenApi::ALL_OF]);
+                    $property[OpenApi::ANY_OF] = [$reference, [OpenApi::TYPE => 'null']];
                 }
                 $this->visit($property, $components);
             }
             unset($property);
         }
-        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+        foreach ([OpenApi::ALL_OF, OpenApi::ANY_OF, OpenApi::ONE_OF] as $keyword) {
             if (!isset($schema[$keyword]) || !is_array($schema[$keyword])) {
                 continue;
             }
@@ -57,7 +58,7 @@ final class NullableObjectIntersectionCompatibility
             }
             unset($member);
         }
-        foreach (['items', 'additionalProperties', 'not', 'if', 'then', 'else'] as $keyword) {
+        foreach ([OpenApi::ITEMS, OpenApi::ADDITIONAL_PROPERTIES, OpenApi::NOT, OpenApi::IF, OpenApi::THEN, OpenApi::ELSE] as $keyword) {
             if (isset($schema[$keyword]) && is_array($schema[$keyword])) {
                 $this->visit($schema[$keyword], $components);
             }
@@ -70,21 +71,21 @@ final class NullableObjectIntersectionCompatibility
      */
     private function matches(array $property, array $components): bool
     {
-        if (($property['type'] ?? null) !== ['null'] || !isset($property['allOf'])
-            || !is_array($property['allOf']) || count($property['allOf']) !== 1
-            || !isset($property['allOf'][0]) || !is_array($property['allOf'][0])
-            || array_keys($property['allOf'][0]) !== ['$ref']
+        if (($property[OpenApi::TYPE] ?? null) !== ['null'] || !isset($property[OpenApi::ALL_OF])
+            || !is_array($property[OpenApi::ALL_OF]) || count($property[OpenApi::ALL_OF]) !== 1
+            || !isset($property[OpenApi::ALL_OF][0]) || !is_array($property[OpenApi::ALL_OF][0])
+            || array_keys($property[OpenApi::ALL_OF][0]) !== [OpenApi::REF]
         ) {
             return false;
         }
         foreach (array_keys($property) as $key) {
-            if (!in_array($key, ['type', 'allOf', ...Schema::REFERENCE_ANNOTATIONS], true)
+            if (!in_array($key, [OpenApi::TYPE, OpenApi::ALL_OF, ...Schema::REFERENCE_ANNOTATIONS], true)
                 && !str_starts_with((string) $key, 'x-')
             ) {
                 return false;
             }
         }
-        $ref = $property['allOf'][0]['$ref'];
+        $ref = $property[OpenApi::ALL_OF][0][OpenApi::REF];
         if (!is_string($ref) || !SchemaReference::isComponentSchema($ref)) {
             return false;
         }
@@ -94,8 +95,8 @@ final class NullableObjectIntersectionCompatibility
         }
         $target = $components[SchemaReference::componentName($ref)] ?? null;
 
-        return is_array($target) && ($target['type'] ?? null) === 'object'
-            && !isset($target['$ref']) && !isset($target['oneOf']) && !isset($target['anyOf'])
-            && !array_key_exists('enum', $target) && !array_key_exists('const', $target);
+        return is_array($target) && ($target[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT
+            && !isset($target[OpenApi::REF]) && !isset($target[OpenApi::ONE_OF]) && !isset($target[OpenApi::ANY_OF])
+            && !array_key_exists(OpenApi::ENUM, $target) && !array_key_exists(OpenApi::CONST, $target);
     }
 }

@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator\Context;
 
 use MaxBeckers\OpenApiGenerator\Generator\HttpStatus;
 use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentationRules;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 
 readonly class ResponseContext
@@ -84,7 +85,7 @@ readonly class ResponseContext
             } elseif (preg_match('/^([1-5])XX$/i', $code, $matches) === 1) {
                 $lower = (int) $matches[1] * 100;
                 $ranges[] = ['$statusCode >= ' . $lower . ' && $statusCode < ' . ($lower + 100), $shortType, []];
-            } elseif ($code === 'default') {
+            } elseif ($code === OpenApi::DEFAULT) {
                 $default[] = ['true', $shortType, []];
             }
         }
@@ -450,6 +451,7 @@ readonly class ResponseContext
         $exact = [];
         $ranges = [];
         $default = [];
+        $emptySuccessCodes = $this->emptySuccessCodes();
         foreach ($this->operation->responses as $status => $response) {
             if ($response->content === []) {
                 continue;
@@ -461,13 +463,14 @@ readonly class ResponseContext
             $encoding = count($kinds) === 1 && $kinds[0] !== 'stream' ? $kinds[0] : null;
             $status = (string) $status;
             if (ctype_digit($status)) {
-                if ((int) $status < 200 || (int) $status >= 300) {
+                $statusCode = (int) $status;
+                if ($statusCode < 200 || $statusCode >= 300 || in_array($statusCode, $emptySuccessCodes, true)) {
                     continue;
                 }
-                $exact[] = ['$statusCode === ' . (int) $status, $encoding];
+                $exact[] = ['$statusCode === ' . $statusCode, $encoding];
             } elseif (preg_match('/^[1-5]XX$/i', $status) === 1) {
                 continue;
-            } elseif ($status === 'default') {
+            } elseif ($status === OpenApi::DEFAULT) {
                 $default[] = ['true', $encoding];
             }
         }
@@ -648,7 +651,7 @@ readonly class ResponseContext
 
     public function hasDefaultSuccessResponse(): bool
     {
-        return array_key_exists('default', $this->successResponses);
+        return array_key_exists(OpenApi::DEFAULT, $this->successResponses);
     }
 
 

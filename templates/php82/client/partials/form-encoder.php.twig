@@ -1,7 +1,7 @@
 {% if hasFormEncodedRequestBodies %}
     /**
      * @param array<array-key, mixed> $fields
-     * @param array<string, array{type: string, array: bool}> $metadata
+     * @param array<string, array{type: string, array: bool, deepObject?: bool}> $metadata
      */
     private function encodeUrlEncodedRequestBody(array $fields, array $metadata): string
     {
@@ -16,6 +16,11 @@
 
             $fieldName = (string) $name;
             $fieldMetadata = $metadata[$fieldName] ?? ['type' => 'string', 'array' => false];
+            if ($fieldMetadata['deepObject'] ?? false) {
+                $this->appendDeepObjectFormPairs($pairs, $fieldName, $value);
+
+                continue;
+            }
             if ($fieldMetadata['array']) {
                 if (!is_array($value) || !array_is_list($value)) {
                     throw new \InvalidArgumentException(sprintf('Form field "%s" must be a list.', $fieldName));
@@ -37,6 +42,33 @@
         }
 
         return implode('&', $pairs);
+    }
+
+    /**
+     * @param list<string> $pairs
+     */
+    private function appendDeepObjectFormPairs(array &$pairs, string $name, mixed $value): void
+    {
+        if (is_object($value) && method_exists($value, 'toArray')) {
+            $value = $value->toArray();
+        }
+        if (is_array($value)) {
+            $isList = array_is_list($value);
+            foreach ($value as $key => $item) {
+                $isStructured = is_array($item) || (is_object($item) && method_exists($item, 'toArray'));
+                $fieldName = $isList
+                    ? $name . ($isStructured ? '[' . $key . ']' : '[]')
+                    : $name . '[' . (string) $key . ']';
+                $this->appendDeepObjectFormPairs($pairs, $fieldName, $item);
+            }
+
+            return;
+        }
+        if ($value === null) {
+            throw new \InvalidArgumentException(sprintf('Form field "%s" cannot contain null values.', $name));
+        }
+
+        $pairs[] = urlencode($name) . '=' . urlencode($this->serializeParameterValue($value));
     }
 
 {% endif %}

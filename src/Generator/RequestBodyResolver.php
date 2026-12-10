@@ -9,6 +9,8 @@ use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\MediaType;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
@@ -24,7 +26,7 @@ readonly class RequestBodyResolver
     }
 
     /**
-     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, repeatedScalarArray?: bool, binaryChoice?: bool, repeatedBinaryChoice?: bool, maxItems?: int, binaryObjectChoice?: bool, json?: bool, jsonScalar?: bool, jsonStringObject?: bool, bracketedObject?: bool}>, array<string, array{type: string, array: bool, required?: bool}>, list<string>, bool, bool, bool, bool}
+     * @return array{string|null, bool, string|null, list<string>, string, array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, repeatedScalarArray?: bool, binaryChoice?: bool, repeatedBinaryChoice?: bool, maxItems?: int, binaryObjectChoice?: bool, json?: bool, jsonScalar?: bool, jsonStringObject?: bool, bracketedObject?: bool, deepObject?: bool}>, array<string, array{type: string, array: bool, required?: bool, deepObject?: bool}>, list<string>, bool, bool, bool, bool}
      */
     public function resolve(Operation $operation, Components $components): array
     {
@@ -34,6 +36,7 @@ readonly class RequestBodyResolver
 
         $contentTypes = array_map('strval', array_keys($operation->requestBody->content));
         $contentType = (string) array_key_first($operation->requestBody->content);
+        $contentType = $this->equivalentJsonContentType($operation->requestBody->content) ?? $contentType;
         $mediaType = $operation->requestBody->content[$contentType] ?? null;
         if ($mediaType === null) {
             return ['array', $operation->requestBody->required, $contentType !== '' ? $contentType : null, $contentTypes, 'json', [], [], [], false, false, true, true];
@@ -87,6 +90,11 @@ readonly class RequestBodyResolver
 
             return [$type, $operation->requestBody->required, $contentType, $contentTypes, $encoding, [], [], [], false, false, true, true];
         }
+        if ($encoding === 'raw' && $normalizedContentType === 'application/octet-stream'
+            && ($mediaSchema->type === OpenApi::TYPE_OBJECT || $mediaSchema->properties !== [])
+        ) {
+            $encoding = 'json';
+        }
 
         $multipartAllowsAdditionalProperties = false;
         $jsonAllowsAdditionalProperties = false;
@@ -139,7 +147,7 @@ readonly class RequestBodyResolver
                         ], true);
                 $isBinaryObjectChoice = $supportsMultipartObjectChoice
                     && $this->isBinaryObjectChoice($property, $components);
-                $isBinaryArray = $property->type === 'array' && $property->items !== null
+                $isBinaryArray = $property->type === OpenApi::TYPE_ARRAY && $property->items !== null
                     && $this->isBinaryRequestSchema($property->items, $components);
                 $isBinary = $isBinaryChoice || $isBinaryObjectChoice || $isBinaryArray || $this->isBinaryRequestSchema($property, $components);
                 $jsonStringObject = $this->config->assumeJsonMultipartNullableUnions
@@ -178,6 +186,7 @@ readonly class RequestBodyResolver
                     'contentType' => is_string($fieldContentType)
                         ? $fieldContentType
                         : null,
+                    'deepObject' => ($mediaType->encoding[$name][OpenApi::STYLE] ?? null) === 'deepObject',
                 ];
                 if ($this->config->assumeBracketedMultipartObjects
                     && ($mediaType->encoding[$name] ?? []) === []
@@ -198,12 +207,12 @@ readonly class RequestBodyResolver
                 if ($isBinaryArray) {
                     $multipartFields[$name]['array'] = true;
                 }
-                if (!$isBinaryArray && $property->type === 'array'
+                if (!$isBinaryArray && $property->type === OpenApi::TYPE_ARRAY
                     && ($property->extensions['x-php-multipart-array'] ?? null) === 'bracketed'
                 ) {
                     $multipartFields[$name]['scalarArray'] = true;
                 }
-                if (!$isBinaryArray && $property->type === 'array'
+                if (!$isBinaryArray && $property->type === OpenApi::TYPE_ARRAY
                     && !isset($property->extensions['x-php-multipart-array'])
                     && $this->config->symfonyRawMultipart
                     && $this->config->propertyPresenceMode === PropertyPresenceMode::Sentinel
@@ -218,8 +227,8 @@ readonly class RequestBodyResolver
                     if ($property->anyOf !== []) {
                         $multipartFields[$name]['repeatedBinaryChoice'] = true;
                         foreach ($property->anyOf as $branch) {
-                            if ($branch->type === 'array' && $branch->maxItems !== null) {
-                                $multipartFields[$name]['maxItems'] = $branch->maxItems;
+                            if ($branch->type === OpenApi::TYPE_ARRAY && $branch->maxItems !== null) {
+                                $multipartFields[$name][OpenApi::MAX_ITEMS] = $branch->maxItems;
                             }
                         }
                     }
@@ -227,14 +236,14 @@ readonly class RequestBodyResolver
                 if ($isBinaryObjectChoice) {
                     $multipartFields[$name]['binaryObjectChoice'] = true;
                 }
-                if ($resolvedProperty->type === 'object') {
+                if ($resolvedProperty->type === OpenApi::TYPE_OBJECT) {
                     $multipartFields[$name]['json'] = true;
                 }
             }
         }
         if (in_array($encoding, ['form', 'multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
             foreach ($multipartProperties as $name => $property) {
-                $isArray = $property->type === 'array';
+                $isArray = $property->type === OpenApi::TYPE_ARRAY;
                 $valueSchema = $isArray ? $property->items : $property;
                 $valueType = $valueSchema->type ?? 'string';
                 if ($valueSchema?->ref !== null) {
@@ -251,35 +260,36 @@ readonly class RequestBodyResolver
                     $valueType = $enumValues !== [] && is_int($enumValues[0]) ? 'int' : $valueType;
                 }
                 $formFields[$name] = [
-                    'type' => match ($valueType) {
+                    OpenApi::TYPE => match ($valueType) {
                         'int', 'integer' => 'int',
                         'number' => 'float',
                         'boolean' => 'bool',
                         default => 'string',
                     },
                     'array' => $isArray,
+                    'deepObject' => ($mediaType->encoding[$name][OpenApi::STYLE] ?? null) === 'deepObject',
                 ];
                 if (in_array($encoding, ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart'], true)) {
                     $referencedProperty = $property->ref !== null
                         ? ($components->schemas[SchemaReference::lastSegment($property->ref)] ?? null)
                         : null;
                     $isRequired = !$multipartUnion && in_array($name, $multipartSchemas[0]->required, true);
-                    $formFields[$name]['required'] = $isRequired
+                    $formFields[$name][OpenApi::REQUIRED] = $isRequired
                         && !$property->readOnly && ($referencedProperty === null || !$referencedProperty->readOnly);
                     if (($multipartFields[$name]['binaryChoice'] ?? false) === true) {
-                        $formFields[$name]['type'] = 'binary-choice';
+                        $formFields[$name][OpenApi::TYPE] = 'binary-choice';
                     } elseif (($multipartFields[$name]['bracketedObject'] ?? false) === true) {
-                        $formFields[$name]['type'] = 'bracketed-object';
+                        $formFields[$name][OpenApi::TYPE] = 'bracketed-object';
                     } elseif (($multipartFields[$name]['binaryObjectChoice'] ?? false) === true) {
-                        $formFields[$name]['type'] = 'binary-object-choice';
-                    } elseif ($valueType === 'object') {
-                        $formFields[$name]['type'] = 'json-object';
+                        $formFields[$name][OpenApi::TYPE] = 'binary-object-choice';
+                    } elseif ($valueType === OpenApi::TYPE_OBJECT) {
+                        $formFields[$name][OpenApi::TYPE] = 'json-object';
                     } elseif (($multipartFields[$name]['jsonStringObject'] ?? false) === true) {
-                        $formFields[$name]['type'] = 'json-string-object';
+                        $formFields[$name][OpenApi::TYPE] = 'json-string-object';
                     } elseif (($multipartFields[$name]['jsonScalar'] ?? false) === true) {
-                        $formFields[$name]['type'] = 'json-' . $formFields[$name]['type'];
+                        $formFields[$name][OpenApi::TYPE] = 'json-' . $formFields[$name][OpenApi::TYPE];
                     } elseif ($isArray && $valueSchema !== null && $this->isBinaryRequestSchema($valueSchema, $components)) {
-                        $formFields[$name]['type'] = 'binary-array';
+                        $formFields[$name][OpenApi::TYPE] = 'binary-array';
                     }
                 }
             }
@@ -433,6 +443,37 @@ readonly class RequestBodyResolver
         return false;
     }
 
+    /**
+     * @param array<string, MediaType> $content
+     */
+    private function equivalentJsonContentType(array $content): ?string
+    {
+        if (count($content) !== 2) {
+            return null;
+        }
+
+        $jsonType = null;
+        $jsonMedia = null;
+        $rawMedia = null;
+        foreach ($content as $type => $media) {
+            $normalized = strtolower(trim(explode(';', (string) $type, 2)[0]));
+            if ($normalized === 'application/json') {
+                $jsonType = (string) $type;
+                $jsonMedia = $media;
+            } elseif (in_array($normalized, ['text/plain', 'application/octet-stream'], true)) {
+                $rawMedia = $media;
+            }
+        }
+        if ($jsonType === null || $jsonMedia?->schema === null || $rawMedia?->schema === null
+            || $jsonMedia->schema != $rawMedia->schema
+            || $jsonMedia->encoding !== [] || $rawMedia->encoding !== []
+        ) {
+            return null;
+        }
+
+        return $jsonType;
+    }
+
     private function schemaAllowsAdditionalProperties(Schema $schema, Components $components): bool
     {
         $visited = [];
@@ -448,7 +489,7 @@ readonly class RequestBodyResolver
             $schema = $target;
         }
 
-        return $schema->type === 'object'
+        return $schema->type === OpenApi::TYPE_OBJECT
             && ($schema->additionalProperties === null || $schema->additionalProperties === true);
     }
 
@@ -540,7 +581,7 @@ readonly class RequestBodyResolver
             }
         }
 
-        return $null === 1 && $object?->type === 'object' ? $object : null;
+        return $null === 1 && $object?->type === OpenApi::TYPE_OBJECT ? $object : null;
     }
 
     private function isNullableMultipartStringObjectUnion(Schema $schema, Components $components): bool
@@ -567,7 +608,7 @@ readonly class RequestBodyResolver
                 $hasString = true;
             } elseif ($branch->ref !== null) {
                 $target = $components->schemas[SchemaReference::lastSegment($branch->ref)] ?? null;
-                $hasObject = $target?->type === 'object';
+                $hasObject = $target?->type === OpenApi::TYPE_OBJECT;
             }
         }
 
@@ -595,7 +636,7 @@ readonly class RequestBodyResolver
                 $hasSingleFile = true;
                 continue;
             }
-            if ($branch->type === 'array' && $branch->items !== null
+            if ($branch->type === OpenApi::TYPE_ARRAY && $branch->items !== null
                 && $branch->items->type === 'string' && $branch->items->format === 'binary'
                 && $branch->minItems === null && !$branch->uniqueItems
             ) {
@@ -635,7 +676,7 @@ readonly class RequestBodyResolver
             }
 
             $target = $components->schemas[SchemaReference::lastSegment($branch->ref)] ?? null;
-            if ($target?->type !== 'object' || $target->oneOf !== [] || $target->anyOf !== [] || $target->allOf !== []
+            if ($target?->type !== OpenApi::TYPE_OBJECT || $target->oneOf !== [] || $target->anyOf !== [] || $target->allOf !== []
                 || $target->nullable || $target->additionalProperties instanceof Schema
             ) {
                 return false;

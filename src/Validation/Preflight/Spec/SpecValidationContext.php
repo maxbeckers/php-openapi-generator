@@ -8,6 +8,7 @@ use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\ResponseRepresentationRules;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticReporter;
@@ -49,7 +50,7 @@ final readonly class SpecValidationContext
         $this->multipartSchemas = new MultipartSchemaRules();
         $this->multipartJson = new MultipartJsonRules($this->supportsOpenApi30Nullable, $this->multipartSchemas);
         $this->distinctJson = new DistinctJsonValueRules($this->multipartSchemas);
-        $this->componentSchemas = $raw['components']['schemas'] ?? [];
+        $this->componentSchemas = $raw[OpenApi::COMPONENTS][OpenApi::SCHEMAS] ?? [];
         $this->features = new SchemaFeatureInspector(
             $this->supportsOpenApi30Nullable,
             $this->componentSchemas,
@@ -68,7 +69,7 @@ final readonly class SpecValidationContext
     {
         foreach ($this->spec->paths as $path => $item) {
             foreach ($item->getOperations() as $method => $operation) {
-                $raw = $this->raw['paths'][$path][$method] ?? [];
+                $raw = $this->raw[OpenApi::PATHS][$path][$method] ?? [];
                 yield new OperationScope(
                     $path,
                     $method,

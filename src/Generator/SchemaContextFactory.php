@@ -11,6 +11,7 @@ use MaxBeckers\OpenApiGenerator\Generator\Context\SchemaValidation;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\SchemaExtensionContext;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\SchemaExtensionPluginInterface;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
@@ -86,7 +87,7 @@ final class SchemaContextFactory
                         ? $this->unionAnalyzer->unionArrayItemType($branch, $imports)
                         : null;
                     $hasRawArrayUnionBranch = $hasRawArrayUnionBranch
-                        || ($isUnionWrapper && $branch?->type === 'array');
+                        || ($isUnionWrapper && $branch?->type === OpenApi::TYPE_ARRAY);
                     if ($member->ref === null) {
                         if ($isUnionWrapper) {
                             $unionTypes[] = null;

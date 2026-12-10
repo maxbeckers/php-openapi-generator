@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
+
 /**
  * Checks the shapes consumed by the typed loader, not the complete OpenAPI meta-schema.
  */
@@ -15,7 +17,7 @@ final class StructureValidator
      */
     public function validate(array $data, DiagnosticBag $diagnostics, ?string $document = null, ?callable $source = null): void
     {
-        $version = $data['openapi'] ?? null;
+        $version = $data[OpenApi::OPENAPI] ?? null;
         $context = StructureVisitContext::from(
             $diagnostics,
             $document,
@@ -31,7 +33,7 @@ final class StructureValidator
         string $pointer,
         StructureVisitContext $context,
     ): void {
-        if ($kind === 'schema' && is_bool($node)) {
+        if ($kind === OpenApi::SCHEMA && is_bool($node)) {
             [$origin, $originalPointer] = $context->source !== null ? ($context->source)($pointer) : [$context->document, $pointer];
             $context->diagnostics->add(new Diagnostic(
                 'feature.boolean-schema',
@@ -50,9 +52,9 @@ final class StructureValidator
             return;
         }
 
-        if (array_key_exists('$ref', $node)) {
-            if (!is_string($node['$ref']) || $node['$ref'] === '') {
-                $this->error($context, Diagnostic::append($pointer, '$ref'), 'Expected a non-empty reference string.');
+        if (array_key_exists(OpenApi::REF, $node)) {
+            if (!is_string($node[OpenApi::REF]) || $node[OpenApi::REF] === '') {
+                $this->error($context, Diagnostic::append($pointer, OpenApi::REF), 'Expected a non-empty reference string.');
             }
 
             if (count($node) === 1) {
@@ -64,8 +66,8 @@ final class StructureValidator
             $unsupported = match ($kind) {
                 'document' => ['$self'],
                 'path' => ['additionalOperations'],
-                'discriminator' => ['defaultMapping'],
-                'media', 'encoding' => ['itemSchema', 'itemEncoding', 'prefixEncoding'],
+                OpenApi::DISCRIMINATOR => ['defaultMapping'],
+                'media', OpenApi::ENCODING => ['itemSchema', 'itemEncoding', 'prefixEncoding'],
                 default => [],
             };
             foreach ($unsupported as $field) {
@@ -81,7 +83,7 @@ final class StructureValidator
                     ));
                 }
             }
-            if ($kind === 'parameter' && ($node['in'] ?? null) === 'querystring') {
+            if ($kind === 'parameter' && ($node[OpenApi::IN] ?? null) === 'querystring') {
                 [$origin, $originalPointer] = $context->source !== null ? ($context->source)($pointer . '/in') : [$context->document, $pointer . '/in'];
                 $context->diagnostics->add(new Diagnostic(
                     'feature.openapi32',
@@ -111,22 +113,22 @@ final class StructureValidator
             }
         }
 
-        $rule = $context->rules[$kind] ?? new StructureNodeRule(strings: ['description', 'summary']);
-        if ($kind === 'schema') {
+        $rule = $context->rules[$kind] ?? new StructureNodeRule(strings: [OpenApi::DESCRIPTION, OpenApi::SUMMARY]);
+        if ($kind === OpenApi::SCHEMA) {
             $this->validateSchema($node, $pointer, $context);
-            if (array_key_exists('additionalProperties', $node) && !is_bool($node['additionalProperties'])) {
+            if (array_key_exists(OpenApi::ADDITIONAL_PROPERTIES, $node) && !is_bool($node[OpenApi::ADDITIONAL_PROPERTIES])) {
                 $rule = new StructureNodeRule(
                     $rule->strings,
                     $rule->booleans,
-                    ['additionalProperties' => 'schema'] + $rule->objects,
+                    [OpenApi::ADDITIONAL_PROPERTIES => OpenApi::SCHEMA] + $rule->objects,
                     $rule->maps,
                     $rule->lists,
                     $rule->stringLists,
                 );
             }
-        } elseif ($kind === 'discriminator' && isset($node['mapping'])) {
+        } elseif ($kind === OpenApi::DISCRIMINATOR && isset($node['mapping'])) {
             $this->stringMap($node['mapping'], false, $pointer . '/mapping', $context);
-        } elseif ($kind === 'security') {
+        } elseif ($kind === OpenApi::SECURITY) {
             $this->stringMap($node, true, $pointer, $context);
         }
 
@@ -155,7 +157,7 @@ final class StructureValidator
                 continue;
             }
             foreach ($map as $name => $child) {
-                if (in_array($field, ['paths', 'responses'], true) && str_starts_with((string) $name, 'x-')) {
+                if (in_array($field, [OpenApi::PATHS, OpenApi::RESPONSES], true) && str_starts_with((string) $name, 'x-')) {
                     continue;
                 }
                 $this->visit($child, $childKind, Diagnostic::append($pointer . '/' . $field, (string) $name), $context);
@@ -186,8 +188,8 @@ final class StructureValidator
     /** @param array<string, mixed> $node */
     private function validateSchema(array $node, string $pointer, StructureVisitContext $context): void
     {
-        if (array_key_exists('type', $node)) {
-            $types = is_array($node['type']) ? $node['type'] : [$node['type']];
+        if (array_key_exists(OpenApi::TYPE, $node)) {
+            $types = is_array($node[OpenApi::TYPE]) ? $node[OpenApi::TYPE] : [$node[OpenApi::TYPE]];
             if ($types === [] || !array_is_list($types)) {
                 $this->error($context, $pointer . '/type', 'Expected a type name or a list of type names.');
             }
@@ -198,7 +200,7 @@ final class StructureValidator
                 }
             }
         }
-        foreach (['minimum', 'maximum', 'multipleOf', 'minLength', 'maxLength', 'minItems', 'maxItems', 'exclusiveMinimum', 'exclusiveMaximum'] as $field) {
+        foreach ([OpenApi::MINIMUM, OpenApi::MAXIMUM, OpenApi::MULTIPLE_OF, OpenApi::MIN_LENGTH, OpenApi::MAX_LENGTH, OpenApi::MIN_ITEMS, OpenApi::MAX_ITEMS, OpenApi::EXCLUSIVE_MINIMUM, OpenApi::EXCLUSIVE_MAXIMUM] as $field) {
             if (!array_key_exists($field, $node)) {
                 continue;
             }
@@ -208,14 +210,14 @@ final class StructureValidator
                 $this->error($context, $pointer . '/' . $field, 'Expected a number' . ($exclusive ? ' or boolean.' : '.'));
             }
         }
-        foreach (['minProperties', 'maxProperties'] as $field) {
+        foreach ([OpenApi::MIN_PROPERTIES, OpenApi::MAX_PROPERTIES] as $field) {
             if (array_key_exists($field, $node)
                 && (!is_int($node[$field]) || $node[$field] < 0)
             ) {
                 $this->error($context, $pointer . '/' . $field, 'Expected a non-negative integer.');
             }
         }
-        if (array_key_exists('enum', $node) && (!is_array($node['enum']) || !array_is_list($node['enum']))) {
+        if (array_key_exists(OpenApi::ENUM, $node) && (!is_array($node[OpenApi::ENUM]) || !array_is_list($node[OpenApi::ENUM]))) {
             $this->error($context, $pointer . '/enum', 'Expected a list.');
         }
     }

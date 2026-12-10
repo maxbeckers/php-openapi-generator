@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
+
 final class JsonPointer
 {
     /**
@@ -46,7 +48,7 @@ final class JsonPointer
         }
 
         $tokens = explode('/', substr($fragment, 1));
-        if (count($tokens) !== 3 || $tokens[0] !== 'components') {
+        if (count($tokens) !== 3 || $tokens[0] !== OpenApi::COMPONENTS) {
             return null;
         }
 

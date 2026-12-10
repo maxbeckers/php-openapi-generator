@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\MediaTypeSyntax;
 
 /**
@@ -56,6 +57,6 @@ final readonly class RequestRepresentation
 
     public function resolvedType(): mixed
     {
-        return $this->resolvedSchema['type'] ?? null;
+        return $this->resolvedSchema[OpenApi::TYPE] ?? null;
     }
 }

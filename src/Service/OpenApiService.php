@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Service;
 
-use MaxBeckers\OpenApiGenerator\Support\FilePath;
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
-use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
+use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Generator\ClientGenerator;
@@ -25,8 +23,11 @@ use MaxBeckers\OpenApiGenerator\Generator\WebhookGenerator;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Plugin\Builtin\SensitivePlugin;
 use MaxBeckers\OpenApiGenerator\Plugin\Builtin\TrimPlugin;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
+use MaxBeckers\OpenApiGenerator\Support\FilePath;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
@@ -312,7 +313,7 @@ readonly class OpenApiService
                     if ($method === 'head' || in_array((string) $status, ['204', '205'], true)
                         || !$rules->hasSingleBodySuccess($operation, (string) $status)
                         || count($response->content) !== 1
-                        || ($operation->responses['default']->content ?? []) !== []
+                        || ($operation->responses[OpenApi::DEFAULT]->content ?? []) !== []
                     ) {
                         continue;
                     }
@@ -320,7 +321,7 @@ readonly class OpenApiService
                     $media = $response->content[$type];
                     $schema = $media->schema;
                     if ($rules->kind($type) !== 'json' || $schema === null
-                        || $schema->type !== 'object' || $schema->additionalProperties !== false
+                        || $schema->type !== OpenApi::TYPE_OBJECT || $schema->additionalProperties !== false
                         || !$this->isSimpleInlineResponseSchema($schema)
                     ) {
                         continue;
@@ -357,7 +358,7 @@ readonly class OpenApiService
         ) {
             return false;
         }
-        if ($schema->type === 'object') {
+        if ($schema->type === OpenApi::TYPE_OBJECT) {
             if (array_diff($schema->required, array_keys($schema->properties)) !== []) {
                 return false;
             }
@@ -449,7 +450,7 @@ readonly class OpenApiService
             && ($parameter->style ?? 'form') === 'deepObject'
             && !$parameter->required
             && $schema !== null
-            && $schema->hasType('object')
+            && $schema->hasType(OpenApi::TYPE_OBJECT)
             && $schema->hasType('null')
             && $schema->additionalProperties instanceof \MaxBeckers\OpenApiGenerator\Spec\Schema
             && $schema->additionalProperties->type === 'string';

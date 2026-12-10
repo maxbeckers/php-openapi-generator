@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ApiGroupContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\OperationContext;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 
 /**
  * Generates offline PHPUnit scaffolds containing the OpenAPI contract metadata.
@@ -53,12 +54,12 @@ readonly class ContractTestGenerator
         $parameters = [];
         foreach ($operation->parameters->allParams() as $parameter) {
             $parameters[] = [
-                'name' => $parameter->identity->wireName,
-                'in' => $parameter->identity->in,
-                'type' => $parameter->type->phpType,
-                'required' => $parameter->constraints->required,
-                'style' => $parameter->serialization->style,
-                'explode' => $parameter->serialization->explode,
+                OpenApi::NAME => $parameter->identity->wireName,
+                OpenApi::IN => $parameter->identity->in,
+                OpenApi::TYPE => $parameter->type->phpType,
+                OpenApi::REQUIRED => $parameter->constraints->required,
+                OpenApi::STYLE => $parameter->serialization->style,
+                OpenApi::EXPLODE => $parameter->serialization->explode,
             ];
         }
 
@@ -78,16 +79,16 @@ readonly class ContractTestGenerator
         $requestBody = $operation->response->operation->requestBody;
 
         return [
-            'operationId' => $operation->identity->operationId,
+            OpenApi::OPERATION_ID => $operation->identity->operationId,
             'method' => strtoupper($operation->identity->httpMethod),
             'path' => $operation->identity->path,
-            'parameters' => $parameters,
-            'requestBody' => $requestBody === null ? null : [
-                'type' => $operation->request->type,
-                'required' => $operation->request->required,
+            OpenApi::PARAMETERS => $parameters,
+            OpenApi::REQUEST_BODY => $requestBody === null ? null : [
+                OpenApi::TYPE => $operation->request->type,
+                OpenApi::REQUIRED => $operation->request->required,
                 'contentTypes' => array_keys($requestBody->content),
             ],
-            'responses' => $responses,
+            OpenApi::RESPONSES => $responses,
         ];
     }
 
@@ -108,8 +109,8 @@ readonly class ContractTestGenerator
         if (preg_match('/^[1-5]XX$/i', $status) === 1) {
             return 'range';
         }
-        if ($status === 'default') {
-            return 'default';
+        if ($status === OpenApi::DEFAULT) {
+            return OpenApi::DEFAULT;
         }
 
         return 'other';

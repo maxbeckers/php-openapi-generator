@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
 final class NullableReferenceIntersection
 {
@@ -30,9 +31,9 @@ final class NullableReferenceIntersection
         $name = SchemaReference::componentName($reference);
         $target = $components[$name] ?? null;
 
-        return is_array($target) && ($target['type'] ?? null) === 'object' && ($target['nullable'] ?? false) !== true
-            && !isset($target['$ref']) && !isset($target['oneOf']) && !isset($target['anyOf'])
-            && !array_key_exists('enum', $target) && !array_key_exists('const', $target);
+        return is_array($target) && ($target[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT && ($target[OpenApi::NULLABLE] ?? false) !== true
+            && !isset($target[OpenApi::REF]) && !isset($target[OpenApi::ONE_OF]) && !isset($target[OpenApi::ANY_OF])
+            && !array_key_exists(OpenApi::ENUM, $target) && !array_key_exists(OpenApi::CONST, $target);
     }
 
     /** @param array<string, mixed> $schema */
@@ -43,22 +44,22 @@ final class NullableReferenceIntersection
                 unset($schema[$key]);
             }
         }
-        if (array_keys($schema) === ['$ref'] && is_string($schema['$ref'])) {
-            return $schema['$ref'];
+        if (array_keys($schema) === [OpenApi::REF] && is_string($schema[OpenApi::REF])) {
+            return $schema[OpenApi::REF];
         }
-        if (array_keys($schema) === ['allOf'] && is_array($schema['allOf'])
-            && count($schema['allOf']) === 1 && is_array($schema['allOf'][0])
+        if (array_keys($schema) === [OpenApi::ALL_OF] && is_array($schema[OpenApi::ALL_OF])
+            && count($schema[OpenApi::ALL_OF]) === 1 && is_array($schema[OpenApi::ALL_OF][0])
         ) {
-            return self::rawPart($schema['allOf'][0], $allowUnion);
+            return self::rawPart($schema[OpenApi::ALL_OF][0], $allowUnion);
         }
-        if (!$allowUnion || array_keys($schema) !== ['anyOf'] || !is_array($schema['anyOf'])
-            || count($schema['anyOf']) !== 2 || !array_is_list($schema['anyOf'])
+        if (!$allowUnion || array_keys($schema) !== [OpenApi::ANY_OF] || !is_array($schema[OpenApi::ANY_OF])
+            || count($schema[OpenApi::ANY_OF]) !== 2 || !array_is_list($schema[OpenApi::ANY_OF])
         ) {
             return null;
         }
         foreach ([0, 1] as $i) {
-            if ($schema['anyOf'][$i] === ['type' => 'null'] && is_array($schema['anyOf'][1 - $i])) {
-                return self::rawPart($schema['anyOf'][1 - $i], false);
+            if ($schema[OpenApi::ANY_OF][$i] === [OpenApi::TYPE => 'null'] && is_array($schema[OpenApi::ANY_OF][1 - $i])) {
+                return self::rawPart($schema[OpenApi::ANY_OF][1 - $i], false);
             }
         }
 
@@ -83,7 +84,7 @@ final class NullableReferenceIntersection
         }
         $name = SchemaReference::componentName($reference);
         $target = $components->schemas[$name] ?? null;
-        if ($target === null || $target->type !== 'object' || $target->nullable
+        if ($target === null || $target->type !== OpenApi::TYPE_OBJECT || $target->nullable
             || $target->ref !== null || $target->oneOf !== [] || $target->anyOf !== []
             || $target->enum !== null || $target->hasConst
         ) {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\MediaTypeSyntax;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\MultipartSchemaRules;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
@@ -13,7 +14,7 @@ use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
  */
 final readonly class MultipartEncodingInspector
 {
-    private const SUPPORTED_OPTIONS = ['contentType', 'style', 'explode'];
+    private const SUPPORTED_OPTIONS = ['contentType', OpenApi::STYLE, OpenApi::EXPLODE];
     private const FORM_STYLE = 'form';
 
     /** @param array<string, mixed> $raw */
@@ -45,9 +46,11 @@ final readonly class MultipartEncodingInspector
 
         return array_diff(array_keys($fieldEncoding), self::SUPPORTED_OPTIONS) === []
             && $this->hasValidContentType($fieldEncoding)
-            && (($fieldSchema['type'] ?? null) !== 'object' || $this->isPlainJsonEncoding($fieldEncoding))
-            && (!isset($fieldEncoding['style']) || $fieldEncoding['style'] === self::FORM_STYLE)
-            && (($fieldEncoding['explode'] ?? true) !== false || ($property['type'] ?? null) !== 'array');
+            && (($fieldEncoding[OpenApi::STYLE] ?? null) === 'deepObject'
+                ? ($fieldEncoding[OpenApi::EXPLODE] ?? true) === true
+                : (($fieldSchema[OpenApi::TYPE] ?? null) !== OpenApi::TYPE_OBJECT || $this->isPlainJsonEncoding($fieldEncoding))
+                    && (!isset($fieldEncoding[OpenApi::STYLE]) || $fieldEncoding[OpenApi::STYLE] === self::FORM_STYLE))
+            && (($fieldEncoding[OpenApi::EXPLODE] ?? true) !== false || ($property[OpenApi::TYPE] ?? null) !== OpenApi::TYPE_ARRAY);
     }
 
     /** @param array<mixed> $fieldEncoding */
@@ -68,7 +71,7 @@ final readonly class MultipartEncodingInspector
 
         return (!isset($fieldEncoding['contentType'])
                 || (is_string($contentType) && strtolower(trim($contentType)) === MediaTypeSyntax::JSON))
-            && !array_key_exists('style', $fieldEncoding)
-            && !array_key_exists('explode', $fieldEncoding);
+            && !array_key_exists(OpenApi::STYLE, $fieldEncoding)
+            && !array_key_exists(OpenApi::EXPLODE, $fieldEncoding);
     }
 }

@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 use MaxBeckers\OpenApiGenerator\Spec\Response;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
 final class ResponseRepresentationRules
 {
@@ -136,7 +137,7 @@ final class ResponseRepresentationRules
             $name = SchemaReference::componentName($ref);
             $schema = $components->schemas[$name] ?? null;
             if ($schema === null || $schema->ref !== null || $schema->enum !== null
-                || ($schema->type !== 'object' && $schema->properties === [])
+                || ($schema->type !== OpenApi::TYPE_OBJECT && $schema->properties === [])
             ) {
                 return false;
             }
@@ -235,12 +236,19 @@ final class ResponseRepresentationRules
         $seen = [];
         foreach ($response->content as $type => $media) {
             $normalized = $this->normalize($type);
-            if (str_contains($type, '*') || $media->schema === null || isset($seen[$normalized])) {
+            $kind = $this->kind($type);
+            if (str_contains($type, '*') || isset($seen[$normalized])) {
                 return false;
             }
             $seen[$normalized] = true;
-            $kind = $this->kind($type);
             if ($kind === 'stream') {
+                continue;
+            }
+            if ($media->schema === null) {
+                if (!$this->isXmlMediaType($type)) {
+                    return false;
+                }
+                ++$rawStrings;
                 continue;
             }
             if ($kind === 'json') {
@@ -256,9 +264,7 @@ final class ResponseRepresentationRules
                 continue;
             }
 
-            if (!in_array($this->kind($type), ['text', 'binary'], true)
-                || !$this->isUnconstrainedRawString($media->schema)
-            ) {
+            if (!in_array($kind, ['text', 'binary'], true) || !$this->isUnconstrainedRawString($media->schema)) {
                 return false;
             }
             ++$rawStrings;
@@ -330,7 +336,7 @@ final class ResponseRepresentationRules
             if ($this->isInlineObjectReferenceUnion($schema, $components)) {
                 continue;
             }
-            $reference = $schema->type === 'array' ? $schema->items : $schema;
+            $reference = $schema->type === OpenApi::TYPE_ARRAY ? $schema->items : $schema;
             if ($reference === null || (
                 !$this->isPlainModelReference($reference, $components)
                 && !$this->isPlainObjectUnionReference($reference, $components)
@@ -451,8 +457,8 @@ final class ResponseRepresentationRules
     private function isGeneratedObjectModel(Schema $schema, Components $components, array $activeReferences): bool
     {
         if ($schema->nullable || in_array('null', $schema->types, true)
-            || !in_array($schema->types, [[], ['object']], true)
-            || ($schema->type !== null && $schema->type !== 'object')
+            || !in_array($schema->types, [[], [OpenApi::TYPE_OBJECT]], true)
+            || ($schema->type !== null && $schema->type !== OpenApi::TYPE_OBJECT)
             || $schema->enum !== null || $schema->hasConst || $schema->oneOf !== [] || $schema->anyOf !== []
         ) {
             return false;
@@ -484,7 +490,7 @@ final class ResponseRepresentationRules
             return true;
         }
 
-        return $schema->type === 'object' || $schema->properties !== [];
+        return $schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== [];
     }
 
     private function isBareComponentReference(Schema $reference): bool
@@ -525,8 +531,8 @@ final class ResponseRepresentationRules
 
     public function isOpenJsonObject(Schema $schema): bool
     {
-        return $schema->type === 'object'
-            && in_array($schema->types, [[], ['object']], true)
+        return $schema->type === OpenApi::TYPE_OBJECT
+            && in_array($schema->types, [[], [OpenApi::TYPE_OBJECT]], true)
             && $schema->ref === null && $schema->additionalProperties === true
             && $schema->properties === [] && $schema->required === []
             && $schema->propertyNames === null && $schema->minProperties === null && $schema->maxProperties === null
@@ -551,7 +557,7 @@ final class ResponseRepresentationRules
             return true;
         }
 
-        return $schema->type === 'array' && in_array($schema->types, [[], ['array']], true)
+        return $schema->type === OpenApi::TYPE_ARRAY && in_array($schema->types, [[], [OpenApi::TYPE_ARRAY]], true)
             && $schema->ref === null && $schema->items !== null
             && $this->isPlainModelReference($schema->items, $components)
             && $schema->format === null && !$schema->nullable
@@ -601,7 +607,7 @@ final class ResponseRepresentationRules
                 return false;
             }
             $model = $components->schemas[$name];
-            if ($model->type !== 'object' || !in_array($model->types, [[], ['object']], true)
+            if ($model->type !== OpenApi::TYPE_OBJECT || !in_array($model->types, [[], [OpenApi::TYPE_OBJECT]], true)
                 || $model->nullable || $model->allOf !== [] || $model->oneOf !== [] || $model->anyOf !== []
                 || $model->discriminator !== null
             ) {
@@ -667,9 +673,9 @@ final class ResponseRepresentationRules
             if ($target === null) {
                 return false;
             }
-            if ($target->type === 'array' && $target->items !== null
+            if ($target->type === OpenApi::TYPE_ARRAY && $target->items !== null
                 && $this->isObjectSchema($target->items, $components) && $target->nullable === false
-                && in_array($target->types, [[], ['array']], true)
+                && in_array($target->types, [[], [OpenApi::TYPE_ARRAY]], true)
                 && $target->enum === null && !$target->hasConst
                 && $target->allOf === [] && $target->oneOf === [] && $target->anyOf === []
                 && $target->minItems === null && $target->maxItems === null && !$target->uniqueItems
@@ -707,7 +713,7 @@ final class ResponseRepresentationRules
 
     private function isObjectSchema(Schema $schema, Components $components): bool
     {
-        if ($schema->type === 'object' || $schema->properties !== []) {
+        if ($schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== []) {
             return true;
         }
         if ($schema->ref === null || !SchemaReference::isComponentSchema($schema->ref)) {
@@ -717,7 +723,7 @@ final class ResponseRepresentationRules
         $name = SchemaReference::componentName($schema->ref);
         $target = $components->schemas[$name] ?? null;
 
-        return $target !== null && ($target->type === 'object' || $target->properties !== []);
+        return $target !== null && ($target->type === OpenApi::TYPE_OBJECT || $target->properties !== []);
     }
 
     private function isPlainObjectUnionReference(Schema $reference, Components $components): bool
@@ -742,7 +748,7 @@ final class ResponseRepresentationRules
         $name = SchemaReference::componentName($ref);
         $schema = $components->schemas[$name] ?? null;
         if ($schema === null || $schema->discriminator !== null || $schema->allOf !== []
-            || $schema->properties !== [] || !in_array($schema->type, [null, 'object'], true)
+            || $schema->properties !== [] || !in_array($schema->type, [null, OpenApi::TYPE_OBJECT], true)
         ) {
             return false;
         }
@@ -771,7 +777,7 @@ final class ResponseRepresentationRules
         $schema = $components->schemas[$name] ?? null;
 
         return $schema !== null && $schema->ref === null && $schema->enum === null
-            && ($schema->type === 'object' || $schema->properties !== []);
+            && ($schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== []);
     }
 
     public function supportsErrorAlternatives(Response $response): bool
@@ -789,7 +795,7 @@ final class ResponseRepresentationRules
             if ($kind === 'json') {
                 ++$json;
             } elseif (in_array($kind, ['text', 'binary'], true)
-                && $media->schema->ref === null && $media->schema->type === 'string'
+                && $media->schema->ref === null && $media->schema->type === OpenApi::TYPE_STRING
                 && in_array($media->schema->format, [null, 'binary'], true)
                 && !$media->schema->nullable && !in_array('null', $media->schema->types, true)
                 && $media->schema->enum === null && !$media->schema->hasConst
@@ -840,6 +846,13 @@ final class ResponseRepresentationRules
     public function normalize(string $mediaType): string
     {
         return strtolower(trim(explode(';', $mediaType, 2)[0]));
+    }
+
+    private function isXmlMediaType(string $mediaType): bool
+    {
+        $normalized = $this->normalize($mediaType);
+
+        return $normalized === 'application/xml' || $normalized === 'text/xml' || str_ends_with($normalized, '+xml');
     }
 
     public function kind(string $mediaType): string

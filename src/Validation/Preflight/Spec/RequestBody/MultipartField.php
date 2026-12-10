@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\MediaTypeSyntax;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\PhpIdentifier;
 
@@ -43,12 +44,12 @@ final readonly class MultipartField
 
     public function isReference(): bool
     {
-        return isset($this->property['$ref']);
+        return isset($this->property[OpenApi::REF]);
     }
 
     public function resolvedType(): mixed
     {
-        return $this->resolved['type'] ?? null;
+        return $this->resolved[OpenApi::TYPE] ?? null;
     }
 
     public function partContentType(): string

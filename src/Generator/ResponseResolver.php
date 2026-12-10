@@ -8,6 +8,7 @@ use MaxBeckers\OpenApiGenerator\Config\FrameworkTarget;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 use MaxBeckers\OpenApiGenerator\Spec\Response;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
@@ -34,7 +35,7 @@ readonly class ResponseResolver
 
         foreach ($operation->responses as $statusCode => $response) {
             $code = (string) $statusCode;
-            $isSuccess = $code !== 'default'
+            $isSuccess = $code !== OpenApi::DEFAULT
                 && (int) $code >= 200 && (int) $code < 300;
 
             if ($isSuccess) {
@@ -55,11 +56,11 @@ readonly class ResponseResolver
         }
 
         // Without explicit 2xx responses, the `default` response describes successful responses too.
-        if ($successResponses === [] && isset($operation->responses['default'])) {
-            unset($errorResponses['default']);
-            $response = $operation->responses['default'];
-            $successResponses['default'] = $this->resolveResponseType($response, $components);
-            $successMediaResponses['default'] = $this->resolveResponseMediaTypes($response, $components);
+        if ($successResponses === [] && isset($operation->responses[OpenApi::DEFAULT])) {
+            unset($errorResponses[OpenApi::DEFAULT]);
+            $response = $operation->responses[OpenApi::DEFAULT];
+            $successResponses[OpenApi::DEFAULT] = $this->resolveResponseType($response, $components);
+            $successMediaResponses[OpenApi::DEFAULT] = $this->resolveResponseMediaTypes($response, $components);
             foreach ($response->content as $mediaType) {
                 $nullableSuccessPayload = $nullableSuccessPayload
                     || ($mediaType->schema !== null && $this->typeMapper->isNullableSchema($mediaType->schema, $components));
@@ -156,12 +157,12 @@ readonly class ResponseResolver
             $schema = $mediaType->schema;
             if ($this->responseRepresentation->kind((string) $contentType) === 'stream') {
                 $type = 'stream';
+            } elseif ($this->responseRepresentation->kind((string) $contentType) !== 'json') {
+                $type = 'string';
             } elseif ($schema !== null) {
                 $type = $this->responseRepresentation->isOpenJsonObject($schema)
                     ? 'object'
                     : $this->typeMapper->schemaToPhpType($schema, $components);
-            } elseif ($this->responseRepresentation->kind((string) $contentType) !== 'json') {
-                $type = 'string';
             } else {
                 continue;
             }
@@ -180,6 +181,12 @@ readonly class ResponseResolver
     {
         foreach ($response->content as $contentType => $mediaType) {
             $schema = $mediaType->schema;
+            if ($this->responseRepresentation->kind($contentType) === 'stream') {
+                return 'stream';
+            }
+            if ($this->responseRepresentation->kind($contentType) !== 'json') {
+                return 'string';
+            }
             if ($schema !== null) {
                 $type = $this->typeMapper->schemaToPhpType($schema, $components);
 
@@ -187,9 +194,6 @@ readonly class ResponseResolver
                     && !$this->isUnmodeledJsonObjectSchema($schema, $contentType, $components)
                     ? null
                     : $type;
-            }
-            if ($this->responseRepresentation->kind($contentType) !== 'json') {
-                return 'string';
             }
         }
 
@@ -217,8 +221,8 @@ readonly class ResponseResolver
             }
         }
 
-        if (!$hasExplicitSuccess && isset($operation->responses['default'])) {
-            foreach ($operation->responses['default']->content as $contentType => $mediaType) {
+        if (!$hasExplicitSuccess && isset($operation->responses[OpenApi::DEFAULT])) {
+            foreach ($operation->responses[OpenApi::DEFAULT]->content as $contentType => $mediaType) {
                 $schema = $mediaType->schema;
                 if ($schema !== null
                     && $this->isUnmodeledJsonObjectSchema($schema, (string) $contentType, $components)
@@ -249,7 +253,7 @@ readonly class ResponseResolver
     {
         return $this->supportsUnmodeledJsonObjectResponses()
             && $this->responseRepresentation->kind($contentType) === 'json'
-            && $schema->type === 'object'
+            && $schema->type === OpenApi::TYPE_OBJECT
             && $this->typeMapper->schemaToPhpType($schema, $components) === 'mixed';
     }
 

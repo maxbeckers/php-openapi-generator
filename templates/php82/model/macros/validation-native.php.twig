@@ -39,8 +39,8 @@
 {% if isStringType %}
 {% set patterns = prop.constraints.schema.patterns is not empty ? prop.constraints.schema.patterns : (prop.constraints.schema.pattern is not null ? [prop.constraints.schema.pattern] : []) %}
 {% for pattern in patterns %}
-{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}preg_match({{ ('~' ~ (pattern|replace({'~': '\\~'})) ~ '~u')|php_export }}, $this->{{ prop.identity.phpName }}) !== 1) {
-{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must match pattern {{ pattern|replace({"'": "\\'"}) }}.';
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}preg_match({{ ('~' ~ (pattern|pcre_regex|replace({'~': '\\~'})) ~ '~u')|php_export }}, $this->{{ prop.identity.phpName }}) !== 1) {
+{{ indent }}    $errors[] = {{ (prop.identity.phpName ~ ' must match pattern ' ~ pattern ~ '.')|php_export }};
 {{ indent }}}
 {% endfor %}
 {% endif %}

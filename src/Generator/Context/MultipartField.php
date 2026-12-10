@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator\Context;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
+
 final readonly class MultipartField implements PhpExportable
 {
     public function __construct(
@@ -50,7 +52,7 @@ final readonly class MultipartField implements PhpExportable
             repeatedScalarArray: $field['repeatedScalarArray'] ?? false,
             binaryChoice: $field['binaryChoice'] ?? false,
             repeatedBinaryChoice: $field['repeatedBinaryChoice'] ?? false,
-            maxItems: $field['maxItems'] ?? null,
+            maxItems: $field[OpenApi::MAX_ITEMS] ?? null,
             binaryObjectChoice: $field['binaryObjectChoice'] ?? false,
             json: $field['json'] ?? false,
             jsonScalar: $field['jsonScalar'] ?? false,
@@ -90,7 +92,7 @@ final readonly class MultipartField implements PhpExportable
             $field['repeatedBinaryChoice'] = true;
         }
         if ($this->maxItems !== null) {
-            $field['maxItems'] = $this->maxItems;
+            $field[OpenApi::MAX_ITEMS] = $this->maxItems;
         }
         if ($this->binaryObjectChoice) {
             $field['binaryObjectChoice'] = true;

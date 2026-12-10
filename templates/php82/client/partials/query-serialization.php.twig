@@ -14,6 +14,52 @@
         return implode('&', $pairs);
     }
 
+    /**
+     * @param list<string> $pairs
+     */
+    private function appendDeepObjectQueryPairs(
+        array &$pairs,
+        string $prefix,
+        mixed $value,
+        bool $allowReserved,
+        bool $encodeBrackets,
+    ): void {
+        if (is_object($value) && method_exists($value, 'toArray')) {
+            $value = $value->toArray();
+        }
+        if (is_array($value)) {
+            if (array_is_list($value)) {
+                foreach ($value as $index => $item) {
+                    if (is_array($item) || (is_object($item) && method_exists($item, 'toArray'))) {
+                        $this->appendDeepObjectQueryPairs(
+                            $pairs,
+                            $prefix . '%5B' . $index . '%5D',
+                            $item,
+                            $allowReserved,
+                            true,
+                        );
+                    } else {
+                        $pairs[] = $prefix . '%5B%5D='
+                            . $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved);
+                    }
+                }
+
+                return;
+            }
+            $bracketOpen = $encodeBrackets ? '%5B' : '[';
+            $bracketClose = $encodeBrackets ? '%5D' : ']';
+            foreach ($value as $key => $item) {
+                $fieldPrefix = $prefix . $bracketOpen . rawurlencode((string) $key) . $bracketClose;
+                $this->appendDeepObjectQueryPairs($pairs, $fieldPrefix, $item, $allowReserved, true);
+            }
+
+            return;
+        }
+        if ($value !== null) {
+            $pairs[] = $prefix . '=' . $this->encodeQueryValue($this->serializeParameterValue($value), $allowReserved);
+        }
+    }
+
 {% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\InvalidArgumentException'} %}
     private function encodeQueryValue(string $value, bool $allowReserved): string
     {

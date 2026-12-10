@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Generator\Context\SecuritySchemeContext;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
 
 readonly class SecurityResolver
@@ -50,8 +51,8 @@ readonly class SecurityResolver
                 $scheme->type === 'http' && $httpScheme === 'bearer',
                 $scheme->type === 'oauth2',
                 $scheme->type === 'openIdConnect' => new SecuritySchemeContext($name, $propertyName, SecuritySchemeContext::KIND_BEARER, description: $scheme->description),
-                $scheme->type === 'http' && $httpScheme !== '' => new SecuritySchemeContext($name, $propertyName, SecuritySchemeContext::KIND_HTTP, httpScheme: ucfirst($httpScheme), description: $scheme->description),
-                $scheme->type === 'apiKey' && in_array($scheme->in, ['header', 'query', 'cookie'], true) && (string) $scheme->name !== '' => new SecuritySchemeContext($name, $propertyName, SecuritySchemeContext::KIND_API_KEY, in: $scheme->in, parameterName: $scheme->name, description: $scheme->description),
+                $scheme->type === 'http' && $httpScheme !== OpenApi::REF => new SecuritySchemeContext($name, $propertyName, SecuritySchemeContext::KIND_HTTP, httpScheme: ucfirst($httpScheme), description: $scheme->description),
+                $scheme->type === 'apiKey' && in_array($scheme->in, ['header', 'query', 'cookie'], true) && (string) $scheme->name !== OpenApi::REF => new SecuritySchemeContext($name, $propertyName, SecuritySchemeContext::KIND_API_KEY, in: $scheme->in, parameterName: $scheme->name, description: $scheme->description),
                 default => null,
             };
             if ($context !== null) {

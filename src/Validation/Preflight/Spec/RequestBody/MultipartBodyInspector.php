@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\SpecValidationContext;
 
@@ -39,13 +40,13 @@ final readonly class MultipartBodyInspector
             if (!is_array($property)) {
                 continue;
             }
-            $field = $this->field($name, $property, $media['encoding'][$name] ?? []);
+            $field = $this->field($name, $property, $media[OpenApi::ENCODING][$name] ?? []);
             if ($requiresPhpSafeNames && !$field->hasPhpSafeName()) {
                 $findings->markUnsupported();
             }
             $this->fields->inspect($field, $schema, $findings);
         }
-        $this->encoding->inspect(is_array($media['encoding'] ?? null) ? $media['encoding'] : [], $properties, $findings);
+        $this->encoding->inspect(is_array($media[OpenApi::ENCODING] ?? null) ? $media[OpenApi::ENCODING] : [], $properties, $findings);
     }
 
     /** @param array<string, mixed> $property */
@@ -86,13 +87,13 @@ final readonly class MultipartBodyInspector
             return true;
         }
         $resolved = RawNode::resolveLocalSchema($schemas->unwrapMultipartObjectReference($property, $raw), $raw);
-        if ($schemas->supportsMultipartBinaryFileChoice($resolved, true) && isset($resolved['anyOf'])) {
+        if ($schemas->supportsMultipartBinaryFileChoice($resolved, true) && isset($resolved[OpenApi::ANY_OF])) {
             return true;
         }
 
-        return ($resolved['type'] ?? null) === 'array'
+        return ($resolved[OpenApi::TYPE] ?? null) === OpenApi::TYPE_ARRAY
             && ($resolved[self::ARRAY_STYLE] ?? null) === null
             && $this->context->target->usesSentinelPresence()
-            && (RawNode::resolveLocalSchema($resolved['items'] ?? [], $raw)['format'] ?? null) !== 'binary';
+            && (RawNode::resolveLocalSchema($resolved[OpenApi::ITEMS] ?? [], $raw)[OpenApi::FORMAT] ?? null) !== 'binary';
     }
 }

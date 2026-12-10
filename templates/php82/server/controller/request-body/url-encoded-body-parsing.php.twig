@@ -31,6 +31,11 @@
             [$encodedName, $encodedValue] = array_pad(explode('=', $pair, 2), 2, '');
             $name = urldecode($encodedName);
             $value = urldecode($encodedValue);
+            if (!isset($metadata[$name]) && str_ends_with($name, '[]')
+                && ($metadata[substr($name, 0, -2)]['array'] ?? false)
+            ) {
+                $name = substr($name, 0, -2);
+            }
             $field = $metadata[$name] ?? ['type' => 'string', 'array' => false];
             $value = $this->castUrlEncodedValue($value, $name, $field['type']);
             if ($field['array']) {

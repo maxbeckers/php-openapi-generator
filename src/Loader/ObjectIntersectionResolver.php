@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Loader;
 
 use Closure;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
@@ -127,8 +128,8 @@ final readonly class ObjectIntersectionResolver
         ) {
             return;
         }
-        $schema->type = 'object';
-        $schema->types = $nullable ? ['object', 'null'] : ['object'];
+        $schema->type = OpenApi::TYPE_OBJECT;
+        $schema->types = $nullable ? [OpenApi::TYPE_OBJECT, 'null'] : [OpenApi::TYPE_OBJECT];
         $schema->properties = $properties;
         $schema->required = array_values(array_unique($required));
         $schema->minProperties = $minProperties;
@@ -144,7 +145,7 @@ final readonly class ObjectIntersectionResolver
     private function hasObjectBranch(array $branches): bool
     {
         foreach ($branches as $branch) {
-            if ($branch->hasType('object')) {
+            if ($branch->hasType(OpenApi::TYPE_OBJECT) || $branch->properties !== [] || $branch->required !== []) {
                 return true;
             }
         }
@@ -172,8 +173,8 @@ final readonly class ObjectIntersectionResolver
         }
 
         $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
-        if (($types !== [] && !in_array('object', $types, true))
-            || array_diff($types, ['object', 'null']) !== []
+        if (($types !== [] && !in_array(OpenApi::TYPE_OBJECT, $types, true))
+            || array_diff($types, [OpenApi::TYPE_OBJECT, 'null']) !== []
         ) {
             return false;
         }
@@ -190,7 +191,7 @@ final readonly class ObjectIntersectionResolver
                 }
             }
         }
-        if ($schema->type === 'object' || $schema->properties !== [] || $schema->required !== []) {
+        if ($schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== [] || $schema->required !== []) {
             $branches[] = $schema;
         }
 

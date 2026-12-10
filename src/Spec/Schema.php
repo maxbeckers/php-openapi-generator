@@ -7,7 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Spec;
 class Schema
 {
     public const REFERENCE_ANNOTATIONS = [
-        'title', 'description', 'default', 'example', 'examples', 'deprecated', 'readOnly', 'writeOnly', '$comment',
+        OpenApi::TITLE, OpenApi::DESCRIPTION, OpenApi::DEFAULT, OpenApi::EXAMPLE, OpenApi::EXAMPLES, OpenApi::DEPRECATED, OpenApi::READ_ONLY, OpenApi::WRITE_ONLY, '$comment',
     ];
 
     // Core type

@@ -38,7 +38,7 @@
 {%- endif -%}
 {%- set patterns = item.patterns is not empty ? item.patterns : (item.pattern is not null ? [item.pattern] : []) -%}
 {%- for pattern in patterns -%}
-{%- set rules = rules|merge(['regex:~' ~ (pattern|replace({'~': '\\~'})) ~ '~']) -%}
+{%- set rules = rules|merge(['regex:~' ~ (pattern|pcre_regex|replace({'~': '\\~'})) ~ '~']) -%}
 {%- endfor -%}
 {%- if item.minimum is not null -%}
 {%- set rules = rules|merge([(item.exclusiveMinimum ? 'gt:' : 'gte:') ~ item.minimum]) -%}

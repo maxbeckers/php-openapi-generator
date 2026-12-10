@@ -1,5 +1,5 @@
 {% if hasEncodedRequestBodies %}
-{% set multipartMetadataType = 'array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, repeatedScalarArray?: bool, binaryChoice?: bool, repeatedBinaryChoice?: bool, maxItems?: int, binaryObjectChoice?: bool, json?: bool, jsonScalar?: bool, jsonStringObject?: bool, bracketedObject?: bool}>' %}
+{% set multipartMetadataType = 'array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, repeatedScalarArray?: bool, binaryChoice?: bool, repeatedBinaryChoice?: bool, maxItems?: int, binaryObjectChoice?: bool, json?: bool, jsonScalar?: bool, jsonStringObject?: bool, bracketedObject?: bool, deepObject?: bool}>' %}
     /**
      * Encodes multipart fields as bytes so every HTTP adapter sends identical content.
      *
@@ -13,6 +13,14 @@
     {
 {% include 'client/partials/multipart-file-metadata-validation.php.twig' %}
 
+        foreach ($metadata as $name => $field) {
+            if (!($field['deepObject'] ?? false) || !array_key_exists($name, $fields)) {
+                continue;
+            }
+            $object = $fields[$name];
+            unset($fields[$name]);
+            $this->appendDeepObjectMultipartFields($fields, $metadata, (string) $name, $object);
+        }
 {% if config.assumeBracketedMultipartObjects %}
 {% include 'client/partials/multipart-bracketed-object-fields.php.twig' %}
 {% endif %}
@@ -24,6 +32,33 @@
             'body' => implode('', $parts) . '--' . $boundary . "--\r\n",
             'contentType' => 'multipart/form-data; boundary=' . $boundary,
         ];
+    }
+
+    /**
+     * @param {{ ('%-' ~ multipartMetadataType|length ~ 's')|format('array<array-key, mixed>') }} $fields
+     * @param {{ multipartMetadataType }} $metadata
+     */
+    private function appendDeepObjectMultipartFields(array &$fields, array &$metadata, string $name, mixed $value): void
+    {
+        if (is_object($value) && method_exists($value, 'toArray')) {
+            $value = $value->toArray();
+        }
+        if (is_array($value)) {
+            $isList = array_is_list($value);
+            foreach ($value as $key => $item) {
+                $structured = is_array($item) || (is_object($item) && method_exists($item, 'toArray'));
+                $fieldName = $isList
+                    ? $name . ($structured ? '[' . $key . ']' : '[]')
+                    : $name . '[' . (string) $key . ']';
+                $this->appendDeepObjectMultipartFields($fields, $metadata, $fieldName, $item);
+            }
+
+            return;
+        }
+        if ($value !== null) {
+            $fields[$name] = $value;
+            $metadata[$name] = ['binary' => false, 'contentType' => null];
+        }
     }
 
 {% endif %}

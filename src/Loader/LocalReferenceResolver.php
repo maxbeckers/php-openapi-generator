@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Loader;
 
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\DiagnosticBag;
 use MaxBeckers\OpenApiGenerator\Validation\StructureValidator;
@@ -116,7 +117,7 @@ class LocalReferenceResolver
         }
 
         $resolved = $this->rootDocument;
-        $components = $this->rootDocument['components'] ?? [];
+        $components = $this->rootDocument[OpenApi::COMPONENTS] ?? [];
 
         if (is_array($components)) {
             $schemaImports = $this->schemaImportCollector->collect(
@@ -142,16 +143,16 @@ class LocalReferenceResolver
                     $resolvedComponents[$category][$name] = $this->resolveNode(
                         $item,
                         $this->rootPath,
-                        ['components', (string) $category, (string) $name],
+                        [OpenApi::COMPONENTS, (string) $category, (string) $name],
                         [],
                     );
                 }
             }
-            $resolved['components'] = $resolvedComponents;
+            $resolved[OpenApi::COMPONENTS] = $resolvedComponents;
         }
 
         foreach ($this->rootDocument as $key => $value) {
-            if ($key === 'components') {
+            if ($key === OpenApi::COMPONENTS) {
                 continue;
             }
 
@@ -245,7 +246,7 @@ class LocalReferenceResolver
             $this->diagnostics->add(new Diagnostic(
                 'reference.invalid',
                 Diagnostic::ERROR,
-                Diagnostic::append($pointer, '$ref'),
+                Diagnostic::append($pointer, OpenApi::REF),
                 $exception->getMessage(),
                 'Use an existing local file and JSON Pointer, with sibling fields allowed by the OpenAPI version and object type.',
                 $document,
@@ -269,8 +270,8 @@ class LocalReferenceResolver
         if ($context === 'data') {
             return $node;
         }
-        if (!ReferenceContext::isContainer($context) && isset($node['$ref'])) {
-            if (!is_string($node['$ref']) || $node['$ref'] === '') {
+        if (!ReferenceContext::isContainer($context) && isset($node[OpenApi::REF])) {
+            if (!is_string($node[OpenApi::REF]) || $node[OpenApi::REF] === '') {
                 throw new ReferenceResolutionException(
                     sprintf('Invalid $ref at %s: the reference must be a non-empty string.', $this->formatLocation($documentPath, $location)),
                 );
@@ -278,18 +279,21 @@ class LocalReferenceResolver
 
             if (count($node) > 1) {
                 $siblings = $node;
-                unset($siblings['$ref']);
-                $is31 = preg_match('/^3\.[12]\./', (string) ($this->rootDocument['openapi'] ?? '')) === 1;
-                if (!$is31 || ($context !== 'schema' && array_diff(array_keys($siblings), ['summary', 'description']) !== [])) {
+                unset($siblings[OpenApi::REF]);
+                $is31 = preg_match('/^3\.[12]\./', (string) ($this->rootDocument[OpenApi::OPENAPI] ?? '')) === 1;
+                if (!$is31) {
+                    return $this->resolveReference($node[OpenApi::REF], $documentPath, $location, $activeReferences);
+                }
+                if ($context !== OpenApi::SCHEMA && array_diff(array_keys($siblings), [OpenApi::SUMMARY, OpenApi::DESCRIPTION]) !== []) {
                     throw new ReferenceResolutionException(sprintf(
                         'Unsupported $ref siblings at %s. OpenAPI 3.1 allows schema keywords beside a schema $ref, and summary/description beside a Reference Object.',
                         $this->formatLocation($documentPath, $location),
                     ));
                 }
                 [$siblingDocument, $siblingPointer] = $this->sourceLocation($this->locationPointer($location));
-                $resolved = $this->resolveReference($node['$ref'], $documentPath, $location, $activeReferences);
-                while ($context !== 'schema' && isset($resolved['$ref'])) {
-                    $reference = $resolved['$ref'];
+                $resolved = $this->resolveReference($node[OpenApi::REF], $documentPath, $location, $activeReferences);
+                while ($context !== OpenApi::SCHEMA && isset($resolved[OpenApi::REF])) {
+                    $reference = $resolved[OpenApi::REF];
                     $hashPosition = strpos($reference, '#');
                     if ($hashPosition === false) {
                         break;
@@ -301,15 +305,15 @@ class LocalReferenceResolver
                     $activeReferences[] = $targetId;
                     $resolved = $this->resolveNode($target, $this->rootPath, $location, $activeReferences);
                 }
-                if ($context === 'schema') {
+                if ($context === OpenApi::SCHEMA) {
                     $assertions = array_filter(
                         array_keys($siblings),
                         static fn (string $key): bool => !in_array($key, Schema::REFERENCE_ANNOTATIONS, true) && !str_starts_with($key, 'x-'),
                     );
-                    if ($assertions === ['type'] && ($siblings['type'] ?? null) === 'object'
-                        && $this->referenceHasExplicitObjectType($node['$ref'], $documentPath, $location)
+                    if ($assertions === [OpenApi::TYPE] && ($siblings[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT
+                        && $this->referenceHasExplicitObjectType($node[OpenApi::REF], $documentPath, $location)
                     ) {
-                        unset($siblings['type']);
+                        unset($siblings[OpenApi::TYPE]);
                         $assertions = [];
                     }
                     if ($assertions !== []) {
@@ -317,14 +321,14 @@ class LocalReferenceResolver
                         [$targetDocument, $targetPointer] = $this->sourceLocation($pointer);
                         $this->sourceLocations->moveSubtree($pointer, $pointer . '/allOf/0');
                         $this->recordSource($location, $siblingDocument ?? $documentPath, $siblingPointer);
-                        $this->recordSource([...$location, 'allOf', '0'], $targetDocument ?? $documentPath, $targetPointer);
-                        $this->recordSource([...$location, 'allOf', '1'], $siblingDocument ?? $documentPath, $siblingPointer);
+                        $this->recordSource([...$location, OpenApi::ALL_OF, '0'], $targetDocument ?? $documentPath, $targetPointer);
+                        $this->recordSource([...$location, OpenApi::ALL_OF, '1'], $siblingDocument ?? $documentPath, $siblingPointer);
 
                         $assertionSiblings = array_intersect_key($siblings, array_fill_keys($assertions, true));
                         $intersection = [
-                            'allOf' => [
+                            OpenApi::ALL_OF => [
                                 $resolved,
-                                $this->resolveNode($assertionSiblings, $documentPath, [...$location, 'allOf', '1'], $activeReferences),
+                                $this->resolveNode($assertionSiblings, $documentPath, [...$location, OpenApi::ALL_OF, '1'], $activeReferences),
                             ],
                         ];
                         foreach ($siblings as $key => $value) {
@@ -346,28 +350,28 @@ class LocalReferenceResolver
                 return $resolved;
             }
 
-            return $this->resolveReference($node['$ref'], $documentPath, $location, $activeReferences);
+            return $this->resolveReference($node[OpenApi::REF], $documentPath, $location, $activeReferences);
         }
 
         $resolved = [];
         foreach ($node as $key => $value) {
-            if ($context === 'schema' && $key === 'discriminator' && is_array($value) && isset($value['mapping']) && is_array($value['mapping'])) {
+            if ($context === OpenApi::SCHEMA && $key === OpenApi::DISCRIMINATOR && is_array($value) && isset($value['mapping']) && is_array($value['mapping'])) {
                 foreach ($value['mapping'] as $label => $reference) {
                     if (is_string($reference)) {
                         $reference = $this->discriminatorReference($reference, $documentPath);
                         $mapping = $this->resolveReference($reference, $documentPath, $location, $activeReferences, true);
-                        $resolvedReference = $mapping['$ref'] ?? null;
+                        $resolvedReference = $mapping[OpenApi::REF] ?? null;
                         $component = is_string($resolvedReference) && str_starts_with($resolvedReference, '#/')
                             ? JsonPointer::componentFromFragment(rawurldecode(substr($resolvedReference, 1))) : null;
-                        if ($this->isBundle && ($component === null || $component[0] !== 'schemas')) {
+                        if ($this->isBundle && ($component === null || $component[0] !== OpenApi::SCHEMAS)) {
                             throw new ReferenceResolutionException(sprintf(
                                 'Bundled discriminator target "%s" at %s needs a direct root components.schemas alias.',
                                 $reference,
-                                $this->formatLocation($documentPath, [...$location, 'discriminator', 'mapping', (string) $label]),
+                                $this->formatLocation($documentPath, [...$location, OpenApi::DISCRIMINATOR, 'mapping', (string) $label]),
                             ));
                         }
                         if (is_string($resolvedReference)) {
-                            $value['mapping'][$label] = $mapping['$ref'];
+                            $value['mapping'][$label] = $mapping[OpenApi::REF];
                         }
                     }
                 }
@@ -380,7 +384,7 @@ class LocalReferenceResolver
             );
         }
 
-        if ($context === 'schema') {
+        if ($context === OpenApi::SCHEMA) {
             return RedundantStringUnion::normalize($resolved);
         }
 
@@ -407,56 +411,56 @@ class LocalReferenceResolver
             }
             $kind = match ($kind) {
                 'document' => match ($token) {
-                    'components' => 'components',
-                    'paths', 'webhooks' => 'path-map',
+                    OpenApi::COMPONENTS => OpenApi::COMPONENTS,
+                    OpenApi::PATHS, OpenApi::WEBHOOKS => 'path-map',
                     default => 'data',
                 },
-                'components' => match ($token) {
-                    'schemas' => 'schema-map',
-                    'parameters', 'headers' => 'parameter-map',
-                    'responses' => 'response-map',
-                    'requestBodies' => 'body-map',
-                    'callbacks' => 'callback-map',
-                    'examples' => 'example-map',
-                    'securitySchemes' => 'reference-map',
+                OpenApi::COMPONENTS => match ($token) {
+                    OpenApi::SCHEMAS => 'schema-map',
+                    OpenApi::PARAMETERS, OpenApi::HEADERS => 'parameter-map',
+                    OpenApi::RESPONSES => 'response-map',
+                    OpenApi::REQUEST_BODIES => 'body-map',
+                    OpenApi::CALLBACKS => 'callback-map',
+                    OpenApi::EXAMPLES => 'example-map',
+                    OpenApi::SECURITY_SCHEMES => 'reference-map',
                     default => 'data',
                 },
                 'path' => match ($token) {
                     'get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace' => 'operation',
-                    'query' => preg_match('/^3\.2\.\d+$/', (string) ($this->rootDocument['openapi'] ?? '')) === 1 ? 'operation' : 'data',
-                    'parameters' => 'parameter-list',
+                    'query' => preg_match('/^3\.2\.\d+$/', (string) ($this->rootDocument[OpenApi::OPENAPI] ?? '')) === 1 ? 'operation' : 'data',
+                    OpenApi::PARAMETERS => 'parameter-list',
                     default => 'data',
                 },
                 'operation' => match ($token) {
-                    'parameters' => 'parameter-list',
-                    'responses' => 'response-map',
-                    'requestBody' => 'body',
-                    'callbacks' => 'callback-map',
+                    OpenApi::PARAMETERS => 'parameter-list',
+                    OpenApi::RESPONSES => 'response-map',
+                    OpenApi::REQUEST_BODY => 'body',
+                    OpenApi::CALLBACKS => 'callback-map',
                     default => 'data',
                 },
                 'callback' => 'path',
                 'parameter' => match ($token) {
-                    'schema' => 'schema',
-                    'content' => 'media-map',
-                    'examples' => 'example-map',
+                    OpenApi::SCHEMA => OpenApi::SCHEMA,
+                    OpenApi::CONTENT => 'media-map',
+                    OpenApi::EXAMPLES => 'example-map',
                     default => 'data',
                 },
                 'body', 'response' => match ($token) {
-                    'content' => 'media-map',
-                    'headers' => 'parameter-map',
-                    'links' => 'reference-map',
+                    OpenApi::CONTENT => 'media-map',
+                    OpenApi::HEADERS => 'parameter-map',
+                    OpenApi::LINKS => 'reference-map',
                     default => 'data',
                 },
                 'media' => match ($token) {
-                    'schema' => 'schema',
-                    'examples' => 'example-map',
+                    OpenApi::SCHEMA => OpenApi::SCHEMA,
+                    OpenApi::EXAMPLES => 'example-map',
                     default => 'data',
                 },
-                'schema' => match ($token) {
-                    'properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas' => 'schema-map',
-                    'allOf', 'oneOf', 'anyOf', 'prefixItems' => 'schema-list',
-                    'items', 'additionalProperties', 'not', 'if', 'then', 'else', 'contains',
-                    'unevaluatedProperties', 'unevaluatedItems', 'propertyNames' => 'schema',
+                OpenApi::SCHEMA => match ($token) {
+                    OpenApi::PROPERTIES, 'patternProperties', '$defs', 'definitions', 'dependentSchemas' => 'schema-map',
+                    OpenApi::ALL_OF, OpenApi::ONE_OF, OpenApi::ANY_OF, 'prefixItems' => 'schema-list',
+                    OpenApi::ITEMS, OpenApi::ADDITIONAL_PROPERTIES, OpenApi::NOT, OpenApi::IF, OpenApi::THEN, OpenApi::ELSE, 'contains',
+                    'unevaluatedProperties', 'unevaluatedItems', OpenApi::PROPERTY_NAMES => OpenApi::SCHEMA,
                     default => 'data',
                 },
                 default => 'data',
@@ -482,7 +486,7 @@ class LocalReferenceResolver
             $reference,
         );
 
-        return is_array($target) && ($target['type'] ?? null) === 'object';
+        return is_array($target) && ($target[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT;
     }
 
     /**
@@ -511,21 +515,44 @@ class LocalReferenceResolver
                 ));
             }
             $targetId = $this->rootPath . '#' . $fragment;
-            if ($this->isBundle && $this->referenceContext($location) === 'schema'
+            if ($this->isBundle && $this->referenceContext($location) === OpenApi::SCHEMA
                 && isset($this->bundledSchemaAliases[$targetId])
             ) {
                 if ($discriminatorTarget || count($location) > 3) {
-                    return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode(JsonPointer::encodeToken($this->bundledSchemaAliases[$targetId]))];
+                    return [OpenApi::REF => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode(JsonPointer::encodeToken($this->bundledSchemaAliases[$targetId]))];
                 }
-                if (count($location) === 3 && $location[0] === 'components' && $location[1] === 'schemas') {
+                if (count($location) === 3 && $location[0] === OpenApi::COMPONENTS && $location[1] === OpenApi::SCHEMAS) {
                     ReferenceCycleGuard::assertNoCycle($targetId, $activeReferences);
                     $this->recordSource($location, $this->rootPath, $fragment);
 
                     return $this->resolveNode($target, $this->rootPath, $location, [...$activeReferences, $targetId]);
                 }
             }
+            if ($this->referenceContext($location) === OpenApi::SCHEMA
+                && (count($location) > 3 || $discriminatorTarget)
+                && JsonPointer::componentFromFragment($fragment) === null
+                && !($this->isBundle && $discriminatorTarget)
+                && isset($this->schemaTargets[$targetId])
+            ) {
+                return $this->importSchemaTarget(
+                    $target,
+                    $this->rootPath,
+                    $fragment,
+                    $targetId,
+                    $this->schemaTargets[$targetId],
+                    $activeReferences,
+                );
+            }
+            if ($this->referenceContext($location) === 'parameter'
+                && JsonPointer::componentFromFragment($fragment) === null
+            ) {
+                ReferenceCycleGuard::assertNoCycle($targetId, $activeReferences);
+                $this->recordSource($location, $this->rootPath, $fragment);
 
-            return ['$ref' => $reference];
+                return $this->resolveNode($target, $this->rootPath, $location, [...$activeReferences, $targetId]);
+            }
+
+            return [OpenApi::REF => $reference];
         }
 
         $targetPath = $isExternal
@@ -549,13 +576,13 @@ class LocalReferenceResolver
         $component = JsonPointer::componentFromFragment($fragment);
 
         if (isset($this->bundledNames[$documentPath]) && $targetPath === $this->rootPath && $component !== null) {
-            return ['$ref' => '#' . implode('/', array_map(rawurlencode(...), explode('/', $fragment)))];
+            return [OpenApi::REF => '#' . implode('/', array_map(rawurlencode(...), explode('/', $fragment)))];
         }
 
         if ($component !== null) {
             [$category, $name] = $component;
-            if ($category === 'schemas') {
-                $rootName = count($location) === 3 && $location[0] === 'components' && $location[1] === 'schemas'
+            if ($category === OpenApi::SCHEMAS) {
+                $rootName = count($location) === 3 && $location[0] === OpenApi::COMPONENTS && $location[1] === OpenApi::SCHEMAS
                     ? $location[2] : null;
                 if ($documentPath === $this->rootPath && $rootName !== null
                     && ($this->componentSources['schemas/' . $rootName] ?? null) === $targetId
@@ -592,10 +619,10 @@ class LocalReferenceResolver
 
                 ReferenceCycleGuard::assertNoExternalCycle($targetId, $activeReferences, $isExternal);
 
-                return ['$ref' => $localReference];
+                return [OpenApi::REF => $localReference];
             }
 
-            if (isset($this->rootDocument['components'][$category][$name])) {
+            if (isset($this->rootDocument[OpenApi::COMPONENTS][$category][$name])) {
                 throw new ReferenceResolutionException(
                     sprintf(
                         'External reference "%s" conflicts with existing root component "%s".',
@@ -607,27 +634,87 @@ class LocalReferenceResolver
 
             ReferenceCycleGuard::assertNoExternalCycle($targetId, $activeReferences, $isExternal);
             $this->componentSources[$componentKey] = $targetId;
-            $this->recordSource(['components', $category, $name], $targetPath, $fragment);
+            $this->recordSource([OpenApi::COMPONENTS, $category, $name], $targetPath, $fragment);
             $this->imports[$category][$name] = $this->resolveNode(
                 $target,
                 $targetPath,
-                ['components', $category, $name],
+                [OpenApi::COMPONENTS, $category, $name],
                 [...$activeReferences, $targetId],
             );
 
-            return ['$ref' => $localReference];
+            return [OpenApi::REF => $localReference];
         }
 
-        if ($this->referenceContext($location) === 'schema' && (count($location) > 3 || $discriminatorTarget)
+        if ($this->referenceContext($location) === OpenApi::SCHEMA && (count($location) > 3 || $discriminatorTarget)
             && isset($this->bundledSchemaAliases[$targetId])
         ) {
-            return ['$ref' => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode(JsonPointer::encodeToken($this->bundledSchemaAliases[$targetId]))];
+            return [OpenApi::REF => SchemaReference::COMPONENT_SCHEMA_PREFIX . rawurlencode(JsonPointer::encodeToken($this->bundledSchemaAliases[$targetId]))];
+        }
+
+        if (!$this->isBundle && $this->referenceContext($location) === OpenApi::SCHEMA && (count($location) > 3 || $discriminatorTarget)
+            && isset($this->schemaTargets[$targetId])
+        ) {
+            return $this->importSchemaTarget(
+                $target,
+                $targetPath,
+                $fragment,
+                $targetId,
+                $this->schemaTargets[$targetId],
+                $activeReferences,
+            );
         }
 
         ReferenceCycleGuard::assertNoCycle($targetId, $activeReferences);
         $this->recordSource($location, $targetPath, $fragment);
 
         return $this->resolveNode($target, $targetPath, $location, [...$activeReferences, $targetId]);
+    }
+
+    /**
+     * @param array<string, mixed> $target
+     * @param list<string> $activeReferences
+     *
+     * @return array{ '$ref': string }
+     */
+    private function importSchemaTarget(
+        array $target,
+        string $targetPath,
+        string $fragment,
+        string $targetId,
+        string $name,
+        array $activeReferences,
+    ): array {
+        $componentKey = 'schemas/' . $name;
+        $localReference = '#/components/schemas/' . JsonPointer::encodeToken($name);
+        if (isset($this->componentSources[$componentKey])) {
+            if ($this->componentSources[$componentKey] !== $targetId) {
+                throw new ReferenceResolutionException(sprintf(
+                    'Component name conflict for "%s": "%s" and "%s" resolve to the same local component.',
+                    $componentKey,
+                    $this->componentSources[$componentKey],
+                    $targetId,
+                ));
+            }
+
+            return [OpenApi::REF => $localReference];
+        }
+        if (isset($this->rootDocument[OpenApi::COMPONENTS][OpenApi::SCHEMAS][$name])) {
+            throw new ReferenceResolutionException(sprintf(
+                'External reference conflicts with existing root component "%s".',
+                $componentKey,
+            ));
+        }
+
+        $this->componentSources[$componentKey] = $targetId;
+        $this->recordSource([OpenApi::COMPONENTS, OpenApi::SCHEMAS, $name], $targetPath, $fragment);
+        $this->imports[OpenApi::SCHEMAS][$name] = $this->resolveNode(
+            $target,
+            $targetPath,
+            [OpenApi::COMPONENTS, OpenApi::SCHEMAS, $name],
+            [...$activeReferences, $targetId],
+        );
+
+        return [OpenApi::REF => $localReference];
     }
 
     /**
@@ -721,7 +808,7 @@ class LocalReferenceResolver
         }
 
         if ($path !== $this->rootPath
-            && preg_match('/^3\.2\.\d+$/', (string) ($this->rootDocument['openapi'] ?? '')) === 1
+            && preg_match('/^3\.2\.\d+$/', (string) ($this->rootDocument[OpenApi::OPENAPI] ?? '')) === 1
             && array_key_exists('$self', $this->documentCache[$path])
         ) {
             throw new ReferenceResolutionException(sprintf('OpenAPI 3.2 $self is not supported in referenced document "%s".', $path));
@@ -733,7 +820,7 @@ class LocalReferenceResolver
     private function discriminatorReference(string $reference, string $documentPath): string
     {
         $document = $this->loadDocument($documentPath);
-        if (isset($document['components']['schemas'][$reference])
+        if (isset($document[OpenApi::COMPONENTS][OpenApi::SCHEMAS][$reference])
             || (!str_contains($reference, '#') && !str_contains($reference, '/') && !str_contains($reference, '.'))
         ) {
             return SchemaReference::COMPONENT_SCHEMA_PREFIX . JsonPointer::encodeToken($reference);
@@ -751,11 +838,11 @@ class LocalReferenceResolver
     {
         foreach ($this->imports as $category => $items) {
             foreach ($items as $name => $item) {
-                if (isset($document['components'][$category][$name])) {
+                if (isset($document[OpenApi::COMPONENTS][$category][$name])) {
                     continue;
                 }
 
-                $document['components'][$category][$name] = $item;
+                $document[OpenApi::COMPONENTS][$category][$name] = $item;
             }
         }
 
@@ -785,7 +872,7 @@ class LocalReferenceResolver
      */
     private function isRootComponentLocation(array $location, string $category, string $name): bool
     {
-        return $location === ['components', $category, $name];
+        return $location === [OpenApi::COMPONENTS, $category, $name];
     }
 
     /**

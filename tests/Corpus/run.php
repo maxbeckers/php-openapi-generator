@@ -298,6 +298,7 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full, CorpusRu
         fwrite(STDOUT, "Focus: {$specification['focus']}\n");
         fflush(STDOUT);
         $input = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-apis-guru-' . bin2hex(random_bytes(6)) . '.json';
+        $stagedDirectory = null;
         $inputFailure = null;
         try {
             CorpusSupport::fetch($specification['url'], $input, 5 * 1024 * 1024);
@@ -305,11 +306,21 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full, CorpusRu
             if ($document === []) {
                 throw new RuntimeException('The downloaded document is empty.');
             }
+            if ($specification['id'] === 'digitalocean.com') {
+                $staged = CorpusSupport::stageDigitalOceanInput($input);
+                $stagedDirectory = $staged['directory'];
+                if (!unlink($input)) {
+                    throw new RuntimeException('Unable to remove the original DigitalOcean API document.');
+                }
+                $input = $staged['file'];
+            }
         } catch (Throwable $exception) {
             $inputFailure = $exception;
         }
         if ($inputFailure !== null) {
-            if (is_file($input) && !unlink($input)) {
+            if ($stagedDirectory !== null) {
+                CorpusSupport::removeDigitalOceanStagingDirectory($stagedDirectory);
+            } elseif (is_file($input) && !unlink($input)) {
                 $inputFailure = new RuntimeException('Unable to remove temporary input: ' . $input, 0, $inputFailure);
             }
             fwrite(STDERR, "[input failure] {$label}: {$inputFailure->getMessage()}\n");
@@ -345,7 +356,9 @@ function checkApisGuru(array $indexes, string $projectRoot, bool $full, CorpusRu
         } catch (Throwable $exception) {
             $generatorFailure = $exception;
         }
-        if (is_file($input) && !unlink($input)) {
+        if ($stagedDirectory !== null) {
+            CorpusSupport::removeDigitalOceanStagingDirectory($stagedDirectory);
+        } elseif (is_file($input) && !unlink($input)) {
             fwrite(STDERR, "[input failure] Unable to remove temporary input: {$input}\n");
             exit(2);
         }

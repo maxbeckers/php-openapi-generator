@@ -51,6 +51,30 @@ final class RequestBodyCheckTest extends TestCase
         self::assertSame('/paths/~1pets/post/requestBody/content/text~1plain', $diagnostics->all()[0]->pointer);
     }
 
+    public function testAcceptsEquivalentJsonAndTextObjectRepresentations(): void
+    {
+        $schema = ['$ref' => '#/components/schemas/Pet'];
+        $body = new RequestBody();
+        $body->content['application/json'] = $this->mediaType($this->referenceSchema());
+        $body->content['text/plain'] = $this->mediaType($this->referenceSchema());
+        $rawOperation = ['requestBody' => ['content' => [
+            'application/json' => ['schema' => $schema],
+            'text/plain' => ['schema' => $schema],
+        ]]];
+        $raw = [
+            'components' => ['schemas' => ['Pet' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]]]],
+            'paths' => ['/pets' => ['post' => $rawOperation]],
+        ];
+        $diagnostics = new DiagnosticBag();
+
+        (new RequestBodyCheck())->check(
+            $this->scope($body, $rawOperation),
+            $this->context($raw, $diagnostics),
+        );
+
+        self::assertSame([], $diagnostics->all());
+    }
+
     public function testReportsInvalidRequestContentType(): void
     {
         $type = "text/plain;\r\nX-Injected: value";
@@ -108,6 +132,14 @@ final class RequestBodyCheckTest extends TestCase
     {
         $schema = new Schema();
         $schema->type = 'string';
+
+        return $schema;
+    }
+
+    private function referenceSchema(): Schema
+    {
+        $schema = new Schema();
+        $schema->ref = '#/components/schemas/Pet';
 
         return $schema;
     }

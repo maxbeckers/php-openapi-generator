@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\PathItem;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
@@ -18,7 +19,7 @@ final class WebhookCheck implements SpecCheck
 
     public function check(SpecValidationContext $context): void
     {
-        foreach ($context->raw['webhooks'] ?? [] as $name => $webhook) {
+        foreach ($context->raw[OpenApi::WEBHOOKS] ?? [] as $name => $webhook) {
             if (!is_array($webhook)) {
                 continue;
             }
@@ -47,11 +48,11 @@ final class WebhookCheck implements SpecCheck
     /** @param array<string, mixed> $operation */
     private function checkPayload(array $operation, string $bodyPointer, SpecValidationContext $context): void
     {
-        $requestBody = $operation['requestBody'] ?? null;
+        $requestBody = $operation[OpenApi::REQUEST_BODY] ?? null;
         $body = is_array($requestBody) ? $context->nodeAt(RawNode::referencePointer($requestBody, $bodyPointer)) : [];
-        $content = $body['content'] ?? [];
+        $content = $body[OpenApi::CONTENT] ?? [];
         $schemas = array_filter(
-            array_map(static fn (mixed $media): mixed => is_array($media) ? ($media['schema'] ?? null) : null, is_array($content) ? $content : []),
+            array_map(static fn (mixed $media): mixed => is_array($media) ? ($media[OpenApi::SCHEMA] ?? null) : null, is_array($content) ? $content : []),
             is_array(...),
         );
         if ($schemas === []) {
@@ -65,7 +66,7 @@ final class WebhookCheck implements SpecCheck
             return;
         }
         foreach ($schemas as $schema) {
-            if (!isset($schema['$ref']) && (($schema['type'] ?? null) === 'object' || isset($schema['properties']))) {
+            if (!isset($schema[OpenApi::REF]) && (($schema[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT || isset($schema[OpenApi::PROPERTIES]))) {
                 $context->reporter->report(
                     'feature.webhook-payload',
                     $bodyPointer,

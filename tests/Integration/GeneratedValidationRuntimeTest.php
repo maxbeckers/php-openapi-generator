@@ -103,6 +103,19 @@ final class GeneratedValidationRuntimeTest extends TestCase
         self::assertStringNotContainsString('must have length >= 0.', $source);
     }
 
+    public function testQuotedPatternsProduceValidNativeValidationCode(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::NativeMethod);
+        $payloadClass = $this->namespace . '\\ValidationPayload';
+        $payload = $payloadClass::fromArray(self::validPayload([
+            'quotedPattern' => 'bad1',
+            'quotedPatternItems' => ['bad1'],
+        ]));
+
+        self::assertContains("quotedPattern must match pattern ^[a-z']+$.", $payload->validate());
+        self::assertContains("quotedPatternItems.0 must match pattern ^[a-z']+$.", $payload->validate());
+    }
+
     public function testNativeValidationEnforcesNegationConditionalsAndCompositionCardinality(): void
     {
         $this->generateValidationModels(ValidationStrategy::NativeMethod, 'advanced-schema-validation.yaml');

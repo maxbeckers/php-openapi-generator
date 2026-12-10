@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
 readonly class PhpTypeMapper
 {
@@ -34,7 +35,7 @@ readonly class PhpTypeMapper
             return $target !== null ? $this->parameterValueType($target, $components) : [null, 'string'];
         }
 
-        if ($schema->type === 'array') {
+        if ($schema->type === OpenApi::TYPE_ARRAY) {
             return $schema->items !== null ? $this->parameterValueType($schema->items, $components) : [null, 'string'];
         }
 
@@ -97,7 +98,7 @@ readonly class PhpTypeMapper
             return implode('|', array_values(array_unique($phpTypes)));
         }
 
-        if ($schema->type === 'array') {
+        if ($schema->type === OpenApi::TYPE_ARRAY) {
             return $schema->items !== null
                 ? $this->schemaToPhpType($schema->items, $components) . '[]'
                 : 'array';
@@ -135,13 +136,13 @@ readonly class PhpTypeMapper
             return implode('|', array_values(array_unique($phpTypes)));
         }
 
-        if ($schema->type === 'array') {
+        if ($schema->type === OpenApi::TYPE_ARRAY) {
             return $schema->items !== null
                 ? $this->modelPhpType($schema->items, $imports, $components) . '[]'
                 : 'array';
         }
 
-        if ($schema->type === 'object' || $schema->properties !== []) {
+        if ($schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== []) {
             return 'array';
         }
 
@@ -165,7 +166,7 @@ readonly class PhpTypeMapper
         ImportManager $imports,
         Components $components,
     ): string {
-        if ($type === 'array' && $schema->items !== null) {
+        if ($type === OpenApi::TYPE_ARRAY && $schema->items !== null) {
             $this->modelPhpType($schema->items, $imports, $components);
         }
 

@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use InvalidArgumentException;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyNaming;
-use InvalidArgumentException;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 
 /**
  * Derives PHP names (classes, interfaces, enums, properties) from OpenAPI names.
@@ -19,11 +20,11 @@ class NamingStrategy
     /** PHP reserved words that cannot be used as identifiers. */
     private const RESERVED_WORDS = [
         'abstract', 'and', 'array', 'as', 'break', 'callable', 'case', 'catch',
-        'class', 'clone', 'const', 'continue', 'declare', 'default', 'die', 'do',
-        'echo', 'else', 'elseif', 'empty', 'enddeclare', 'endfor', 'endforeach',
-        'endif', 'endswitch', 'endwhile', 'enum', 'eval', 'exit', 'extends',
+        'class', 'clone', OpenApi::CONST, 'continue', 'declare', OpenApi::DEFAULT, 'die', 'do',
+        'echo', OpenApi::ELSE, 'elseif', 'empty', 'enddeclare', 'endfor', 'endforeach',
+        'endif', 'endswitch', 'endwhile', OpenApi::ENUM, 'eval', 'exit', 'extends',
         'final', 'finally', 'fn', 'for', 'foreach', 'function', 'global', 'goto',
-        'if', 'implements', 'include', 'include_once', 'instanceof', 'insteadof',
+        OpenApi::IF, 'implements', 'include', 'include_once', 'instanceof', 'insteadof',
         'interface', 'isset', 'list', 'match', 'namespace', 'new', 'or', 'print',
         'private', 'protected', 'public', 'readonly', 'require', 'require_once',
         'return', 'static', 'switch', 'throw', 'trait', 'try', 'unset', 'use',

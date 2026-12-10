@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight;
 
-use MaxBeckers\OpenApiGenerator\Support\IntegerMath;
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
+use MaxBeckers\OpenApiGenerator\Support\IntegerMath;
 
 final class IntersectionAnalyzer
 {
@@ -21,7 +22,7 @@ final class IntersectionAnalyzer
      */
     public function hasConflictingIntersectionTypes(array $node, array $componentSchemas): bool
     {
-        if (!isset($node['allOf']) && !isset($node['$ref'])) {
+        if (!isset($node[OpenApi::ALL_OF]) && !isset($node[OpenApi::REF])) {
             return false;
         }
 
@@ -46,7 +47,7 @@ final class IntersectionAnalyzer
      */
     public function scalarIntersectionStatus(array $node, array $componentSchemas): string
     {
-        if (!isset($node['allOf']) && !isset($node['$ref'])) {
+        if (!isset($node[OpenApi::ALL_OF]) && !isset($node[OpenApi::REF])) {
             return 'unsupported';
         }
         $compositionStatus = $this->scalarCompositionIntersectionStatus($node, $componentSchemas);
@@ -75,10 +76,10 @@ final class IntersectionAnalyzer
         $allowsNull = null;
         foreach ($leaves as $leaf) {
             $allowed = [
-                '$ref', 'allOf', ...Schema::REFERENCE_ANNOTATIONS, 'x-*',
-                'type', 'nullable', 'format', 'enum', 'const', 'minLength', 'maxLength', 'pattern',
-                'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
-                'minItems', 'maxItems', 'uniqueItems', 'items',
+                OpenApi::REF, OpenApi::ALL_OF, ...Schema::REFERENCE_ANNOTATIONS, 'x-*',
+                OpenApi::TYPE, OpenApi::NULLABLE, OpenApi::FORMAT, OpenApi::ENUM, OpenApi::CONST, OpenApi::MIN_LENGTH, OpenApi::MAX_LENGTH, OpenApi::PATTERN,
+                OpenApi::MINIMUM, OpenApi::MAXIMUM, OpenApi::EXCLUSIVE_MINIMUM, OpenApi::EXCLUSIVE_MAXIMUM, OpenApi::MULTIPLE_OF,
+                OpenApi::MIN_ITEMS, OpenApi::MAX_ITEMS, OpenApi::UNIQUE_ITEMS, OpenApi::ITEMS,
             ];
             foreach (array_keys($leaf) as $keyword) {
                 if (in_array($keyword, $allowed, true) || str_starts_with((string) $keyword, 'x-')) {
@@ -87,13 +88,13 @@ final class IntersectionAnalyzer
 
                 return 'unsupported';
             }
-            if (isset($leaf['type'])) {
-                $types = is_array($leaf['type']) ? $leaf['type'] : [$leaf['type']];
+            if (isset($leaf[OpenApi::TYPE])) {
+                $types = is_array($leaf[OpenApi::TYPE]) ? $leaf[OpenApi::TYPE] : [$leaf[OpenApi::TYPE]];
                 if ($types === [] || array_diff($types, ['string', 'integer', 'number', 'boolean', 'array', 'null']) !== []) {
                     return 'unsupported';
                 }
                 $hasType = true;
-                $leafAllowsNull = in_array('null', $types, true) || ($leaf['nullable'] ?? false) === true;
+                $leafAllowsNull = in_array('null', $types, true) || ($leaf[OpenApi::NULLABLE] ?? false) === true;
                 $allowsNull = $allowsNull === null ? $leafAllowsNull : $allowsNull && $leafAllowsNull;
                 if ($typeSet === null) {
                     $typeSet = $types;
@@ -111,7 +112,7 @@ final class IntersectionAnalyzer
                     }
                 }
             }
-            $values = $leaf['enum'] ?? (array_key_exists('const', $leaf) ? [$leaf['const']] : null);
+            $values = $leaf[OpenApi::ENUM] ?? (array_key_exists(OpenApi::CONST, $leaf) ? [$leaf[OpenApi::CONST]] : null);
             if ($values !== null) {
                 if (!is_array($values)) {
                     return 'unsupported';
@@ -123,56 +124,56 @@ final class IntersectionAnalyzer
                     return 'unsatisfiable';
                 }
             }
-            if (isset($leaf['minLength'])) {
-                $minLength = max($minLength ?? $leaf['minLength'], $leaf['minLength']);
+            if (isset($leaf[OpenApi::MIN_LENGTH])) {
+                $minLength = max($minLength ?? $leaf[OpenApi::MIN_LENGTH], $leaf[OpenApi::MIN_LENGTH]);
             }
-            if (isset($leaf['maxLength'])) {
-                $maxLength = min($maxLength ?? $leaf['maxLength'], $leaf['maxLength']);
+            if (isset($leaf[OpenApi::MAX_LENGTH])) {
+                $maxLength = min($maxLength ?? $leaf[OpenApi::MAX_LENGTH], $leaf[OpenApi::MAX_LENGTH]);
             }
-            if (isset($leaf['minimum']) || (isset($leaf['exclusiveMinimum']) && !is_bool($leaf['exclusiveMinimum']))) {
-                $value = $leaf['minimum'] ?? $leaf['exclusiveMinimum'];
-                $exclusive = is_bool($leaf['exclusiveMinimum'] ?? null) ? $leaf['exclusiveMinimum'] : isset($leaf['exclusiveMinimum']);
+            if (isset($leaf[OpenApi::MINIMUM]) || (isset($leaf[OpenApi::EXCLUSIVE_MINIMUM]) && !is_bool($leaf[OpenApi::EXCLUSIVE_MINIMUM]))) {
+                $value = $leaf[OpenApi::MINIMUM] ?? $leaf[OpenApi::EXCLUSIVE_MINIMUM];
+                $exclusive = is_bool($leaf[OpenApi::EXCLUSIVE_MINIMUM] ?? null) ? $leaf[OpenApi::EXCLUSIVE_MINIMUM] : isset($leaf[OpenApi::EXCLUSIVE_MINIMUM]);
                 if ($minimum === null || $value > $minimum || (($value <=> $minimum) === 0 && $exclusive)) {
                     $minimum = $value;
                     $exclusiveMinimum = $exclusive;
                 }
             }
-            if (isset($leaf['maximum']) || (isset($leaf['exclusiveMaximum']) && !is_bool($leaf['exclusiveMaximum']))) {
-                $value = $leaf['maximum'] ?? $leaf['exclusiveMaximum'];
-                $exclusive = is_bool($leaf['exclusiveMaximum'] ?? null) ? $leaf['exclusiveMaximum'] : isset($leaf['exclusiveMaximum']);
+            if (isset($leaf[OpenApi::MAXIMUM]) || (isset($leaf[OpenApi::EXCLUSIVE_MAXIMUM]) && !is_bool($leaf[OpenApi::EXCLUSIVE_MAXIMUM]))) {
+                $value = $leaf[OpenApi::MAXIMUM] ?? $leaf[OpenApi::EXCLUSIVE_MAXIMUM];
+                $exclusive = is_bool($leaf[OpenApi::EXCLUSIVE_MAXIMUM] ?? null) ? $leaf[OpenApi::EXCLUSIVE_MAXIMUM] : isset($leaf[OpenApi::EXCLUSIVE_MAXIMUM]);
                 if ($maximum === null || $value < $maximum || (($value <=> $maximum) === 0 && $exclusive)) {
                     $maximum = $value;
                     $exclusiveMaximum = $exclusive;
                 }
             }
-            if (isset($leaf['multipleOf'])) {
+            if (isset($leaf[OpenApi::MULTIPLE_OF])) {
                 if ($multipleOf === null) {
-                    $multipleOf = $leaf['multipleOf'];
-                } elseif (($multipleOf <=> $leaf['multipleOf']) !== 0) {
-                    if (!is_int($multipleOf) || !is_int($leaf['multipleOf'])
-                        || $multipleOf < 1 || $leaf['multipleOf'] < 1
+                    $multipleOf = $leaf[OpenApi::MULTIPLE_OF];
+                } elseif (($multipleOf <=> $leaf[OpenApi::MULTIPLE_OF]) !== 0) {
+                    if (!is_int($multipleOf) || !is_int($leaf[OpenApi::MULTIPLE_OF])
+                        || $multipleOf < 1 || $leaf[OpenApi::MULTIPLE_OF] < 1
                     ) {
                         return 'unsupported';
                     }
-                    $gcd = IntegerMath::greatestCommonDivisor($multipleOf, $leaf['multipleOf']);
+                    $gcd = IntegerMath::greatestCommonDivisor($multipleOf, $leaf[OpenApi::MULTIPLE_OF]);
                     $factor = intdiv($multipleOf, $gcd);
-                    if ($factor > intdiv(PHP_INT_MAX, $leaf['multipleOf'])) {
+                    if ($factor > intdiv(PHP_INT_MAX, $leaf[OpenApi::MULTIPLE_OF])) {
                         return 'unsupported';
                     }
-                    $multipleOf = $factor * $leaf['multipleOf'];
+                    $multipleOf = $factor * $leaf[OpenApi::MULTIPLE_OF];
                 }
             }
-            if (isset($leaf['format']) && !in_array($leaf['format'], $formats, true)) {
-                $formats[] = $leaf['format'];
+            if (isset($leaf[OpenApi::FORMAT]) && !in_array($leaf[OpenApi::FORMAT], $formats, true)) {
+                $formats[] = $leaf[OpenApi::FORMAT];
             }
-            if (isset($leaf['minItems'])) {
-                $minItems = max($minItems ?? $leaf['minItems'], $leaf['minItems']);
+            if (isset($leaf[OpenApi::MIN_ITEMS])) {
+                $minItems = max($minItems ?? $leaf[OpenApi::MIN_ITEMS], $leaf[OpenApi::MIN_ITEMS]);
             }
-            if (isset($leaf['maxItems'])) {
-                $maxItems = min($maxItems ?? $leaf['maxItems'], $leaf['maxItems']);
+            if (isset($leaf[OpenApi::MAX_ITEMS])) {
+                $maxItems = min($maxItems ?? $leaf[OpenApi::MAX_ITEMS], $leaf[OpenApi::MAX_ITEMS]);
             }
-            if (isset($leaf['items']) && is_array($leaf['items']) && $leaf['items'] !== []) {
-                $itemSchemas[] = $leaf['items'];
+            if (isset($leaf[OpenApi::ITEMS]) && is_array($leaf[OpenApi::ITEMS]) && $leaf[OpenApi::ITEMS] !== []) {
+                $itemSchemas[] = $leaf[OpenApi::ITEMS];
             }
         }
         $nonNullTypes = array_values(array_filter($typeSet ?? [], static fn (mixed $type): bool => $type !== 'null'));
@@ -213,9 +214,9 @@ final class IntersectionAnalyzer
             }
         }
         if (count($itemSchemas) > 1) {
-            $itemStatus = $this->scalarIntersectionStatus(['allOf' => $itemSchemas], $componentSchemas);
+            $itemStatus = $this->scalarIntersectionStatus([OpenApi::ALL_OF => $itemSchemas], $componentSchemas);
             if ($itemStatus === 'unsupported') {
-                $itemStatus = $this->objectIntersectionStatus(['allOf' => $itemSchemas], $componentSchemas);
+                $itemStatus = $this->objectIntersectionStatus([OpenApi::ALL_OF => $itemSchemas], $componentSchemas);
             }
             if ($itemStatus === 'unsatisfiable') {
                 if (($minItems ?? 0) > 0) {
@@ -242,7 +243,7 @@ final class IntersectionAnalyzer
      */
     public function objectIntersectionStatus(array $node, array $componentSchemas, array $visited = []): string
     {
-        if (!isset($node['allOf']) && !isset($node['$ref'])) {
+        if (!isset($node[OpenApi::ALL_OF]) && !isset($node[OpenApi::REF])) {
             return 'unsupported';
         }
         $branches = [];
@@ -253,10 +254,11 @@ final class IntersectionAnalyzer
         $visited += array_fill_keys($resolvedRefs, true);
         $hasObjectBranch = false;
         foreach ($branches as $branch) {
-            $types = is_array($branch['type'] ?? null)
-                ? $branch['type']
-                : (isset($branch['type']) ? [$branch['type']] : []);
-            $hasObjectBranch = $hasObjectBranch || in_array('object', $types, true);
+            $types = is_array($branch[OpenApi::TYPE] ?? null)
+                ? $branch[OpenApi::TYPE]
+                : (isset($branch[OpenApi::TYPE]) ? [$branch[OpenApi::TYPE]] : []);
+            $hasObjectBranch = $hasObjectBranch || in_array('object', $types, true)
+                || isset($branch[OpenApi::PROPERTIES]) || isset($branch[OpenApi::REQUIRED]);
         }
 
         $propertySchemas = [];
@@ -265,21 +267,21 @@ final class IntersectionAnalyzer
         $maxProperties = null;
         $closedObjectProperties = [];
         foreach ($branches as $branch) {
-            foreach ($branch['properties'] ?? [] as $name => $property) {
+            foreach ($branch[OpenApi::PROPERTIES] ?? [] as $name => $property) {
                 if (!is_array($property)) {
                     return 'unsupported';
                 }
                 $propertySchemas[$name][] = $property;
             }
-            $requiredProperties = array_merge($requiredProperties, $branch['required'] ?? []);
-            if (isset($branch['minProperties'])) {
-                $minProperties = max($minProperties ?? $branch['minProperties'], $branch['minProperties']);
+            $requiredProperties = array_merge($requiredProperties, $branch[OpenApi::REQUIRED] ?? []);
+            if (isset($branch[OpenApi::MIN_PROPERTIES])) {
+                $minProperties = max($minProperties ?? $branch[OpenApi::MIN_PROPERTIES], $branch[OpenApi::MIN_PROPERTIES]);
             }
-            if (isset($branch['maxProperties'])) {
-                $maxProperties = min($maxProperties ?? $branch['maxProperties'], $branch['maxProperties']);
+            if (isset($branch[OpenApi::MAX_PROPERTIES])) {
+                $maxProperties = min($maxProperties ?? $branch[OpenApi::MAX_PROPERTIES], $branch[OpenApi::MAX_PROPERTIES]);
             }
-            if (array_key_exists('additionalProperties', $branch) && $branch['additionalProperties'] === false) {
-                $closedObjectProperties[] = array_map('strval', array_keys($branch['properties'] ?? []));
+            if (array_key_exists(OpenApi::ADDITIONAL_PROPERTIES, $branch) && $branch[OpenApi::ADDITIONAL_PROPERTIES] === false) {
+                $closedObjectProperties[] = array_map('strval', array_keys($branch[OpenApi::PROPERTIES] ?? []));
             }
         }
         if (!$hasObjectBranch) {
@@ -295,7 +297,7 @@ final class IntersectionAnalyzer
                 return 'unsupported';
             }
         }
-        foreach ($propertySchemas as $schemas) {
+        foreach ($propertySchemas as $name => $schemas) {
             if (count($schemas) < 2) {
                 continue;
             }
@@ -314,10 +316,20 @@ final class IntersectionAnalyzer
             if (\MaxBeckers\OpenApiGenerator\Loader\NullableReferenceIntersection::supportsRaw($schemas, $componentSchemas)) {
                 continue;
             }
-            $propertyIntersection = ['allOf' => $schemas];
+            $propertyIntersection = [OpenApi::ALL_OF => $schemas];
             $status = $this->scalarIntersectionStatus($propertyIntersection, $componentSchemas);
             if ($status === 'unsupported') {
                 $status = $this->objectIntersectionStatus($propertyIntersection, $componentSchemas, $visited);
+            }
+            $isRequiredProperty = in_array((string) $name, $requiredProperties, true);
+            $isArrayProperty = array_filter(
+                $schemas,
+                static fn (array $schema): bool => ($schema[OpenApi::TYPE] ?? null) === OpenApi::TYPE_ARRAY,
+            ) !== [];
+            if ($status === 'unsatisfiable' && $resolvedRefs === []
+                && !$isRequiredProperty && !$isArrayProperty
+            ) {
+                continue;
             }
             if ($status !== 'supported') {
                 return $status;
@@ -334,10 +346,10 @@ final class IntersectionAnalyzer
      */
     public function containsObjectComposition(array $node, array $componentSchemas, array $visited = []): bool
     {
-        if (($node['type'] ?? null) === 'object' || isset($node['properties'])) {
+        if (($node[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT || isset($node[OpenApi::PROPERTIES])) {
             return true;
         }
-        $ref = $node['$ref'] ?? null;
+        $ref = $node[OpenApi::REF] ?? null;
         if (is_string($ref) && SchemaReference::isComponentSchema($ref)) {
             $name = SchemaReference::componentName($ref);
             if (!isset($visited[$name]) && isset($componentSchemas[$name]) && is_array($componentSchemas[$name])
@@ -346,54 +358,13 @@ final class IntersectionAnalyzer
                 return true;
             }
         }
-        foreach ($node['allOf'] ?? [] as $member) {
+        foreach ($node[OpenApi::ALL_OF] ?? [] as $member) {
             if (is_array($member) && $this->containsObjectComposition($member, $componentSchemas, $visited)) {
                 return true;
             }
         }
 
         return false;
-    }
-
-    /**
-     * @param array<string, mixed> $node
-     * @param array<string, mixed> $componentSchemas
-     * @param array<string, true> $visited
-     * @param list<list<string>> $typeSets
-     */
-    private function collectIntersectionTypes(array $node, array $componentSchemas, array $visited, array &$typeSets): void
-    {
-        $types = $node['type'] ?? null;
-        $types = is_string($types) ? [$types] : $types;
-        if (is_array($types) && $types !== []) {
-            $stringTypes = array_values(array_filter($types, 'is_string'));
-            if (count($stringTypes) === count($types)
-                && array_diff($stringTypes, ['null', 'boolean', 'object', 'array', 'number', 'integer', 'string']) === []
-            ) {
-                if (in_array('number', $stringTypes, true)) {
-                    $stringTypes[] = 'integer';
-                }
-                if (($node['nullable'] ?? false) === true) {
-                    $stringTypes[] = 'null';
-                }
-                $typeSets[] = array_values(array_unique($stringTypes));
-            }
-        }
-
-        $ref = $node['$ref'] ?? null;
-        if (is_string($ref) && SchemaReference::isComponentSchema($ref)) {
-            $name = SchemaReference::componentName($ref);
-            if (!isset($visited[$name]) && isset($componentSchemas[$name]) && is_array($componentSchemas[$name])) {
-                $this->collectIntersectionTypes($componentSchemas[$name], $componentSchemas, $visited + [$name => true], $typeSets);
-            }
-        }
-        if (is_array($node['allOf'] ?? null)) {
-            foreach ($node['allOf'] as $member) {
-                if (is_array($member)) {
-                    $this->collectIntersectionTypes($member, $componentSchemas, $visited, $typeSets);
-                }
-            }
-        }
     }
 
     /**
@@ -409,7 +380,7 @@ final class IntersectionAnalyzer
                 return false;
             }
             foreach ($leaves as $leaf) {
-                $types = $leaf['type'] ?? null;
+                $types = $leaf[OpenApi::TYPE] ?? null;
                 $types = is_array($types) ? $types : (is_string($types) ? [$types] : []);
                 if ($types !== [] && array_diff($types, ['string', 'integer', 'number', 'boolean', 'array', 'null']) === []) {
                     $typeSets[] = $types;
@@ -419,8 +390,8 @@ final class IntersectionAnalyzer
 
         $intersection = null;
         foreach ($typeSets as $types) {
-            if (in_array('number', $types, true)) {
-                $types[] = 'integer';
+            if (in_array(OpenApi::TYPE_NUMBER, $types, true)) {
+                $types[] = OpenApi::TYPE_INTEGER;
             }
             $intersection = $intersection === null ? $types : array_intersect($intersection, $types);
             if ($intersection === []) {
@@ -434,20 +405,61 @@ final class IntersectionAnalyzer
     /**
      * @param array<string, mixed> $node
      * @param array<string, mixed> $componentSchemas
+     * @param array<string, true> $visited
+     * @param list<list<string>> $typeSets
+     */
+    private function collectIntersectionTypes(array $node, array $componentSchemas, array $visited, array &$typeSets): void
+    {
+        $types = $node[OpenApi::TYPE] ?? null;
+        $types = is_string($types) ? [$types] : $types;
+        if (is_array($types) && $types !== []) {
+            $stringTypes = array_values(array_filter($types, 'is_string'));
+            if (count($stringTypes) === count($types)
+                && array_diff($stringTypes, ['null', 'boolean', 'object', 'array', 'number', 'integer', 'string']) === []
+            ) {
+                if (in_array('number', $stringTypes, true)) {
+                    $stringTypes[] = 'integer';
+                }
+                if (($node[OpenApi::NULLABLE] ?? false) === true) {
+                    $stringTypes[] = 'null';
+                }
+                $typeSets[] = array_values(array_unique($stringTypes));
+            }
+        }
+
+        $ref = $node[OpenApi::REF] ?? null;
+        if (is_string($ref) && SchemaReference::isComponentSchema($ref)) {
+            $name = SchemaReference::componentName($ref);
+            if (!isset($visited[$name]) && isset($componentSchemas[$name]) && is_array($componentSchemas[$name])) {
+                $this->collectIntersectionTypes($componentSchemas[$name], $componentSchemas, $visited + [$name => true], $typeSets);
+            }
+        }
+        if (is_array($node[OpenApi::ALL_OF] ?? null)) {
+            foreach ($node[OpenApi::ALL_OF] as $member) {
+                if (is_array($member)) {
+                    $this->collectIntersectionTypes($member, $componentSchemas, $visited, $typeSets);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $componentSchemas
      *
      * @return 'supported'|'unsupported'|'unsatisfiable'|null
      */
     private function scalarCompositionIntersectionStatus(array $node, array $componentSchemas): ?string
     {
-        if (!is_array($node['allOf'] ?? null)) {
+        if (!is_array($node[OpenApi::ALL_OF] ?? null)) {
             return null;
         }
 
         $compositionIndex = null;
         $composition = null;
-        foreach ($node['allOf'] as $index => $member) {
-            if (!is_array($member) || !isset($member['oneOf']) || !is_array($member['oneOf'])
-                || $member['oneOf'] === [] || isset($member['anyOf'])
+        foreach ($node[OpenApi::ALL_OF] as $index => $member) {
+            if (!is_array($member) || !isset($member[OpenApi::ONE_OF]) || !is_array($member[OpenApi::ONE_OF])
+                || $member[OpenApi::ONE_OF] === [] || isset($member[OpenApi::ANY_OF])
             ) {
                 continue;
             }
@@ -461,11 +473,11 @@ final class IntersectionAnalyzer
             return null;
         }
 
-        $branches = $composition['oneOf'];
-        $otherAssertions = array_values($node['allOf']);
+        $branches = $composition[OpenApi::ONE_OF];
+        $otherAssertions = array_values($node[OpenApi::ALL_OF]);
         unset($otherAssertions[$compositionIndex]);
-        unset($composition['oneOf'], $composition['anyOf']);
-        if (isset($composition['$ref'])) {
+        unset($composition[OpenApi::ONE_OF], $composition[OpenApi::ANY_OF]);
+        if (isset($composition[OpenApi::REF])) {
             return null;
         }
         if ($composition !== []) {
@@ -475,7 +487,7 @@ final class IntersectionAnalyzer
             return null;
         }
         foreach ($otherAssertions as $assertion) {
-            if (is_array($assertion) && isset($assertion['$ref'])) {
+            if (is_array($assertion) && isset($assertion[OpenApi::REF])) {
                 return null;
             }
         }
@@ -485,7 +497,7 @@ final class IntersectionAnalyzer
             if (!is_array($branch)) {
                 return 'unsupported';
             }
-            $status = $this->scalarIntersectionStatus(['allOf' => [$branch, ...$otherAssertions]], $componentSchemas);
+            $status = $this->scalarIntersectionStatus([OpenApi::ALL_OF => [$branch, ...$otherAssertions]], $componentSchemas);
             if ($status === 'unsupported') {
                 return 'unsupported';
             }
@@ -567,8 +579,8 @@ final class IntersectionAnalyzer
         array &$branches,
         array &$resolvedRefs,
     ): bool {
-        if (isset($node['$ref']) && is_string($node['$ref'])) {
-            $ref = $node['$ref'];
+        if (isset($node[OpenApi::REF]) && is_string($node[OpenApi::REF])) {
+            $ref = $node[OpenApi::REF];
             if (!SchemaReference::isComponentSchema($ref)) {
                 return false;
             }
@@ -581,46 +593,46 @@ final class IntersectionAnalyzer
             if (!$this->collectObjectIntersectionBranches($componentSchemas[$name], $componentSchemas, $visited, $branches, $resolvedRefs)) {
                 return false;
             }
-            unset($node['$ref']);
+            unset($node[OpenApi::REF]);
         }
 
-        $types = is_array($node['type'] ?? null)
-            ? $node['type']
-            : (isset($node['type']) ? [$node['type']] : []);
+        $types = is_array($node[OpenApi::TYPE] ?? null)
+            ? $node[OpenApi::TYPE]
+            : (isset($node[OpenApi::TYPE]) ? [$node[OpenApi::TYPE]] : []);
         if (($types !== [] && !in_array('object', $types, true))
             || array_diff($types, ['object', 'null']) !== []
         ) {
             return false;
         }
-        if (isset($node['properties']) && !is_array($node['properties'])) {
+        if (isset($node[OpenApi::PROPERTIES]) && !is_array($node[OpenApi::PROPERTIES])) {
             return false;
         }
-        if (isset($node['required']) && !is_array($node['required'])) {
+        if (isset($node[OpenApi::REQUIRED]) && !is_array($node[OpenApi::REQUIRED])) {
             return false;
         }
         foreach (array_keys($node) as $keyword) {
             if (in_array($keyword, [
-                'allOf', ...Schema::REFERENCE_ANNOTATIONS, 'x-*', 'type', 'properties', 'required',
-                'additionalProperties', 'discriminator', 'nullable', 'minProperties', 'maxProperties', 'not',
+                OpenApi::ALL_OF, ...Schema::REFERENCE_ANNOTATIONS, 'x-*', OpenApi::TYPE, OpenApi::PROPERTIES, OpenApi::REQUIRED,
+                OpenApi::ADDITIONAL_PROPERTIES, OpenApi::DISCRIMINATOR, OpenApi::NULLABLE, OpenApi::MIN_PROPERTIES, OpenApi::MAX_PROPERTIES, OpenApi::NOT,
             ], true) || str_starts_with((string) $keyword, 'x-')) {
                 continue;
             }
 
             return false;
         }
-        if (!in_array($node['additionalProperties'] ?? true, [true, false], true)) {
+        if (!in_array($node[OpenApi::ADDITIONAL_PROPERTIES] ?? true, [true, false], true)) {
             return false;
         }
-        if (isset($node['allOf'])) {
-            if (!is_array($node['allOf'])) {
+        if (isset($node[OpenApi::ALL_OF])) {
+            if (!is_array($node[OpenApi::ALL_OF])) {
                 return false;
             }
             $base = $node;
-            unset($base['allOf']);
+            unset($base[OpenApi::ALL_OF]);
             if (array_diff(array_keys($base), [...Schema::REFERENCE_ANNOTATIONS, 'x-*']) !== []) {
                 $branches[] = $base;
             }
-            foreach ($node['allOf'] as $member) {
+            foreach ($node[OpenApi::ALL_OF] as $member) {
                 if (!is_array($member)
                     || !$this->collectObjectIntersectionBranches($member, $componentSchemas, $visited, $branches, $resolvedRefs)
                 ) {
@@ -630,7 +642,7 @@ final class IntersectionAnalyzer
 
             return true;
         }
-        if (($node['type'] ?? null) === 'object' || ($node['properties'] ?? []) !== [] || ($node['required'] ?? []) !== []) {
+        if (($node[OpenApi::TYPE] ?? null) === OpenApi::TYPE_OBJECT || ($node[OpenApi::PROPERTIES] ?? []) !== [] || ($node[OpenApi::REQUIRED] ?? []) !== []) {
             $branches[] = $node;
         }
 
@@ -645,7 +657,7 @@ final class IntersectionAnalyzer
      */
     private function collectScalarIntersectionLeaves(array $node, array $componentSchemas, array $visited, array &$leaves): bool
     {
-        if (isset($node['anyOf'])) {
+        if (isset($node[OpenApi::ANY_OF])) {
             $nullableUnion = $this->nullableScalarUnion($node);
             if ($nullableUnion === null) {
                 return false;
@@ -653,8 +665,8 @@ final class IntersectionAnalyzer
             $node = $nullableUnion;
         }
 
-        if (isset($node['$ref']) && is_string($node['$ref'])) {
-            $ref = $node['$ref'];
+        if (isset($node[OpenApi::REF]) && is_string($node[OpenApi::REF])) {
+            $ref = $node[OpenApi::REF];
             if (!SchemaReference::isComponentSchema($ref)) {
                 return false;
             }
@@ -666,18 +678,18 @@ final class IntersectionAnalyzer
             if (!$this->collectScalarIntersectionLeaves($componentSchemas[$name], $componentSchemas, $visited, $leaves)) {
                 return false;
             }
-            unset($node['$ref']);
+            unset($node[OpenApi::REF]);
         }
-        if (isset($node['allOf'])) {
-            if (!is_array($node['allOf'])) {
+        if (isset($node[OpenApi::ALL_OF])) {
+            if (!is_array($node[OpenApi::ALL_OF])) {
                 return false;
             }
             $base = $node;
-            unset($base['allOf']);
+            unset($base[OpenApi::ALL_OF]);
             if (array_diff(array_keys($base), [...Schema::REFERENCE_ANNOTATIONS, 'x-*']) !== []) {
                 $leaves[] = $base;
             }
-            foreach ($node['allOf'] as $member) {
+            foreach ($node[OpenApi::ALL_OF] as $member) {
                 if (!is_array($member) || !$this->collectScalarIntersectionLeaves($member, $componentSchemas, $visited, $leaves)) {
                     return false;
                 }
@@ -699,35 +711,35 @@ final class IntersectionAnalyzer
      */
     private function nullableScalarUnion(array $node): ?array
     {
-        if ($this->supportsOpenApi30Nullable || !is_array($node['anyOf']) || count($node['anyOf']) !== 2
-            || array_diff(array_keys($node), ['anyOf', ...Schema::REFERENCE_ANNOTATIONS, 'x-*']) !== []
+        if ($this->supportsOpenApi30Nullable || !is_array($node[OpenApi::ANY_OF]) || count($node[OpenApi::ANY_OF]) !== 2
+            || array_diff(array_keys($node), [OpenApi::ANY_OF, ...Schema::REFERENCE_ANNOTATIONS, 'x-*']) !== []
         ) {
             return null;
         }
 
         $scalarBranch = null;
         $hasNullBranch = false;
-        foreach ($node['anyOf'] as $branch) {
+        foreach ($node[OpenApi::ANY_OF] as $branch) {
             if (!is_array($branch)) {
                 return null;
             }
-            if (($branch['type'] ?? null) === 'null'
-                && array_diff(array_keys($branch), ['type', ...Schema::REFERENCE_ANNOTATIONS, 'x-*']) === []
+            if (($branch[OpenApi::TYPE] ?? null) === 'null'
+                && array_diff(array_keys($branch), [OpenApi::TYPE, ...Schema::REFERENCE_ANNOTATIONS, 'x-*']) === []
             ) {
                 $hasNullBranch = true;
                 continue;
             }
             if ($scalarBranch !== null
-                || !in_array($branch['type'] ?? null, ['string', 'integer', 'number', 'boolean'], true)
-                || isset($branch['$ref']) || isset($branch['allOf']) || isset($branch['oneOf']) || isset($branch['anyOf'])
-                || isset($branch['properties']) || isset($branch['items'])
+                || !in_array($branch[OpenApi::TYPE] ?? null, ['string', 'integer', 'number', 'boolean'], true)
+                || isset($branch[OpenApi::REF]) || isset($branch[OpenApi::ALL_OF]) || isset($branch[OpenApi::ONE_OF]) || isset($branch[OpenApi::ANY_OF])
+                || isset($branch[OpenApi::PROPERTIES]) || isset($branch[OpenApi::ITEMS])
             ) {
                 return null;
             }
             $supportedKeywords = [
-                'type', 'enum', 'format', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
-                'multipleOf', 'minLength', 'maxLength', 'pattern', 'description', 'title', 'default', 'example',
-                'examples', 'deprecated', 'readOnly', 'writeOnly', '$comment', 'nullable',
+                OpenApi::TYPE, OpenApi::ENUM, OpenApi::FORMAT, OpenApi::MINIMUM, OpenApi::MAXIMUM, OpenApi::EXCLUSIVE_MINIMUM, OpenApi::EXCLUSIVE_MAXIMUM,
+                OpenApi::MULTIPLE_OF, OpenApi::MIN_LENGTH, OpenApi::MAX_LENGTH, OpenApi::PATTERN, OpenApi::DESCRIPTION, OpenApi::TITLE, OpenApi::DEFAULT, OpenApi::EXAMPLE,
+                OpenApi::EXAMPLES, OpenApi::DEPRECATED, OpenApi::READ_ONLY, OpenApi::WRITE_ONLY, '$comment', OpenApi::NULLABLE,
             ];
             foreach (array_keys($branch) as $keyword) {
                 if (in_array($keyword, $supportedKeywords, true) || str_starts_with((string) $keyword, 'x-')) {
@@ -742,10 +754,10 @@ final class IntersectionAnalyzer
             return null;
         }
 
-        $type = $scalarBranch['type'];
-        $scalarBranch['type'] = [$type, 'null'];
-        if (isset($scalarBranch['enum']) && !in_array(null, $scalarBranch['enum'], true)) {
-            $scalarBranch['enum'][] = null;
+        $type = $scalarBranch[OpenApi::TYPE];
+        $scalarBranch[OpenApi::TYPE] = [$type, 'null'];
+        if (isset($scalarBranch[OpenApi::ENUM]) && !in_array(null, $scalarBranch[OpenApi::ENUM], true)) {
+            $scalarBranch[OpenApi::ENUM][] = null;
         }
 
         return $scalarBranch;

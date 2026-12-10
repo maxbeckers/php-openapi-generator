@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
 /**
  * Classifies each component schema into a SchemaKind and builds the ordered
@@ -164,7 +165,7 @@ class SchemaResolver
         }
 
         // Enum
-        if (!empty($schema->enum)) {
+        if (!empty($schema->enum) && $this->hasScalarEnumValues($schema->enum)) {
             return SchemaKind::Enum;
         }
 
@@ -202,7 +203,7 @@ class SchemaResolver
         }
 
         // Explicit object type
-        if ($schema->type === 'object' || !empty($schema->properties)) {
+        if ($schema->type === OpenApi::TYPE_OBJECT || !empty($schema->properties)) {
             $this->detectCircularProperties($name, $schema);
 
             return SchemaKind::Object;
@@ -215,7 +216,7 @@ class SchemaResolver
         }
 
         // Array type with object items — items have been hoisted already; classify as Alias/scalar wrapper
-        if ($schema->type === 'array') {
+        if ($schema->type === OpenApi::TYPE_ARRAY) {
             if ($schema->items !== null) {
                 $this->visitSchemaRef($schema->items);
             }
@@ -225,6 +226,18 @@ class SchemaResolver
 
         // Scalar / unknown — treat as Alias (no file generated)
         return SchemaKind::Alias;
+    }
+
+    /** @param array<mixed> $values */
+    private function hasScalarEnumValues(array $values): bool
+    {
+        foreach ($values as $value) {
+            if ($value !== null && !is_int($value) && !is_string($value) && !is_bool($value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @param array<string, true> $visited */
@@ -324,7 +337,7 @@ class SchemaResolver
 
             if ($propSchema->ref !== null) {
                 $targetName = SchemaReference::lastSegment($propSchema->ref);
-            } elseif ($propSchema->type === 'array' && $propSchema->items?->ref !== null) {
+            } elseif ($propSchema->type === OpenApi::TYPE_ARRAY && $propSchema->items?->ref !== null) {
                 $targetName = SchemaReference::lastSegment($propSchema->items->ref);
             }
 
@@ -355,7 +368,7 @@ class SchemaResolver
                 continue;
             }
 
-            if ($propSchema->type === 'object' || !empty($propSchema->properties)) {
+            if ($propSchema->type === OpenApi::TYPE_OBJECT || !empty($propSchema->properties)) {
                 // Hoist to a named schema
                 $candidateName = $this->naming->inlineSchemaName($schemaName, (string) $propName);
                 $hoistedName = $this->allocateHoistedName($candidateName, $schemaName . '/' . $propName);
@@ -370,10 +383,10 @@ class SchemaResolver
                 $refSchema->ref = SchemaReference::COMPONENT_SCHEMA_PREFIX . $hoistedName;
                 $refSchema->extensions = $propSchema->extensions;
                 $schema->properties[$propName] = $refSchema;
-            } elseif ($propSchema->type === 'array'
+            } elseif ($propSchema->type === OpenApi::TYPE_ARRAY
                 && $propSchema->items !== null
                 && $propSchema->items->ref === null
-                && ($propSchema->items->type === 'object' || !empty($propSchema->items->properties))
+                && ($propSchema->items->type === OpenApi::TYPE_OBJECT || !empty($propSchema->items->properties))
             ) {
                 // Inline object inside array items → hoist
                 $candidateName = $this->naming->inlineSchemaName($schemaName, (string) $propName);

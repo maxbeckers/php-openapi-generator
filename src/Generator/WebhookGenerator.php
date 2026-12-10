@@ -7,6 +7,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Generator\Context\WebhookGroupContext;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 
 /**
  * Generates typed contracts for publishing and handling top-level webhooks.
@@ -34,7 +35,7 @@ readonly class WebhookGenerator
         return [
             $subDir . DIRECTORY_SEPARATOR . $interfaceName . '.php' => $this->templateEngine->render($template, [
                 'config'        => $this->config,
-                'webhooks'      => $context,
+                OpenApi::WEBHOOKS      => $context,
                 'useStatements' => $context->imports->getUseStatements(),
             ]),
         ];

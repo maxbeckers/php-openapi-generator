@@ -9,10 +9,11 @@ use MaxBeckers\OpenApiGenerator\Generator\Context\ParameterContext;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ParameterIdentity;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ParameterSerialization;
 use MaxBeckers\OpenApiGenerator\Generator\Context\ParameterType;
-use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Parameter;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
 readonly class ParameterResolver
 {
@@ -29,6 +30,10 @@ readonly class ParameterResolver
      */
     public function resolve(array $parameters, Components $components): array
     {
+        $parameters = array_values(array_filter(
+            $parameters,
+            static fn (Parameter $parameter): bool => $parameter->in !== 'header' || $parameter->name !== '',
+        ));
         $path = [];
         $query = [];
         $header = [];
@@ -192,8 +197,8 @@ readonly class ParameterResolver
         }
 
         return [
-            'minProperties' => $schema->minProperties,
-            'maxProperties' => $schema->maxProperties,
+            OpenApi::MIN_PROPERTIES => $schema->minProperties,
+            OpenApi::MAX_PROPERTIES => $schema->maxProperties,
             'minKeyLength' => $schema->propertyNames?->minLength,
             'maxKeyLength' => $schema->propertyNames?->maxLength,
             'minValueLength' => $schema->additionalProperties->minLength,
@@ -212,8 +217,8 @@ readonly class ParameterResolver
             return $target !== null && $this->isObjectSchema($target, $components, $depth + 1);
         }
 
-        return $schema->type === 'object'
-            || in_array('object', $schema->types, true)
+        return $schema->type === OpenApi::TYPE_OBJECT
+            || in_array(OpenApi::TYPE_OBJECT, $schema->types, true)
             || $schema->properties !== []
             || $schema->additionalProperties !== null;
     }
@@ -235,7 +240,7 @@ readonly class ParameterResolver
             $propertyTypes = $property->types !== []
                 ? $property->types
                 : ($property->type !== null ? [$property->type] : []);
-            if (in_array('array', $propertyTypes, true) || in_array('object', $propertyTypes, true)) {
+            if (in_array(OpenApi::TYPE_ARRAY, $propertyTypes, true) || in_array(OpenApi::TYPE_OBJECT, $propertyTypes, true)) {
                 continue;
             }
             [, $types[$name]] = $this->typeMapper->parameterValueType($property, $components);

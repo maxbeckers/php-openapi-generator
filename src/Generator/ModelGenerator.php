@@ -9,6 +9,7 @@ use MaxBeckers\OpenApiGenerator\Generator\Context\GenerationContext;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\PropertyExtensionPluginInterface;
 use MaxBeckers\OpenApiGenerator\Plugin\Extension\SchemaExtensionPluginInterface;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 
 /**
  * Main generator: builds GenerationContext objects for each schema and
@@ -134,7 +135,7 @@ class ModelGenerator implements GeneratorInterface
         $sc = $context->schema;
         $content = $this->templateEngine->render('model/class.php.twig', [
             'config' => $context->config,
-            'schema' => $sc,
+            OpenApi::SCHEMA => $sc,
             'useStatements' => $sc->identity->imports->getUseStatements(),
         ]);
 
@@ -162,7 +163,7 @@ class ModelGenerator implements GeneratorInterface
 
         $content = $this->templateEngine->render('model/enum.php.twig', [
             'config' => $context->config,
-            'schema' => $sc,
+            OpenApi::SCHEMA => $sc,
             'useStatements' => $sc->identity->imports->getUseStatements(),
             'isIntEnum' => $isIntEnum,
             'isBooleanEnum' => $isBooleanEnum,
@@ -180,7 +181,7 @@ class ModelGenerator implements GeneratorInterface
         $sc = $context->schema;
         $content = $this->templateEngine->render('model/interface.php.twig', [
             'config' => $context->config,
-            'schema' => $sc,
+            OpenApi::SCHEMA => $sc,
             'useStatements' => $sc->identity->imports->getUseStatements(),
         ]);
 

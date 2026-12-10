@@ -45,6 +45,21 @@ final class SchemaFeatureInspectorTest extends TestCase
         self::assertSame([], $diagnostics->all());
     }
 
+    public function testAllowsImpossibleItemsWhenTheArrayMayBeEmpty(): void
+    {
+        $diagnostics = new DiagnosticBag();
+
+        (new SchemaFeatureInspector(supportsOpenApi30Nullable: false))->checkFeatures([
+            'type' => 'array',
+            'items' => ['allOf' => [
+                ['type' => 'string'],
+                ['type' => 'integer'],
+            ]],
+        ], '/schemas/Values', $this->reporter($diagnostics));
+
+        self::assertSame([], $diagnostics->all());
+    }
+
     public function testAdvancedValidationOptionControlsAdvancedKeywordDiagnostics(): void
     {
         $diagnostics = new DiagnosticBag();
@@ -59,6 +74,33 @@ final class SchemaFeatureInspectorTest extends TestCase
         (new SchemaFeatureInspector(supportsOpenApi30Nullable: false, advancedValidationEnabled: true))
             ->checkFeatures($node, '/schemas/Value', $this->reporter($enabledDiagnostics));
         self::assertSame([], $enabledDiagnostics->all());
+    }
+
+    public function testAdvancedValidationSupportsComposedObjectIntersections(): void
+    {
+        $diagnostics = new DiagnosticBag();
+        $inspector = new SchemaFeatureInspector(
+            supportsOpenApi30Nullable: false,
+            componentSchemas: [
+                'Firewall' => [
+                    'type' => 'object',
+                    'properties' => ['name' => ['type' => 'string']],
+                ],
+            ],
+            advancedValidationEnabled: true,
+        );
+
+        $inspector->checkFeatures([
+            'allOf' => [
+                ['$ref' => '#/components/schemas/Firewall'],
+                ['anyOf' => [
+                    ['required' => ['inbound_rules']],
+                    ['required' => ['outbound_rules']],
+                ]],
+            ],
+        ], '/components/schemas/FirewallRequest', $this->reporter($diagnostics));
+
+        self::assertSame([], $diagnostics->all());
     }
 
     public function testTraversesSchemaChildrenButDoesNotInspectExampleData(): void

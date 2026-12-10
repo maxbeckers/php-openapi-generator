@@ -8,6 +8,7 @@ use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\PropertyPresenceMode;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 
@@ -42,7 +43,7 @@ readonly class UnionAnalyzer
     public function isObjectReferenceUnion(Schema $schema, Components $components): bool
     {
         if ($schema->discriminator !== null || $schema->allOf !== [] || $schema->properties !== []
-            || !in_array($schema->type, [null, 'object'], true)
+            || !in_array($schema->type, [null, OpenApi::TYPE_OBJECT], true)
         ) {
             return false;
         }
@@ -53,12 +54,12 @@ readonly class UnionAnalyzer
         $hasObjectBranch = false;
         foreach ($members as $member) {
             if ($member->ref === null) {
-                if ($member->type === 'object' || $member->properties !== []) {
+                if ($member->type === OpenApi::TYPE_OBJECT || $member->properties !== []) {
                     $hasObjectBranch = true;
                     continue;
                 }
 
-                if ($member->type === 'array' && $this->isScalarArrayUnion($schema, $components)) {
+                if ($member->type === OpenApi::TYPE_ARRAY && $this->isScalarArrayUnion($schema, $components)) {
                     $hasObjectBranch = true;
                     continue;
                 }
@@ -80,12 +81,12 @@ readonly class UnionAnalyzer
             if ($branch === null) {
                 return false;
             }
-            $isObject = ($branch->type === 'object' || $branch->properties !== [])
+            $isObject = ($branch->type === OpenApi::TYPE_OBJECT || $branch->properties !== [])
                 && $branch->allOf === [];
             $isArrayAlias = $this->resolver->getKind($name) === SchemaKind::Alias
-                && $branch->type === 'array'
+                && $branch->type === OpenApi::TYPE_ARRAY
                 && $branch->items !== null
-                && ($branch->items->type === 'object'
+                && ($branch->items->type === OpenApi::TYPE_OBJECT
                     || $branch->items->properties !== []
                     || ($branch->items->ref !== null
                         && $this->resolver->getKind(SchemaReference::lastSegment($branch->items->ref)) === SchemaKind::Object));
@@ -105,7 +106,7 @@ readonly class UnionAnalyzer
 
     public function unionArrayItemType(Schema $branch, ImportManager $imports): ?string
     {
-        $item = $branch->type === 'array' ? $branch->items : null;
+        $item = $branch->type === OpenApi::TYPE_ARRAY ? $branch->items : null;
         if ($item?->ref === null) {
             return null;
         }
@@ -142,7 +143,7 @@ readonly class UnionAnalyzer
         $hasArray = false;
         $hasScalar = false;
         foreach ($members as $member) {
-            if ($member->ref === null && $member->type === 'array' && $member->items !== null) {
+            if ($member->ref === null && $member->type === OpenApi::TYPE_ARRAY && $member->items !== null) {
                 $hasArray = true;
             } elseif ($this->isScalarUnionBranch($member, $components)) {
                 $hasScalar = true;
@@ -194,7 +195,7 @@ readonly class UnionAnalyzer
         }
 
         $objects = array_filter($schema->anyOf, static fn (Schema $branch): bool => $branch->ref === null
-            && $branch->type === 'object' && $branch->allOf === []
+            && $branch->type === OpenApi::TYPE_OBJECT && $branch->allOf === []
             && $branch->oneOf === [] && $branch->anyOf === []);
         $nulls = array_filter($schema->anyOf, fn (Schema $branch): bool => $this->isNullUnionBranch($branch));
 
@@ -261,7 +262,7 @@ readonly class UnionAnalyzer
                 $branchName = str_replace(['~1', '~0'], ['/', '~'], SchemaReference::lastSegment($member->ref));
                 $branch = $components->schemas[$branchName] ?? null;
                 if ($branch === null
-                    || ($branch->type !== 'object' && $branch->properties === [])
+                    || ($branch->type !== OpenApi::TYPE_OBJECT && $branch->properties === [])
                     || $branch->allOf !== []
                     || $branch->oneOf !== []
                     || $branch->anyOf !== []
@@ -272,7 +273,7 @@ readonly class UnionAnalyzer
                 continue;
             }
 
-            if (($member->type !== 'object' && $member->properties === [])
+            if (($member->type !== OpenApi::TYPE_OBJECT && $member->properties === [])
                 || $member->allOf !== []
                 || $member->oneOf !== []
                 || $member->anyOf !== []
@@ -313,8 +314,8 @@ readonly class UnionAnalyzer
                     || $this->resolver->getKind($name) !== SchemaKind::Object
                     || $schema->discriminator !== null || $schema->properties !== []
                     || $schema->required !== [] || $schema->allOf !== []
-                    || !in_array($schema->type, [null, 'object'], true)
-                    || array_diff($schema->types, ['object']) !== []
+                    || !in_array($schema->type, [null, OpenApi::TYPE_OBJECT], true)
+                    || array_diff($schema->types, [OpenApi::TYPE_OBJECT]) !== []
                 ) {
                     continue;
                 }
@@ -414,12 +415,12 @@ readonly class UnionAnalyzer
         $wrapperRoots = [];
         foreach ($components->schemas as $rootName => $schema) {
             $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
-            $hasNullableObjectType = in_array('object', $types, true)
+            $hasNullableObjectType = in_array(OpenApi::TYPE_OBJECT, $types, true)
                 && in_array('null', $types, true)
-                && array_diff($types, ['null', 'object']) === [];
+                && array_diff($types, ['null', OpenApi::TYPE_OBJECT]) === [];
             if ($schema->discriminator !== null
                 || $schema->allOf !== []
-                || ($schema->type !== 'object' && $schema->properties === []
+                || ($schema->type !== OpenApi::TYPE_OBJECT && $schema->properties === []
                     && $types !== [] && !$hasNullableObjectType)
                 || (
                     $this->config->validationStrategy === ValidationStrategy::NativeMethod
@@ -437,7 +438,7 @@ readonly class UnionAnalyzer
             $allBranchesSupported = true;
             foreach ($members as $member) {
                 if ($member->ref === null) {
-                    if (($member->type === 'object' || $member->properties !== [])
+                    if (($member->type === OpenApi::TYPE_OBJECT || $member->properties !== [])
                         && $member->allOf === []
                     ) {
                         $hasRawValueBranch = true;
@@ -462,7 +463,7 @@ readonly class UnionAnalyzer
                         $hasRawValueBranch = true;
                         continue;
                     }
-                    if ($member->type === 'array' && $this->isScalarArrayUnion($schema, $components)) {
+                    if ($member->type === OpenApi::TYPE_ARRAY && $this->isScalarArrayUnion($schema, $components)) {
                         $hasRawValueBranch = true;
                         continue;
                     }
@@ -484,12 +485,12 @@ readonly class UnionAnalyzer
                     continue;
                 }
                 if ($this->resolver->getKind($branchName) === SchemaKind::Alias
-                    && $branch->type === 'array'
+                    && $branch->type === OpenApi::TYPE_ARRAY
                 ) {
                     $hasRawValueBranch = true;
                     continue;
                 }
-                if ($branch->type !== 'object' && $branch->properties === []
+                if ($branch->type !== OpenApi::TYPE_OBJECT && $branch->properties === []
                     && $branch->oneOf === [] && $branch->anyOf === []
                 ) {
                     $allBranchesSupported = false;

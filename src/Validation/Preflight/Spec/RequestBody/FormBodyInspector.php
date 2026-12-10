@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\RequestBody;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\FormUrlEncodedRules;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
 
@@ -12,7 +13,7 @@ use MaxBeckers\OpenApiGenerator\Validation\Preflight\RawNode;
  */
 final readonly class FormBodyInspector
 {
-    private const SUPPORTED_OPTIONS = ['style', 'explode', 'allowReserved'];
+    private const SUPPORTED_OPTIONS = [OpenApi::STYLE, OpenApi::EXPLODE, OpenApi::ALLOW_RESERVED];
     private const FORM_STYLE = 'form';
 
     private FormUrlEncodedRules $rules;
@@ -30,19 +31,20 @@ final readonly class FormBodyInspector
      */
     public function inspect(array $schema, array $resolvedSchema, array $media, RepresentationFindings $findings): void
     {
-        if (!$this->rules->supportsFormUrlEncodedSchema($schema, $this->raw)) {
+        $encoding = is_array($media[OpenApi::ENCODING] ?? null) ? $media[OpenApi::ENCODING] : [];
+        if (!$this->rules->supportsFormUrlEncodedSchema($schema, $this->raw, $encoding)) {
             $findings->markUnsupported();
         }
-        $encoding = is_array($media['encoding'] ?? null) ? $media['encoding'] : [];
         foreach ($encoding as $field => $fieldEncoding) {
-            $property = $resolvedSchema['properties'][$field] ?? null;
+            $property = $resolvedSchema[OpenApi::PROPERTIES][$field] ?? null;
             if (!is_array($property) || !is_array($fieldEncoding) || !$this->hasSupportedOptions($fieldEncoding)) {
                 $findings->markUnsupported();
 
                 continue;
             }
-            $isArray = (RawNode::resolveLocalSchema($property, $this->raw)['type'] ?? null) === 'array';
-            if ($isArray && ($fieldEncoding['explode'] ?? true) !== true) {
+            $isArray = (RawNode::resolveLocalSchema($property, $this->raw)[OpenApi::TYPE] ?? null) === OpenApi::TYPE_ARRAY;
+            $style = $fieldEncoding[OpenApi::STYLE] ?? self::FORM_STYLE;
+            if ($isArray && ($fieldEncoding[OpenApi::EXPLODE] ?? true) !== true) {
                 $findings->markUnsupported();
             }
         }
@@ -52,6 +54,6 @@ final readonly class FormBodyInspector
     private function hasSupportedOptions(array $fieldEncoding): bool
     {
         return array_diff(array_keys($fieldEncoding), self::SUPPORTED_OPTIONS) === []
-            && (!isset($fieldEncoding['style']) || $fieldEncoding['style'] === self::FORM_STYLE);
+            && (!isset($fieldEncoding[OpenApi::STYLE]) || in_array($fieldEncoding[OpenApi::STYLE], [self::FORM_STYLE, 'deepObject'], true));
     }
 }

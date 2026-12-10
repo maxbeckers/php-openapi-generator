@@ -29,7 +29,7 @@
 {% if isStringType %}
 {% set patterns = prop.constraints.schema.patterns is not empty ? prop.constraints.schema.patterns : (prop.constraints.schema.pattern is not null ? [prop.constraints.schema.pattern] : []) %}
 {% for pattern in patterns %}
-{{ indent }}#[Assert\Regex(pattern: {{ ('~' ~ (pattern|replace({'~': '\\~'})) ~ '~')|php_export }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{{ indent }}#[Assert\Regex(pattern: {{ ('~' ~ (pattern|pcre_regex|replace({'~': '\\~'})) ~ '~')|php_export }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
 {% endfor %}
 {% endif %}
 {% if isNumericType and (prop.constraints.schema.minimum is not null or prop.constraints.schema.maximum is not null) %}
@@ -76,7 +76,7 @@
 {% endif %}
 {% set itemPatterns = itemSchema.patterns is not empty ? itemSchema.patterns : (itemSchema.pattern is not null ? [itemSchema.pattern] : []) %}
 {% for pattern in itemPatterns %}
-{% set itemConstraints = itemConstraints|merge(['new Assert\\Regex(pattern: ' ~ (('~' ~ (pattern|replace({'~': '\\~'})) ~ '~')|php_export) ~ ')']) %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\Regex(pattern: ' ~ (('~' ~ (pattern|pcre_regex|replace({'~': '\\~'})) ~ '~')|php_export) ~ ')']) %}
 {% endfor %}
 {% if itemSchema.type == 'string' and itemSchema.format in ['email', 'uuid', 'date', 'uri'] %}
 {% set itemFormatConstraint = {'email': 'Email', 'uuid': 'Uuid', 'date': 'Date', 'uri': 'Url'}[itemSchema.format] %}

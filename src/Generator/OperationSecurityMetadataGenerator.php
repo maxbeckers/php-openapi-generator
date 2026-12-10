@@ -6,6 +6,7 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 
 /**
@@ -22,13 +23,13 @@ readonly class OperationSecurityMetadataGenerator
     /** @return array<string, string> */
     public function generate(OpenApiSpec $spec, string $namespace): array
     {
-        $operations = ['paths' => [], 'webhooks' => []];
-        foreach (['paths' => $spec->paths, 'webhooks' => $spec->webhooks] as $kind => $pathItems) {
+        $operations = [OpenApi::PATHS => [], OpenApi::WEBHOOKS => []];
+        foreach ([OpenApi::PATHS => $spec->paths, OpenApi::WEBHOOKS => $spec->webhooks] as $kind => $pathItems) {
             foreach ($pathItems as $path => $pathItem) {
                 foreach ($pathItem->getOperations() as $method => $operation) {
                     $operations[$kind][$path][$method] = [
-                        'operationId' => $operation->operationId,
-                        'security' => $operation->security ?? $spec->security,
+                        OpenApi::OPERATION_ID => $operation->operationId,
+                        OpenApi::SECURITY => $operation->security ?? $spec->security,
                     ];
                 }
             }

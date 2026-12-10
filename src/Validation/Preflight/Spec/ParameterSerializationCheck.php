@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Parameter;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\ParameterSchemaRules;
 
@@ -70,16 +71,18 @@ final readonly class ParameterSerializationCheck
         $style = self::style($parameter);
         $explode = self::explode($parameter, $style);
         $scalarArray = !$shape->isArray || $this->schemaRules->isScalarParameterSchema(
-            is_array($schema['items'] ?? null) ? $schema['items'] : [],
+            is_array($schema[OpenApi::ITEMS] ?? null) ? $schema[OpenApi::ITEMS] : [],
             $componentSchemas,
         );
 
         return match ($parameter->in) {
-            'query' => $shape->isObject
-                ? $this->supportsQueryObject($parameter, $schema, $style, $explode, $componentSchemas)
+            'query' => $style === 'deepObject'
+                ? $this->supportsDeepObject($parameter, $schema, $shape, $explode, $componentSchemas)
+                : ($shape->isObject
+                    ? $this->supportsQueryObject($parameter, $schema, $style, $explode, $componentSchemas)
                 : ($shape->isArray
                     ? $scalarArray && ($style === 'form' || (in_array($style, self::DELIMITED_STYLES, true) && !$explode))
-                    : $style === 'form'),
+                    : $style === 'form')),
             'path' => $style === 'simple' && !$shape->isObject && !$shape->isArray && !$parameter->allowReserved,
             'header' => $style === 'simple' && !$shape->isObject && $scalarArray && !$parameter->allowReserved,
             'cookie' => $style === 'form' && !$shape->isObject && $scalarArray && (!$shape->isArray || !$explode) && !$parameter->allowReserved,
@@ -98,12 +101,39 @@ final readonly class ParameterSerializationCheck
         }
         $isFlatObject = $this->schemaRules->hasFlatObjectProperties($schema, $componentSchemas);
         if ($style === 'form') {
-            return $isFlatObject;
+            return $isFlatObject
+                || (($schema[OpenApi::TYPE] ?? null) === OpenApi::TYPE_STRING
+                    && $this->schemaRules->supportsStringQueryMap($schema));
         }
 
-        return $style === 'deepObject'
-            && ($isFlatObject
-                || (!$parameter->required && !$parameter->allowReserved
-                    && $parameter->schema?->ref === null && $this->schemaRules->supportsStringQueryMap($schema)));
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $componentSchemas
+     */
+    private function supportsDeepObject(
+        Parameter $parameter,
+        array $schema,
+        ParameterShape $shape,
+        bool $explode,
+        array $componentSchemas,
+    ): bool {
+        if (!$explode || $parameter->allowReserved) {
+            return false;
+        }
+        if (array_key_exists(OpenApi::ADDITIONAL_PROPERTIES, $schema)
+            && ($schema[OpenApi::PROPERTIES] ?? []) === []
+        ) {
+            return !$parameter->required
+                && $parameter->schema?->ref === null
+                && $this->schemaRules->supportsStringQueryMap($schema);
+        }
+
+        return $this->schemaRules->supportsDeepObjectSchema($schema, $componentSchemas)
+            || (!$shape->isObject && !$shape->isArray && !$parameter->required
+                && $parameter->schema?->ref === null
+                && $this->schemaRules->supportsStringQueryMap($schema));
     }
 }

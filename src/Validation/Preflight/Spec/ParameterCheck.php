@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec;
 
+use MaxBeckers\OpenApiGenerator\Spec\OpenApi;
 use MaxBeckers\OpenApiGenerator\Spec\Parameter;
 use MaxBeckers\OpenApiGenerator\Validation\Diagnostic;
 use MaxBeckers\OpenApiGenerator\Validation\Preflight\ParameterSchemaRules;
@@ -36,6 +37,9 @@ final class ParameterCheck implements OperationCheck
         $this->declared = [];
         $this->explodedObjectFields = [];
         foreach ($scope->operation->parameters as $index => $parameter) {
+            if ($parameter->in === 'header' && $parameter->name === '') {
+                continue;
+            }
             $this->checkParameter($parameter, $this->parameterPointer($scope, $index, $parameter, $context), $scope, $context);
         }
         $this->checkExplodedQueryFields($context);
@@ -62,14 +66,14 @@ final class ParameterCheck implements OperationCheck
     {
         $pointer = $scope->pointer . '/parameters/' . $index;
         $declarations = [
-            [$context->raw['paths'][$scope->path]['parameters'] ?? [], Diagnostic::append('/paths', $scope->path) . '/parameters'],
-            [$scope->raw['parameters'] ?? [], $scope->pointer . '/parameters'],
+            [$context->raw[OpenApi::PATHS][$scope->path][OpenApi::PARAMETERS] ?? [], Diagnostic::append('/paths', $scope->path) . '/parameters'],
+            [$scope->raw[OpenApi::PARAMETERS] ?? [], $scope->pointer . '/parameters'],
         ];
         foreach ($declarations as [$rawParameters, $base]) {
             foreach ($rawParameters as $rawIndex => $rawParameter) {
                 $candidatePointer = RawNode::referencePointer($rawParameter, $base . '/' . $rawIndex);
                 $candidate = $context->nodeAt($candidatePointer);
-                if (($candidate['name'] ?? null) === $parameter->name && ($candidate['in'] ?? null) === $parameter->in) {
+                if (($candidate[OpenApi::NAME] ?? null) === $parameter->name && ($candidate[OpenApi::IN] ?? null) === $parameter->in) {
                     $pointer = $candidatePointer;
                 }
             }
@@ -89,8 +93,8 @@ final class ParameterCheck implements OperationCheck
         $suffix = $suffix === false ? '' : substr($suffix, strlen($parameter->name) + 2);
         $isUnsupported = $multiSegment && (
             !$parameter->required
-            || ($schema['type'] ?? null) !== 'string'
-            || isset($schema['format'])
+            || ($schema[OpenApi::TYPE] ?? null) !== 'string'
+            || isset($schema[OpenApi::FORMAT])
             || str_contains($suffix, '{')
         );
         if (!is_bool($multiSegment) || $isUnsupported) {
@@ -105,14 +109,14 @@ final class ParameterCheck implements OperationCheck
         if ($parameter->in === 'query' && $style === 'form' && ParameterSerializationCheck::explode($parameter, $style)
             && $this->schemaRules->hasFlatObjectProperties($schema, $context->componentSchemas)
         ) {
-            $this->explodedObjectFields[$pointer] = array_keys($schema['properties']);
+            $this->explodedObjectFields[$pointer] = array_keys($schema[OpenApi::PROPERTIES]);
         }
     }
 
     /** @param array<string, mixed> $schema */
     private function checkTypeUnion(array $schema, string $pointer, SpecValidationContext $context): void
     {
-        $types = $schema['type'] ?? null;
+        $types = $schema[OpenApi::TYPE] ?? null;
         if (!is_array($types)) {
             return;
         }
