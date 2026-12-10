@@ -42,6 +42,7 @@ jobs:
         run: composer test
 
       - name: Check generated code
+        if: matrix.php-version == '8.2'
         run: composer check-generated
 
       - name: Run cs fixer

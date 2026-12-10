@@ -8,6 +8,7 @@
 {% set hasJsonMultipartRequestBodies = group.operations|filter(op => op.request.encoding in ['json-multipart', 'json-multipart-distinct', 'raw-multipart'])|length > 0 %}
 {% set hasFormEncodedRequestBodies = group.operations|filter(op => op.request.encoding == 'form')|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.response.returnType != 'void')|length > 0 %}
+{% set hasStrictQueryMap = group.operations|filter(op => op.parameters.query|filter(p => p.constraints.queryMapBounds is not null)|length > 0)|length > 0 %}
 {% set supportsLaravelValidation = config.validationStrategy.name != 'LaravelValidation' or config.frameworkTarget.value == 'laravel' %}
 {% set hasModelRequestBodies = group.operations|filter(op => op.request.type is not null and (op.request.requestBodyIsModel() or op.request.encoding in ['raw-multipart', 'json-multipart-distinct'] or (op.request.type ends with '[]' and '\\' in op.request.type)))|length > 0 %}
 {% set needsServerRequestValidation = config.validateServerRequest and (config.validationStrategy.name == 'LaravelValidation' ? hasRequestBodies : hasModelRequestBodies) and supportsLaravelValidation %}

@@ -9,9 +9,11 @@
             $prefix = $name . '[';
             if ($key === $name) {
                 if (!$nullableLiteral) {
+{% if hasStrictQueryMap %}
                     if ($strictMap) {
                         throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
                     }
+{% endif %}
 
                     continue;
                 }
@@ -30,17 +32,21 @@
 
                 continue;
             }
+{% if hasStrictQueryMap %}
             if ($strictMap && $key === $name) {
                 throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
             }
             if ($strictMap && str_starts_with($key, $prefix) && !str_ends_with($key, ']')) {
                 throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
             }
+{% endif %}
             if ($style === 'deepObject' && str_starts_with($key, $prefix) && str_ends_with($key, ']')) {
                 $fieldName = substr($key, strlen($prefix), -1);
+{% if hasStrictQueryMap %}
                 if ($strictMap && ($nullLiteral || array_key_exists($fieldName, $values))) {
                     throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
                 }
+{% endif %}
                 $values[$fieldName] = urldecode($value);
             }
         }

@@ -5,7 +5,7 @@
 {% set raw = '$pathParameters[' ~ (p.identity.wireName|php_export) ~ '] ?? null' %}
 {% elseif p.identity.in == 'query' %}
 {% if p.type.isObject %}
-{% set raw = '$this->queryObjectValues($request, ' ~ (p.identity.wireName|php_export) ~ ', ' ~ (p.constraints.queryMapBounds is not null ? 'true' : 'false') ~ ', ' ~ (p.serialization.style|php_export) ~ ', ' ~ (p.type.objectFieldTypes|keys|php_export_inline|raw) ~ ', ' ~ (p.constraints.nullableDeepObject ? 'true' : 'false') ~ ')' %}
+{% set raw = '$this->queryObjectValues($request, ' ~ (p.identity.wireName|php_export) ~ (hasStrictQueryMap ? ', ' ~ (p.constraints.queryMapBounds is not null ? 'true' : 'false') : '') ~ ', ' ~ (p.serialization.style|php_export) ~ ', ' ~ (p.type.objectFieldTypes|keys|php_export_inline|raw) ~ ', ' ~ (p.constraints.nullableDeepObject ? 'true' : 'false') ~ ')' %}
 {% else %}
 {% set raw = '$this->queryValues($request, ' ~ (p.identity.wireName|php_export) ~ ')' %}
 {% endif %}

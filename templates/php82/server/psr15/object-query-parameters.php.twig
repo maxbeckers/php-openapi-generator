@@ -12,6 +12,7 @@
                     return null;
                 }
             }
+{% if hasStrictQueryMap %}
             if ($strictMap) {
                 if (!is_array($raw)) {
                     throw new \InvalidArgumentException(sprintf('Invalid query parameter "%s".', $name));
@@ -23,6 +24,7 @@
 
                 return $raw;
             }
+{% endif %}
             if (!is_array($raw)) {
                 return [];
             }

@@ -9,6 +9,7 @@
 {% set hasScalarQueryParams = false %}
 {% set hasObjectQueryParams = false %}
 {% set hasNullableDeepObjectParams = false %}
+{% set hasStrictQueryMap = false %}
 {% set unsetValueType = null %}
 {% set hasJsonBodies = false %}
 {% set hasRawBodies = false %}
@@ -37,6 +38,9 @@
 {% set hasScalarQueryParams = hasScalarQueryParams or op.parameters.query|filter(p => not p.type.isObject)|length > 0 %}
 {% set hasObjectQueryParams = hasObjectQueryParams or op.parameters.query|filter(p => p.type.isObject)|length > 0 %}
 {% for p in op.parameters.query %}
+{% if p.constraints.queryMapBounds is not null %}
+{% set hasStrictQueryMap = true %}
+{% endif %}
 {% if p.constraints.nullableDeepObject %}
 {% set hasNullableDeepObjectParams = true %}
 {% set unsetValueType = p.type.unsetValueType %}

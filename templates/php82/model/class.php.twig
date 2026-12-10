@@ -64,7 +64,9 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% set needsArrayItemSerializer = true %}
 {% endif %}
 {% endfor %}
-{% include 'model/partials/to-array.php.twig' %}{{ "\n" }}
+{% include 'model/partials/to-array.php.twig' %}
+
+
 {% include 'model/partials/array-item-serializer.php.twig' %}
 {% include 'model/partials/directional-serialization.php.twig' %}
 {% include 'model/partials/union-array-helpers.php.twig' %}

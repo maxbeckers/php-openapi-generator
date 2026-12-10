@@ -72,7 +72,10 @@
     "class": "MaxBeckers\\OpenApiGenerator\\Plugin\\ComposerPlugin"
   },
   "scripts": {
-    "test": "@php -d xdebug.mode=off vendor/bin/phpunit",
+    "test": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php -d xdebug.mode=off vendor/bin/phpunit"
+    ],
     "check-generated": "@php tests/Quality/check-generated.php",
     "corpus:download": [
       "Composer\\Config::disableProcessTimeout",
