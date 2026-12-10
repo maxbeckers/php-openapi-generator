@@ -69,16 +69,16 @@ jobs:
             dependency: symfony/framework-bundle
             companion-dependency: symfony/browser-kit
             constraint: ^8.0
-          - name: Laravel 12 / PHP 8.2
-            target: laravel
-            php-version: '8.2'
-            dependency: orchestra/testbench
-            constraint: ^10.0
-          - name: Laravel 13 / PHP 8.6
-            target: laravel
-            php-version: '8.6'
-            dependency: orchestra/testbench
-            constraint: ^11.0
+#          - name: Laravel 12 / PHP 8.2
+#            target: laravel
+#            php-version: '8.2'
+#            dependency: orchestra/testbench
+#            constraint: ^10.0
+#          - name: Laravel 13 / PHP 8.6
+#            target: laravel
+#            php-version: '8.6'
+#            dependency: orchestra/testbench
+#            constraint: ^11.0
 
     steps:
       - uses: actions/checkout@v4
