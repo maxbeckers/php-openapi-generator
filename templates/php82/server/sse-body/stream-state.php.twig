@@ -1,0 +1,69 @@
+    public function __toString(): string
+    {
+        try {
+            return $this->getContents();
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    public function close(): void
+    {
+        $this->closed = true;
+        $this->buffer = '';
+    }
+
+    public function detach()
+    {
+        $this->close();
+
+        return null;
+    }
+
+    public function getSize(): ?int
+    {
+        return null;
+    }
+
+    public function tell(): int
+    {
+        return $this->position;
+    }
+
+    public function eof(): bool
+    {
+        $this->fillBuffer();
+
+        return $this->ended || $this->closed;
+    }
+
+    public function isSeekable(): bool
+    {
+        return false;
+    }
+
+    public function seek(int $offset, int $whence = SEEK_SET): void
+    {
+        throw new \RuntimeException('Server-sent event streams are not seekable.');
+    }
+
+    public function rewind(): void
+    {
+        throw new \RuntimeException('Server-sent event streams are not seekable.');
+    }
+
+    public function isWritable(): bool
+    {
+        return false;
+    }
+
+    public function write(string $string): int
+    {
+        throw new \RuntimeException('Server-sent event streams are read-only.');
+    }
+
+    public function isReadable(): bool
+    {
+        return !$this->closed;
+    }
+

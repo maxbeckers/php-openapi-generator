@@ -14,19 +14,42 @@ namespace Generated\Model;
 
 readonly class ApiError
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public string $code,
         public string $message,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['code', 'message'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): ApiError
     {
+        if (!array_key_exists('code', $data)) {
+            throw new \InvalidArgumentException('Missing required property code.');
+        }
+        if ($data['code'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for code.');
+        }
+        if (!array_key_exists('message', $data)) {
+            throw new \InvalidArgumentException('Missing required property message.');
+        }
+        if ($data['message'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for message.');
+        }
         $instance = new ApiError(
-            code: $data['code'] ?? '',
-            message: $data['message'] ?? '',
+            code: $data['code'],
+            message: $data['message'],
+            additionalProperties: array_diff_key($data, array_fill_keys(['code', 'message'], true)),
         );
 
         return $instance;
@@ -43,7 +66,7 @@ readonly class ApiError
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): ApiError
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): ApiError
     {
         return ApiError::fromArray($data);
     }
@@ -53,7 +76,7 @@ readonly class ApiError
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['code'] = $this->code;
         $data['message'] = $this->message;
 
@@ -66,6 +89,12 @@ readonly class ApiError
     public function toRequestArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalArrayValue($this->code, $data['code'], true);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalArrayValue($this->message, $data['message'], true);
+        }
 
         return $data;
     }
@@ -76,14 +105,87 @@ readonly class ApiError
     public function toResponseArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalArrayValue($this->code, $data['code'], false);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalArrayValue($this->message, $data['message'], false);
+        }
 
         return $data;
+    }
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+    public function toRequestJsonValue(): mixed
+    {
+        $data = $this->toRequestArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalJsonValue($this->code, $data['code'], true);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalJsonValue($this->message, $data['message'], true);
+        }
+
+        return (object) $data;
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+        $data = $this->toResponseArray();
+        if (array_key_exists('code', $data)) {
+            $data['code'] = self::directionalJsonValue($this->code, $data['code'], false);
+        }
+        if (array_key_exists('message', $data)) {
+            $data['message'] = self::directionalJsonValue($this->message, $data['message'], false);
+        }
+
+        return (object) $data;
+    }
+
+    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestJsonValue')) {
+                return $value->toRequestJsonValue();
+            }
+            if (!$request && method_exists($value, 'toResponseJsonValue')) {
+                return $value->toResponseJsonValue();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
     }
 
     /**
      * Returns Laravel validation rules for this model.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function rules(): array
     {
@@ -98,7 +200,7 @@ readonly class ApiError
     /**
      * Returns Laravel validation rules for incoming request payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function requestRules(): array
     {
@@ -113,7 +215,7 @@ readonly class ApiError
     /**
      * Returns Laravel validation rules for outgoing response payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function responseRules(): array
     {

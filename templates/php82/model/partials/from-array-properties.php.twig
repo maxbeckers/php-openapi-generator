@@ -1,0 +1,154 @@
+{% import 'model/macros/hydration.php.twig' as model %}{% if config.propertyPresenceMode.value == 'sentinel' or preservesAdditionalProperties %}{% for prop in schema.structure.constructorProperties %}
+{% if prop.constraints.required and not prop.constraints.readOnly and not prop.constraints.writeOnly %}
+        if (!array_key_exists('{{ prop.identity.wireName }}', $data)) {
+            throw new \InvalidArgumentException('Missing required property {{ prop.identity.wireName }}.');
+        }
+{% if preservesAdditionalProperties and not prop.type.nullable and prop.type.phpType != 'mixed' and prop.type.phpType != 'null' and 'null' not in prop.type.phpType|split('|') %}
+        if ($data['{{ prop.identity.wireName }}'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for {{ prop.identity.wireName }}.');
+        }
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if not preservesAdditionalProperties %}
+{% for prop in schema.structure.properties %}
+{% if prop.plugin.extraCode is not null %}
+        {{ prop.plugin.extraCode }}
+{% endif %}
+{% endfor %}
+{% endif %}
+        $instance = new {{ schema.identity.className }}(
+{% for prop in schema.structure.constructorProperties %}
+{# Determine whether this is an array-of-objects, nullable-array-of-objects, or circular object ref. #}
+{% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+{% set checkedRequired = (config.propertyPresenceMode.value == 'sentinel' or preservesAdditionalProperties) and prop.constraints.required and not prop.constraints.readOnly and not prop.constraints.writeOnly %}
+{% set checkedNonNull = checkedRequired and preservesAdditionalProperties and not prop.type.nullable and prop.type.phpType != 'mixed' and prop.type.phpType != 'null' and 'null' not in prop.type.phpType|split('|') %}
+{% set isNullableArray = prop.type.phpType starts with '?' and prop.type.phpType|slice(1) ends with '[]' and prop.type.phpType|slice(1) != '[]' %}
+{% set isArray = not isNullableArray and prop.type.phpType ends with '[]' and prop.type.phpType != 'array' %}
+{% set isCircularObject = prop.constraints.isCircular and not isArray and not isNullableArray and prop.type.phpType != 'array' %}
+{% set bareType = prop.type.phpType starts with '?' ? prop.type.phpType|slice(1) : prop.type.phpType %}
+{% set scalars = ['string', 'int', 'float', 'bool', 'mixed', 'array', 'null'] %}
+{% set isObjectProp = bareType not in scalars and not isArray and not isNullableArray and not isCircularObject %}
+{% set isDateTime = prop.constraints.schema is not null and prop.constraints.schema.format in ['date-time', 'date-time-only'] %}
+{% set isDate = prop.constraints.schema is not null and prop.constraints.schema.format == 'date' %}
+{% set dateClass = isDateTime ? config.dateTimeClass|php_fqcn : config.dateClass|php_fqcn %}
+{% if prop.constraints.schema.types|filter(type => type != 'null')|length > 1 %}
+{% if checkedRequired %}
+            {{ prop.identity.phpName }}: {% if prop.type.unionArrayItemType is not null %}is_array($data['{{ prop.identity.wireName }}']) ? array_map(static fn($item) => {{ prop.type.unionArrayItemType }}::fromArray($item), $data['{{ prop.identity.wireName }}']) : $data['{{ prop.identity.wireName }}']{% else %}$data['{{ prop.identity.wireName }}']{% endif %},
+{% else %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data)
+{% if prop.type.unionArrayItemType is not null %}
+                ? (is_array($data['{{ prop.identity.wireName }}']) ? array_map(static fn($item) => {{ prop.type.unionArrayItemType }}::fromArray($item), $data['{{ prop.identity.wireName }}']) : $data['{{ prop.identity.wireName }}'])
+{% else %}
+                ? $data['{{ prop.identity.wireName }}']
+{% endif %}
+                : {% if prop.constraints.required %}throw new \InvalidArgumentException('Missing required property {{ prop.identity.wireName }}.'){% elseif isSentinelOptional %}UnsetValue::Value{% elseif prop.defaults.hasDefault %}{{ prop.defaults.default|php_export }}{% else %}null{% endif %},
+{% endif %}
+{% elseif isArray or isNullableArray %}
+{% include 'model/partials/from-array-array-property.php.twig' %}
+{% elseif isCircularObject %}
+{% set circularType = prop.type.phpType starts with '?' ? prop.type.phpType|slice(1) : prop.type.phpType %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ($data['{{ prop.identity.wireName }}'] === null
+                    ? {% if prop.type.nullable %}null{% else %}throw new \InvalidArgumentException('Null is not allowed for {{ prop.identity.wireName }}.'){% endif %}
+                    : {{ circularType }}::fromArray($data['{{ prop.identity.wireName }}'])),
+{% else %}
+            {{ prop.identity.phpName }}: isset($data['{{ prop.identity.wireName }}']) ? {{ circularType }}::fromArray($data['{{ prop.identity.wireName }}']) : null,
+{% endif %}
+{% elseif isDateTime or isDate %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ($data['{{ prop.identity.wireName }}'] === null
+                    ? {% if prop.type.nullable %}null{% else %}throw new \InvalidArgumentException('Null is not allowed for {{ prop.identity.wireName }}.'){% endif %}
+                    : (is_string($data['{{ prop.identity.wireName }}']) ? new {{ dateClass }}($data['{{ prop.identity.wireName }}']) : throw new \InvalidArgumentException('Expected a string for {{ prop.identity.wireName }}.'))),
+{% elseif prop.constraints.required and not prop.type.nullable %}
+            {{ prop.identity.phpName }}: !isset($data['{{ prop.identity.wireName }}'])
+                ? throw new \InvalidArgumentException('Missing required property {{ prop.identity.wireName }}.')
+                : (is_string($data['{{ prop.identity.wireName }}']) ? new {{ dateClass }}($data['{{ prop.identity.wireName }}']) : throw new \InvalidArgumentException('Expected a string for {{ prop.identity.wireName }}.')),
+{% else %}
+            {{ prop.identity.phpName }}: !isset($data['{{ prop.identity.wireName }}'])
+                ? null
+                : (is_string($data['{{ prop.identity.wireName }}']) ? new {{ dateClass }}($data['{{ prop.identity.wireName }}']) : throw new \InvalidArgumentException('Expected a string for {{ prop.identity.wireName }}.')),
+{% endif %}
+{% elseif prop.type.isEnum and prop.type.nullable %}
+{% if checkedRequired %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'] === null ? null : {{ bareType }}::fromArray($data['{{ prop.identity.wireName }}']){% if config.enumUnknownDefault.value == 'null' %} ?? throw new \InvalidArgumentException('Unknown value for {{ prop.identity.wireName }}.'){% endif %},
+{% else %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? ($data['{{ prop.identity.wireName }}'] === null ? null : {{ bareType }}::fromArray($data['{{ prop.identity.wireName }}']){% if prop.constraints.required and config.enumUnknownDefault.value == 'null' %} ?? throw new \InvalidArgumentException('Unknown value for {{ prop.identity.wireName }}.'){% endif %})
+                : {% if prop.constraints.required %}throw new \InvalidArgumentException('Missing required property {{ prop.identity.wireName }}.'){% elseif isSentinelOptional %}UnsetValue::Value{% elseif prop.defaults.hasDefault %}{% if prop.defaults.default is null %}null{% else %}{{ bareType }}::fromArray({{ prop.defaults.default|php_export }}){% endif %}{% else %}null{% endif %},
+{% endif %}
+{% elseif prop.type.isInlineEnum %}
+{% if checkedNonNull %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'],
+{% elseif checkedRequired %}
+            {{ prop.identity.phpName }}: {% if not prop.type.nullable %}$data['{{ prop.identity.wireName }}'] === null ? throw new \InvalidArgumentException('Null is not allowed for {{ prop.identity.wireName }}.') : {% endif %}$data['{{ prop.identity.wireName }}'],
+{% else %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? ($data['{{ prop.identity.wireName }}'] === null ? {% if prop.type.nullable %}null{% else %}throw new \InvalidArgumentException('Null is not allowed for {{ prop.identity.wireName }}.'){% endif %} : $data['{{ prop.identity.wireName }}'])
+                : {% if prop.constraints.required %}throw new \InvalidArgumentException('Missing required property {{ prop.identity.wireName }}.'){% elseif isSentinelOptional %}UnsetValue::Value{% elseif prop.defaults.hasDefault %}{{ prop.defaults.default|php_export }}{% else %}null{% endif %},
+{% endif %}
+{% elseif isObjectProp and not (prop.type.phpType starts with '?') %}
+{% if prop.type.isEnum and config.enumUnknownDefault.value == 'null' %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ({{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}']) ?? throw new \InvalidArgumentException('Unknown value for {{ prop.identity.wireName }}.')),
+{% elseif checkedNonNull %}
+            {{ prop.identity.phpName }}: {{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}']) ?? throw new \InvalidArgumentException('Unknown value for {{ prop.identity.wireName }}.'),
+{% else %}
+            {{ prop.identity.phpName }}: isset($data['{{ prop.identity.wireName }}'])
+                ? ({{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}']) ?? throw new \InvalidArgumentException('Unknown value for {{ prop.identity.wireName }}.'))
+                : {% if prop.constraints.required %}throw new \InvalidArgumentException('Missing required property {{ prop.identity.wireName }}.'){% elseif isSentinelOptional %}UnsetValue::Value{% elseif prop.defaults.hasDefault %}{{ prop.type.phpType }}::fromArray({{ prop.defaults.default|php_export }}) ?? throw new \InvalidArgumentException('Unknown default value for {{ prop.identity.wireName }}.'){% else %}null{% endif %},
+{% endif %}
+{% else %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ($data['{{ prop.identity.wireName }}'] === null
+                    ? throw new \InvalidArgumentException('Null is not allowed for {{ prop.identity.wireName }}.')
+                    : {{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}'])),
+{% elseif checkedNonNull %}
+            {{ prop.identity.phpName }}: {{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}']),
+{% else %}
+            {{ prop.identity.phpName }}: isset($data['{{ prop.identity.wireName }}']) ? {{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}']) : {% if prop.defaults.hasDefault %}{{ prop.type.phpType }}::fromArray({{ prop.defaults.default|php_export }}){% else %}{{ prop.type.phpType }}::fromArray([]){% endif %},
+{% endif %}
+{% endif %}
+{% elseif isObjectProp %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ($data['{{ prop.identity.wireName }}'] === null ? null : {{ bareType }}::fromArray($data['{{ prop.identity.wireName }}'])),
+{% else %}
+            {{ prop.identity.phpName }}: isset($data['{{ prop.identity.wireName }}']) ? {{ bareType }}::fromArray($data['{{ prop.identity.wireName }}']) : null,
+{% endif %}
+{% elseif prop.type.phpType == '?array' %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data) ? $data['{{ prop.identity.wireName }}'] : UnsetValue::Value,
+{% elseif config.propertyPresenceMode.value == 'sentinel' and prop.constraints.required and not prop.constraints.readOnly and not prop.constraints.writeOnly %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'],
+{% else %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'] ?? null,
+{% endif %}
+{% elseif prop.type.nullable and prop.type.phpType != 'string' and prop.type.phpType != 'int' and prop.type.phpType != 'float' and prop.type.phpType != 'bool' and prop.type.phpType != 'mixed' and prop.type.phpType != 'array' and not (prop.type.phpType starts with '?') %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: !array_key_exists('{{ prop.identity.wireName }}', $data)
+                ? UnsetValue::Value
+                : ($data['{{ prop.identity.wireName }}'] === null ? null : {{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}'])),
+{% else %}
+            {{ prop.identity.phpName }}: isset($data['{{ prop.identity.wireName }}']) ? {{ prop.type.phpType }}::fromArray($data['{{ prop.identity.wireName }}']) : null,
+{% endif %}
+{% else %}
+{% if isSentinelOptional %}
+            {{ prop.identity.phpName }}: array_key_exists('{{ prop.identity.wireName }}', $data) ? $data['{{ prop.identity.wireName }}'] : UnsetValue::Value,
+{% elseif checkedNonNull or (config.propertyPresenceMode.value == 'sentinel' and prop.constraints.required and not prop.constraints.readOnly and not prop.constraints.writeOnly) %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'],
+{% else %}
+            {{ prop.identity.phpName }}: $data['{{ prop.identity.wireName }}'] ?? {% if prop.defaults.hasDefault %}{{ prop.defaults.default|php_export }}{% elseif prop.type.nullable %}null{% elseif prop.type.phpType == 'int' %}0{% elseif prop.type.phpType == 'float' %}0.0{% elseif prop.type.phpType == 'bool' %}false{% elseif prop.type.phpType == 'string' %}''{% else %}null{% endif %},
+{% endif %}
+{% endif %}
+{% endfor %}

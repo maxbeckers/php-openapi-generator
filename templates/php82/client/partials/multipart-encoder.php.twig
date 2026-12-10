@@ -1,0 +1,29 @@
+{% if hasEncodedRequestBodies %}
+{% set multipartMetadataType = 'array<string, array{binary: bool, contentType: string|null, array?: bool, scalarArray?: bool, repeatedScalarArray?: bool, binaryChoice?: bool, repeatedBinaryChoice?: bool, maxItems?: int, binaryObjectChoice?: bool, json?: bool, jsonScalar?: bool, jsonStringObject?: bool, bracketedObject?: bool}>' %}
+    /**
+     * Encodes multipart fields as bytes so every HTTP adapter sends identical content.
+     *
+     * @param {{ ('%-' ~ multipartMetadataType|length ~ 's')|format('array<array-key, mixed>') }} $fields
+     * @param {{ multipartMetadataType }} $metadata
+     * @param {{ ('%-' ~ multipartMetadataType|length ~ 's')|format('array<array-key, mixed>') }} $files
+     *
+     * @return array{body: string, contentType: string}
+     */
+    private function encodeMultipartRequestBody(array $fields, array $metadata, array $files = []): array
+    {
+{% include 'client/partials/multipart-file-metadata-validation.php.twig' %}
+
+{% if config.assumeBracketedMultipartObjects %}
+{% include 'client/partials/multipart-bracketed-object-fields.php.twig' %}
+{% endif %}
+        $boundary = '--------------------------' . bin2hex(random_bytes(12));
+        $parts = [];
+{% include 'client/partials/multipart-field-serialization.php.twig' %}
+
+        return [
+            'body' => implode('', $parts) . '--' . $boundary . "--\r\n",
+            'contentType' => 'multipart/form-data; boundary=' . $boundary,
+        ];
+    }
+
+{% endif %}

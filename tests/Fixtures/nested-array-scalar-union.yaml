@@ -1,0 +1,20 @@
+openapi: 3.1.0
+info:
+  title: Nested array scalar union regression
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    ProjectView:
+      type: object
+      properties:
+        sort_by:
+          type: array
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items:
+              oneOf:
+                - type: integer
+                - type: string

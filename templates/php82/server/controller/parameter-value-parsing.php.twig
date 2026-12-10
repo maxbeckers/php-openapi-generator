@@ -1,0 +1,5 @@
+{% if hasActionParameters %}
+{% include 'server/controller/parameter-parsing-method.php.twig' %}
+{% include 'server/controller/object-parameter-parsing.php.twig' %}
+{% include 'server/controller/parameter-value-casting.php.twig' %}
+{% endif %}

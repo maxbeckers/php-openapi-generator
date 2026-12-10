@@ -1,0 +1,119 @@
+{%- macro renderSymfonyGroups(prop) -%}
+{% if prop.constraints.readOnly %}
+['Default', 'response']
+{% elseif prop.constraints.writeOnly %}
+['Default', 'request']
+{% else %}
+['Default', 'request', 'response']
+{% endif %}
+{%- endmacro -%}
+
+{%- macro renderValidationAttributes(config, prop, indent) -%}
+{% if config.validationStrategy.name == 'SymfonyConstraints' and prop.constraints.schema is not null %}
+{% set isStringType = prop.constraints.schema.type == 'string' %}
+{% set isNumericType = prop.constraints.schema.type == 'number' or prop.constraints.schema.type == 'integer' %}
+{% set isArrayType = prop.constraints.schema.type == 'array' %}
+{% set unionTypes = prop.constraints.schema.types|filter(type => type != 'null') %}
+{% if unionTypes|length > 1 %}
+{{ indent }}#[Assert\AtLeastOneOf(constraints: [{% for type in unionTypes %}new Assert\Type({% if type == 'string' %}'string'{% elseif type == 'integer' %}'integer'{% elseif type == 'number' %}'float'{% elseif type == 'boolean' %}'boolean'{% else %}'array'{% endif %}){% if not loop.last or prop.type.nullable %}, {% endif %}{% endfor %}{% if prop.type.nullable %}new Assert\Type('null'){% endif %}], groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if prop.constraints.required and not prop.type.nullable %}
+{{ indent }}#[Assert\NotNull(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if isStringType and prop.constraints.required and not prop.type.nullable and prop.constraints.schema.minLength is not null and prop.constraints.schema.minLength >= 1 %}
+{{ indent }}#[Assert\NotBlank(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if isStringType and (prop.constraints.schema.minLength is not null or prop.constraints.schema.maxLength is not null) %}
+{{ indent }}#[Assert\Length({% if prop.constraints.schema.minLength is not null %}min: {{ prop.constraints.schema.minLength }}{% endif %}{% if prop.constraints.schema.minLength is not null and prop.constraints.schema.maxLength is not null %}, {% endif %}{% if prop.constraints.schema.maxLength is not null %}max: {{ prop.constraints.schema.maxLength }}{% endif %}{% if prop.constraints.schema.minLength is not null or prop.constraints.schema.maxLength is not null %}, {% endif %}groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if isStringType %}
+{% set patterns = prop.constraints.schema.patterns is not empty ? prop.constraints.schema.patterns : (prop.constraints.schema.pattern is not null ? [prop.constraints.schema.pattern] : []) %}
+{% for pattern in patterns %}
+{{ indent }}#[Assert\Regex(pattern: {{ ('~' ~ (pattern|replace({'~': '\\~'})) ~ '~')|php_export }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endfor %}
+{% endif %}
+{% if isNumericType and (prop.constraints.schema.minimum is not null or prop.constraints.schema.maximum is not null) %}
+{% if prop.constraints.schema.exclusiveMinimum or prop.constraints.schema.exclusiveMaximum %}
+{% if prop.constraints.schema.exclusiveMinimum and prop.constraints.schema.minimum is not null %}
+{{ indent }}#[Assert\GreaterThan(value: {{ prop.constraints.schema.minimum }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% elseif prop.constraints.schema.minimum is not null %}
+{{ indent }}#[Assert\GreaterThanOrEqual(value: {{ prop.constraints.schema.minimum }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if prop.constraints.schema.exclusiveMaximum and prop.constraints.schema.maximum is not null %}
+{{ indent }}#[Assert\LessThan(value: {{ prop.constraints.schema.maximum }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% elseif prop.constraints.schema.maximum is not null %}
+{{ indent }}#[Assert\LessThanOrEqual(value: {{ prop.constraints.schema.maximum }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% else %}
+{{ indent }}#[Assert\Range({% if prop.constraints.schema.minimum is not null %}min: {{ prop.constraints.schema.minimum }}{% endif %}{% if prop.constraints.schema.minimum is not null and prop.constraints.schema.maximum is not null %}, {% endif %}{% if prop.constraints.schema.maximum is not null %}max: {{ prop.constraints.schema.maximum }}{% endif %}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.multipleOf is not null %}
+{{ indent }}#[Assert\DivisibleBy(value: {{ prop.constraints.schema.multipleOf }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if isArrayType and (prop.constraints.schema.minItems is not null or prop.constraints.schema.maxItems is not null) %}
+{{ indent }}#[Assert\Count({% if prop.constraints.schema.minItems is not null %}min: {{ prop.constraints.schema.minItems }}{% endif %}{% if prop.constraints.schema.minItems is not null and prop.constraints.schema.maxItems is not null %}, {% endif %}{% if prop.constraints.schema.maxItems is not null %}max: {{ prop.constraints.schema.maxItems }}{% endif %}{% if prop.constraints.schema.minItems is not null or prop.constraints.schema.maxItems is not null %}, {% endif %}groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if isArrayType and prop.constraints.schema.uniqueItems %}
+{{ indent }}#[Assert\Unique(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if isArrayType and prop.constraints.schema.items is not null and prop.constraints.schema.items.type in ['string', 'integer', 'number', 'boolean'] %}
+{% set itemSchema = prop.constraints.schema.items %}
+{% set itemNullable = itemSchema.nullable or 'null' in itemSchema.types %}
+{% set itemConstraints = [] %}
+{% if itemSchema.type == 'number' %}
+{% set itemTypeConstraints = 'new Assert\\Type(\'integer\'), new Assert\\Type(\'float\')' ~ (itemNullable ? ', new Assert\\Type(\'null\')' : '') %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\AtLeastOneOf(constraints: [' ~ itemTypeConstraints ~ '])']) %}
+{% else %}
+{% set itemTypeConstraint = 'new Assert\\Type(' ~ ({'string': 'string', 'integer': 'integer', 'boolean': 'boolean'}[itemSchema.type]|php_export) ~ ')' %}
+{% if itemNullable %}
+{% set itemTypeConstraint = 'new Assert\\AtLeastOneOf(constraints: [' ~ itemTypeConstraint ~ ', new Assert\\Type(\'null\')])' %}
+{% endif %}
+{% set itemConstraints = itemConstraints|merge([itemTypeConstraint]) %}
+{% endif %}
+{% if itemSchema.minLength is not null or itemSchema.maxLength is not null %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\Length(' ~ (itemSchema.minLength is not null ? 'min: ' ~ itemSchema.minLength : '') ~ (itemSchema.minLength is not null and itemSchema.maxLength is not null ? ', ' : '') ~ (itemSchema.maxLength is not null ? 'max: ' ~ itemSchema.maxLength : '') ~ ')']) %}
+{% endif %}
+{% set itemPatterns = itemSchema.patterns is not empty ? itemSchema.patterns : (itemSchema.pattern is not null ? [itemSchema.pattern] : []) %}
+{% for pattern in itemPatterns %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\Regex(pattern: ' ~ (('~' ~ (pattern|replace({'~': '\\~'})) ~ '~')|php_export) ~ ')']) %}
+{% endfor %}
+{% if itemSchema.type == 'string' and itemSchema.format in ['email', 'uuid', 'date', 'uri'] %}
+{% set itemFormatConstraint = {'email': 'Email', 'uuid': 'Uuid', 'date': 'Date', 'uri': 'Url'}[itemSchema.format] %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\' ~ itemFormatConstraint ~ '()']) %}
+{% elseif itemSchema.type == 'string' and itemSchema.format in ['date-time', 'date-time-only'] %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\DateTime(format: \'Y-m-d\\TH:i:sP\')']) %}
+{% endif %}
+{% if itemSchema.minimum is not null %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\' ~ (itemSchema.exclusiveMinimum ? 'GreaterThan' : 'GreaterThanOrEqual') ~ '(value: ' ~ itemSchema.minimum ~ ')']) %}
+{% endif %}
+{% if itemSchema.maximum is not null %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\' ~ (itemSchema.exclusiveMaximum ? 'LessThan' : 'LessThanOrEqual') ~ '(value: ' ~ itemSchema.maximum ~ ')']) %}
+{% endif %}
+{% if itemSchema.multipleOf is not null %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\DivisibleBy(value: ' ~ itemSchema.multipleOf ~ ')']) %}
+{% endif %}
+{% if itemSchema.enum is not null and itemSchema.enum is not empty %}
+{% set itemConstraints = itemConstraints|merge(['new Assert\\Choice(choices: ' ~ (itemSchema.enum|php_export_inline) ~ ')']) %}
+{% endif %}
+{{ indent }}#[Assert\All(constraints: [{{ itemConstraints|join(', ') }}], groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if prop.constraints.schema.enum is not null and prop.constraints.schema.enum is not empty %}
+{{ indent }}#[Assert\Choice(choices: {{ prop.constraints.schema.enum|php_export_inline }}, groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'email' %}
+{{ indent }}#[Assert\Email(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'uuid' %}
+{{ indent }}#[Assert\Uuid(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'date' %}
+{{ indent }}#[Assert\Date(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format in ['date-time', 'date-time-only'] %}
+{{ indent }}#[Assert\DateTime(format: 'Y-m-d\\TH:i:sP', groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'uri' %}
+{{ indent }}#[Assert\Url(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% if prop.constraints.schema.ref is not null and not prop.type.isEnum or (isArrayType and prop.constraints.schema.items is not null and prop.constraints.schema.items.ref is not null) %}
+{{ indent }}#[Assert\Valid(groups: {{ _self.renderSymfonyGroups(prop)|trim }})]
+{% endif %}
+{% endif %}
+{%- endmacro -%}

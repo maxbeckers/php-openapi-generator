@@ -9,8 +9,8 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'validate', description: 'Validate OpenAPI generation input without writing files')]
 final class ValidateCommand extends GenerateCommand
 {
-    protected function isValidationOnly(): bool
+    public function __construct()
     {
-        return true;
+        parent::__construct(true);
     }
 }

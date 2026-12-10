@@ -1,0 +1,12 @@
+{% if group.operations|filter(op => not op.response.hasErrorAlternatives()) is not empty %}
+    private function assertSuccessfulStatus(int $statusCode, string $operationId): void
+    {
+        if ($statusCode < 200 || $statusCode >= 300) {
+            throw new \RuntimeException(sprintf(
+                'API operation "%s" failed with HTTP status %d.',
+                $operationId,
+                $statusCode,
+            ));
+        }
+    }
+{% endif %}

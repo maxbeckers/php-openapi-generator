@@ -4,65 +4,33 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator\Context;
 
-use MaxBeckers\OpenApiGenerator\Generator\HttpStatus;
-use MaxBeckers\OpenApiGenerator\Spec\Operation;
-
 /**
- * All information about a single API operation needed by server/client templates.
+ * Operation data grouped by identity, parameters, request, response, and security.
  */
-readonly class OperationContext
+final readonly class OperationContext
 {
-    /**
-     * @param string              $operationId  Cleaned PHP method name (camelCase)
-     * @param string              $httpMethod   Lowercase HTTP verb
-     * @param string              $path         OAS path string, e.g. /pets/{petId}
-     * @param string              $phpPath      Path as PHP string literal with {$param} placeholders for interpolation
-     * @param ParameterContext[]  $pathParams   Path parameters
-     * @param ParameterContext[]  $queryParams  Query parameters
-     * @param ParameterContext[]  $headerParams Header parameters
-     * @param ParameterContext[]  $cookieParams Cookie parameters
-     * @param string|null         $requestBodyType FQCN or scalar type string, null if no body
-     * @param bool                $requestBodyRequired
-     * @param string              $returnType   PHP return type (e.g. 'PetDto', 'PetDto[]', 'void')
-     * @param bool                $returnsArray Whether the primary return type is an array of models
-     * @param string|null         $summary
-     * @param string|null         $description
-     * @param bool                $deprecated
-     * @param string[]            $tags
-     * @param string[]            $successCodes HTTP success status codes e.g. ['200', '201']
-     * @param string[]            $errorCodes   HTTP error status codes
-     * @param array<string, string|null> $successResponses Success status code (or 'default') => PHP type, null for no content
-     * @param string[]            $returnTypes  Distinct non-null success payload types
-     * @param bool                $returnsNullable Whether some success responses have no content while others do
-     * @param array<string, string|null> $errorResponses Error status code ('404', '4XX', 'default') => model FQCN, null for no model
-     * @param list<list<string>>|null    $security Alternative security requirements (scheme names), null when not secured
-     */
     public function __construct(
-        public string $operationId,
-        public string $httpMethod,
-        public string $path,
-        public string $phpPath,
-        public array $pathParams,
-        public array $queryParams,
-        public array $headerParams,
-        public array $cookieParams,
-        public ?string $requestBodyType,
-        public bool $requestBodyRequired,
-        public string $returnType,
-        public bool $returnsArray,
-        public ?string $summary,
-        public ?string $description,
-        public bool $deprecated,
-        public array $tags,
-        public array $successCodes,
-        public array $errorCodes,
-        public Operation $operation,
-        public array $successResponses = [],
-        public array $returnTypes = [],
-        public bool $returnsNullable = false,
-        public array $errorResponses = [],
-        public ?array $security = null,
+        public OperationIdentity $identity,
+        public OperationParameters $parameters,
+        public RequestBodyContext $request,
+        public ResponseContext $response,
+        public SecurityRequirements $security,
     ) {
+    }
+
+    public function hasMultipartFiles(): bool
+    {
+        return $this->request->hasMultipartFiles();
+    }
+
+    public function multipartRequestModelType(): string
+    {
+        return $this->request->multipartRequestModelType();
+    }
+
+    public function jsonRequestModelType(): string
+    {
+        return $this->request->jsonRequestModelType();
     }
 
     /**
@@ -72,45 +40,18 @@ readonly class OperationContext
      */
     public function errorExceptionClasses(): array
     {
-        $classes = [];
-        foreach (array_keys($this->errorResponses) as $code) {
-            if (HttpStatus::isErrorCode((string) $code)) {
-                $classes[(int) $code] = HttpStatus::exceptionClassName((int) $code);
-            }
-        }
-        ksort($classes);
-
-        return $classes;
+        return $this->response->errorExceptionClasses();
     }
 
     /**
      * PHP match-arm conditions (on $statusCode) mapped to the short model name of the documented JSON error payload,
      * ordered from the most to the least specific status key.
      *
-     * @return list<array{string, string}>
+     * @return list<array{string, string|null, array<string, string>}>
      */
     public function errorModelArms(): array
     {
-        $exact = [];
-        $ranges = [];
-        $default = [];
-        foreach ($this->errorResponses as $code => $type) {
-            if ($type === null) {
-                continue;
-            }
-            $code = (string) $code;
-            $shortType = self::shortType($type);
-            if (ctype_digit($code)) {
-                $exact[] = ['$statusCode === ' . (int) $code, $shortType];
-            } elseif (preg_match('/^([1-5])XX$/i', $code, $matches) === 1) {
-                $lower = (int) $matches[1] * 100;
-                $ranges[] = ['$statusCode >= ' . $lower . ' && $statusCode < ' . ($lower + 100), $shortType];
-            } elseif ($code === 'default') {
-                $default[] = ['true', $shortType];
-            }
-        }
-
-        return [...$exact, ...$ranges, ...$default];
+        return $this->response->errorModelArms();
     }
 
     /**
@@ -118,24 +59,7 @@ readonly class OperationContext
      */
     public function signatureReturnType(): string
     {
-        if ($this->returnType === 'void' || $this->returnType === 'mixed') {
-            return $this->returnType;
-        }
-
-        if ($this->returnsArray) {
-            return ($this->returnsNullable ? '?' : '') . 'array';
-        }
-
-        $types = array_map(
-            static fn (string $type): string => self::shortType($type),
-            $this->returnTypes !== [] ? $this->returnTypes : [$this->returnType],
-        );
-
-        if (count($types) === 1) {
-            return ($this->returnsNullable ? '?' : '') . $types[0];
-        }
-
-        return implode('|', $types) . ($this->returnsNullable ? '|null' : '');
+        return $this->response->signatureReturnType();
     }
 
     /**
@@ -145,14 +69,173 @@ readonly class OperationContext
      */
     public function emptySuccessCodes(): array
     {
-        $codes = [];
-        foreach ($this->successResponses as $code => $type) {
-            if ($type === null && is_numeric($code)) {
-                $codes[] = (int) $code;
-            }
-        }
+        return $this->response->emptySuccessCodes();
+    }
 
-        return $codes;
+    public function hasEmptyNotModifiedResponse(): bool
+    {
+        return $this->response->hasEmptyNotModifiedResponse();
+    }
+
+    /** @return list<int> */
+    public function serverBodylessErrorCodes(): array
+    {
+        return $this->response->serverBodylessErrorCodes();
+    }
+
+    public function hasErrorAlternatives(): bool
+    {
+        return $this->response->hasErrorAlternatives();
+    }
+
+    /** @return array<int, string> */
+    public function serverRawErrorContentTypes(): array
+    {
+        return $this->response->serverRawErrorContentTypes();
+    }
+
+    /** @return array<int, array{json: string, raw: string, model: string}> */
+    public function serverErrorMediaAlternatives(): array
+    {
+        return $this->response->serverErrorMediaAlternatives();
+    }
+
+    /**
+     * The unique representations advertised to the server for this operation.
+     *
+     * @return list<string>
+     */
+    public function responseContentTypes(): array
+    {
+        return $this->response->responseContentTypes();
+    }
+
+    public function responseAcceptHeader(): string
+    {
+        return $this->response->responseAcceptHeader();
+    }
+
+    /** @return array<string, list<string>> */
+    public function responseContentTypesByStatus(): array
+    {
+        return $this->response->responseContentTypesByStatus();
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function clientServerSentEventSuccessStatuses(): array
+    {
+        return $this->response->clientServerSentEventSuccessStatuses();
+    }
+
+    public function hasClientServerSentEventSuccessResponse(): bool
+    {
+        return $this->response->hasClientServerSentEventSuccessResponse();
+    }
+
+    /** @return list<int> */
+    public function clientExclusiveServerSentEventStatuses(): array
+    {
+        return $this->response->clientExclusiveServerSentEventStatuses();
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function serverSentEventSuccessStatuses(): array
+    {
+        return $this->response->serverSentEventSuccessStatuses();
+    }
+
+    public function hasServerSentEventSuccessResponse(): bool
+    {
+        return $this->response->hasServerSentEventSuccessResponse();
+    }
+
+    /** @return list<int> */
+    public function serverSentEventMediaSelectionStatuses(): array
+    {
+        return $this->response->serverSentEventMediaSelectionStatuses();
+    }
+
+    public function hasStatusSpecificResponseContentTypes(): bool
+    {
+        return $this->response->hasStatusSpecificResponseContentTypes();
+    }
+
+    public function serverRawSuccessContentType(bool $typedResponses): ?string
+    {
+        return $this->response->serverRawSuccessContentType($typedResponses);
+    }
+
+    public function serverSingleNonDefaultJsonSuccessContentType(): ?string
+    {
+        return $this->response->serverSingleNonDefaultJsonSuccessContentType();
+    }
+
+    /** @return array<int, string> */
+    public function serverJsonSuccessContentTypes(): array
+    {
+        return $this->response->serverJsonSuccessContentTypes();
+    }
+
+    /** @return array<int, string> */
+    public function clientRawWildcardSuccessTypes(): array
+    {
+        return $this->response->clientRawWildcardSuccessTypes();
+    }
+
+    /** @return array<int, array<string, string>> */
+    public function serverMediaAlternatives(): array
+    {
+        return $this->response->serverMediaAlternatives();
+    }
+
+    /** @return array<int, string> */
+    public function serverSingleSuccessMediaTypes(): array
+    {
+        return $this->response->serverSingleSuccessMediaTypes();
+    }
+
+    /**
+     * @return list<array{string, string|null}>
+     */
+    public function responseEncodingArms(): array
+    {
+        return $this->response->responseEncodingArms();
+    }
+
+    /**
+     * Normalized media types mapped to the generated model or raw-string return type.
+     *
+     * @return array<string, string>
+     */
+    public function clientSuccessMediaArms(): array
+    {
+        return $this->response->clientSuccessMediaArms();
+    }
+
+    public function isClientArrayObjectUnionResponseMediaType(string $mediaType): bool
+    {
+        return $this->response->isClientArrayObjectUnionResponseMediaType($mediaType);
+    }
+
+    /** @return array<string, string> */
+    public function multiSegmentRequirements(): array
+    {
+        return $this->parameters->multiSegmentRequirements();
+    }
+
+    /** @return array<string, list<string>> */
+    public function clientStringSuccessMediaTypes(): array
+    {
+        return $this->response->clientStringSuccessMediaTypes();
+    }
+
+    public function responseArrayDocType(): string
+    {
+        return $this->response->responseArrayDocType();
     }
 
     /**
@@ -162,14 +245,7 @@ readonly class OperationContext
      */
     public function typedSuccessCodes(): array
     {
-        $codes = [];
-        foreach ($this->successResponses as $code => $type) {
-            if ($type !== null && is_numeric($code)) {
-                $codes[(int) $code] = self::shortType($type);
-            }
-        }
-
-        return $codes;
+        return $this->response->typedSuccessCodes();
     }
 
     /**
@@ -179,12 +255,7 @@ readonly class OperationContext
      */
     public function successCodesByType(): array
     {
-        $codes = [];
-        foreach ($this->typedSuccessCodes() as $code => $type) {
-            $codes[$type] ??= $code;
-        }
-
-        return $codes;
+        return $this->response->successCodesByType();
     }
 
     /**
@@ -192,19 +263,22 @@ readonly class OperationContext
      */
     public function primarySuccessCode(): int
     {
-        foreach ($this->successResponses as $code => $type) {
-            if ($type !== null && is_numeric($code)) {
-                return (int) $code;
-            }
-        }
+        return $this->response->primarySuccessCode();
+    }
 
-        foreach ($this->successCodes as $code) {
-            if (is_numeric($code)) {
-                return (int) $code;
-            }
-        }
+    /**
+     * Exact documented successful response codes with numeric status codes.
+     *
+     * @return list<int>
+     */
+    public function documentedSuccessStatusCodes(): array
+    {
+        return $this->response->documentedSuccessStatusCodes();
+    }
 
-        return 200;
+    public function hasDefaultSuccessResponse(): bool
+    {
+        return $this->response->hasDefaultSuccessResponse();
     }
 
     /**
@@ -212,7 +286,7 @@ readonly class OperationContext
      */
     public function returnsModel(): bool
     {
-        return str_contains($this->returnType, '\\');
+        return $this->response->returnsModel();
     }
 
     /**
@@ -220,14 +294,30 @@ readonly class OperationContext
      */
     public function shortReturnItemType(): string
     {
-        return self::shortType(str_ends_with($this->returnType, '[]') ? substr($this->returnType, 0, -2) : $this->returnType);
+        return $this->response->shortReturnItemType();
     }
 
-    private static function shortType(string $type): string
+    /**
+     * PHP type for an operation body parameter, using short class names.
+     */
+    public function requestBodySignatureType(): string
     {
-        $parts = explode('\\', $type);
+        return $this->request->requestBodySignatureType();
+    }
 
-        return (string) end($parts);
+    public function requestBodyIsModel(): bool
+    {
+        return $this->request->requestBodyIsModel();
+    }
+
+    public function requestBodyDocType(): ?string
+    {
+        return $this->request->requestBodyDocType();
+    }
+
+    public function requestBodyWireExpression(bool $nullable = false, bool $json = false): string
+    {
+        return $this->request->requestBodyWireExpression($nullable, $json);
     }
 
     /**
@@ -237,6 +327,6 @@ readonly class OperationContext
      */
     public function allParams(): array
     {
-        return array_merge($this->pathParams, $this->queryParams, $this->headerParams, $this->cookieParams);
+        return $this->parameters->allParams();
     }
 }

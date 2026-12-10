@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\OpenApiSpec;
 use MaxBeckers\OpenApiGenerator\Spec\Operation;
+use MaxBeckers\OpenApiGenerator\Spec\PathItem;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
 /**
@@ -38,6 +40,7 @@ class OperationFilter
         $filtered = clone $spec;
         $filtered->components = clone $spec->components;
         $filtered->paths = [];
+        $filtered->webhooks = [];
 
         foreach ($spec->paths as $path => $pathItem) {
             if (!$this->pathMatches($path, $includePaths, $excludePaths)) {
@@ -46,7 +49,7 @@ class OperationFilter
 
             $filteredItem = clone $pathItem;
 
-            foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as $method) {
+            foreach (PathItem::METHODS as $method) {
                 $op = $filteredItem->$method;
                 if ($op === null) {
                     continue;
@@ -59,6 +62,24 @@ class OperationFilter
 
             if (!empty($filteredItem->getOperations())) {
                 $filtered->paths[$path] = $filteredItem;
+            }
+        }
+
+        foreach ($spec->webhooks as $name => $pathItem) {
+            if (!$this->pathMatches($name, $includePaths, $excludePaths)) {
+                continue;
+            }
+
+            $filteredItem = clone $pathItem;
+            foreach (PathItem::METHODS as $method) {
+                $op = $filteredItem->$method;
+                if ($op !== null && !$this->operationMatches($op, $includeTags, $excludeTags, $includeOperationIds, $excludeOperationIds)) {
+                    $filteredItem->$method = null;
+                }
+            }
+
+            if ($filteredItem->getOperations() !== []) {
+                $filtered->webhooks[$name] = $filteredItem;
             }
         }
 
@@ -78,7 +99,7 @@ class OperationFilter
         $components = $spec->components;
 
         // Collect all $ref names reachable from surviving operations.
-        foreach ($spec->paths as $pathItem) {
+        foreach ([...$spec->paths, ...$spec->webhooks] as $pathItem) {
             foreach ($pathItem->getOperations() as $op) {
                 foreach ($op->parameters as $param) {
                     if ($param->schema !== null) {
@@ -117,17 +138,13 @@ class OperationFilter
     private function collectRefs(Schema $schema, Components $components, array &$reachable): void
     {
         if ($schema->ref !== null) {
-            $name = (string) (array_reverse(explode('/', $schema->ref))[0] ?? '');
-            if ($name === '' || isset($reachable[$name])) {
-                return;
+            $name = SchemaReference::lastSegment($schema->ref);
+            if ($name !== '' && !isset($reachable[$name])) {
+                $reachable[$name] = true;
+                if (isset($components->schemas[$name])) {
+                    $this->collectRefs($components->schemas[$name], $components, $reachable);
+                }
             }
-            $reachable[$name] = true;
-            // Recurse into the target schema so transitive refs are included.
-            if (isset($components->schemas[$name])) {
-                $this->collectRefs($components->schemas[$name], $components, $reachable);
-            }
-
-            return;
         }
 
         // Walk all child schemas.
@@ -137,13 +154,16 @@ class OperationFilter
         if ($schema->items !== null) {
             $this->collectRefs($schema->items, $components, $reachable);
         }
+        if ($schema->additionalProperties instanceof Schema) {
+            $this->collectRefs($schema->additionalProperties, $components, $reachable);
+        }
         foreach ([...$schema->allOf, ...$schema->oneOf, ...$schema->anyOf] as $sub) {
             $this->collectRefs($sub, $components, $reachable);
         }
 
         if ($schema->discriminator !== null) {
             foreach ($schema->discriminator->mapping as $target) {
-                $name = (string) (array_reverse(explode('/', $target))[0] ?? $target);
+                $name = SchemaReference::lastSegment($target);
                 if ($name === '' || isset($reachable[$name]) || !isset($components->schemas[$name])) {
                     continue;
                 }
@@ -155,6 +175,11 @@ class OperationFilter
 
         if ($schema->not !== null) {
             $this->collectRefs($schema->not, $components, $reachable);
+        }
+        foreach ([$schema->if, $schema->then, $schema->else] as $conditional) {
+            if ($conditional !== null) {
+                $this->collectRefs($conditional, $components, $reachable);
+            }
         }
     }
 

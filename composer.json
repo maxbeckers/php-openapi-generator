@@ -18,14 +18,15 @@
   "require": {
     "php": ">=8.2",
     "composer-plugin-api": "^2.0",
-    "maxbeckers/php-yaml-parser": "^1.0",
+    "maxbeckers/php-openapi-tools": "^0.2",
+    "maxbeckers/php-yaml-parser": "^1.1",
     "twig/twig": "^3.0",
     "symfony/console": "^7.0|^8.0"
   },
   "require-dev": {
     "phpunit/phpunit": "^10.0",
     "friendsofphp/php-cs-fixer": "^3.89",
-    "phpstan/phpstan": "^1.12",
+    "phpstan/phpstan": "^2.2",
     "composer/composer": "^2.8",
     "symfony/http-foundation": "^7.4",
     "symfony/routing": "^7.4",
@@ -34,13 +35,27 @@
     "guzzlehttp/guzzle": "^7.9",
     "psr/http-client": "^1.0",
     "psr/http-factory": "^1.1",
+    "psr/http-server-handler": "^1.0",
     "illuminate/http": "^11.0|^12.0",
     "illuminate/routing": "^11.0|^12.0",
     "illuminate/validation": "^11.0|^12.0",
     "symfony/http-client": "^7.4"
   },
   "suggest": {
-    "symfony/validator": "Required when validationStrategy is SymfonyConstraints"
+    "symfony/http-foundation": "Required by generated Symfony and Laravel server controllers",
+    "symfony/http-kernel": "Required by generated Symfony and Laravel server controllers",
+    "symfony/routing": "Required by generated Symfony server controllers",
+    "symfony/http-client-contracts": "Required by clients generated with the Symfony HTTP client adapter",
+    "symfony/validator": "Required when generated SymfonyConstraints validation is used",
+    "guzzlehttp/guzzle": "Required by clients generated with the Guzzle adapter",
+    "psr/http-client": "Required by clients generated with the PSR-18 adapter",
+    "psr/http-factory": "Required by generated PSR-18 clients and PSR-15 servers",
+    "psr/http-message": "Required by generated PSR-18 clients and PSR-15 servers",
+    "psr/http-server-handler": "Required by generated PSR-15 server handlers",
+    "illuminate/http": "Required by generated Laravel server controllers",
+    "illuminate/routing": "Required by generated Laravel route helpers",
+    "illuminate/validation": "Required when generated LaravelValidation runtime hooks are used",
+    "ext-mbstring": "Required by generated string length validation, including bounded deepObject query maps"
   },
   "autoload": {
     "psr-4": {
@@ -57,9 +72,32 @@
     "class": "MaxBeckers\\OpenApiGenerator\\Plugin\\ComposerPlugin"
   },
   "scripts": {
-    "test": "@php -d xdebug.mode=off vendor/bin/phpunit",
-    "test-fast": "@test",
-    "check-generated": "@php tests/Quality/check-generated.php",
+    "test": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php -d xdebug.mode=off vendor/bin/phpunit"
+    ],
+    "check-generated": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php tests/Quality/check-generated.php"
+    ],
+    "corpus:download": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php -d xdebug.mode=off tests/Corpus/run.php download"
+    ],
+    "check-corpus": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php -d memory_limit=2G -d xdebug.mode=off tests/Corpus/run.php check"
+    ],
+    "check-corpus-upstream": "@php -d xdebug.mode=off tests/Corpus/run.php upstream",
+    "check-corpus-apis-guru": "@php -d memory_limit=2G -d xdebug.mode=off tests/Corpus/run.php apis-guru",
+    "check-corpus-apis-guru-all": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php -d memory_limit=2G -d xdebug.mode=off tests/Corpus/run.php apis-guru-all"
+    ],
+    "check-corpus-apis-guru-full": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php -d memory_limit=2G -d xdebug.mode=off tests/Corpus/run.php apis-guru-full"
+    ],
     "cs": "php-cs-fixer fix --config=.php_cs.php -v --allow-risky=yes"
   }
 }

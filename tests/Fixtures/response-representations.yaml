@@ -1,0 +1,93 @@
+openapi: 3.0.3
+info:
+  title: Response representations
+  version: 1.0.0
+paths:
+  /vendor-json:
+    get:
+      operationId: getVendorJson
+      tags: [Widgets]
+      responses:
+        '200':
+          description: Vendor JSON response
+          content:
+            application/vnd.example.widget+json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+        '404':
+          description: JSON error response
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /text:
+    get:
+      operationId: getText
+      tags: [Widgets]
+      responses:
+        '200':
+          description: Text response
+          content:
+            text/html:
+              schema:
+                type: string
+  /binary:
+    get:
+      operationId: getBinary
+      tags: [Widgets]
+      responses:
+        '200':
+          description: Binary response
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /multi:
+    get:
+      operationId: getMultiRepresentation
+      tags: [Widgets]
+      responses:
+        '200':
+          description: Alternative string representations
+          content:
+            application/json:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+  /text-error:
+    get:
+      operationId: getTextError
+      tags: [Widgets]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Text error
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    Widget:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    Problem:
+      type: object
+      properties:
+        title:
+          type: string
+        status:
+          type: integer

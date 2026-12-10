@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: Nullable enum coverage
+  version: "1.0.0"
+paths:
+  /payload:
+    post:
+      operationId: echoPayload
+      tags: [nullable]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NullablePayload"
+      responses:
+        "200":
+          description: Echoed payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NullablePayload"
+  /state:
+    get:
+      operationId: getNullableState
+      tags: [nullable]
+      parameters:
+        - name: state
+          in: query
+          schema:
+            $ref: "#/components/schemas/NullableString"
+      responses:
+        "200":
+          description: Nullable enum value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NullableString"
+components:
+  schemas:
+    NullablePayload:
+      type: object
+      required: [requiredString, requiredInteger, requiredInlineInteger]
+      properties:
+        requiredString:
+          $ref: "#/components/schemas/NullableString"
+        requiredInteger:
+          $ref: "#/components/schemas/NullableInteger"
+        optionalString:
+          $ref: "#/components/schemas/NullableString"
+        defaultNull:
+          $ref: "#/components/schemas/NullableString"
+          default: null
+        requiredInlineInteger:
+          type: [integer, "null"]
+          enum: [null, 3, 4]
+        defaultedInlineString:
+          type: [string, "null"]
+          enum: [null, optional, present]
+          default: present
+    NullableString:
+      type: [string, "null"]
+      enum: [null, queued, sent]
+    NullableInteger:
+      type: [integer, "null"]
+      enum: [null, 1, 2]
+    NonNullableString:
+      type: string
+      enum: [queued, sent]
+    EnumArrays:
+      type: object
+      required: [requiredValues]
+      properties:
+        requiredValues:
+          type: array
+          items:
+            $ref: "#/components/schemas/NullableString"
+        optionalValues:
+          type: array
+          items:
+            $ref: "#/components/schemas/NullableString"
+        nonNullableValues:
+          type: array
+          items:
+            $ref: "#/components/schemas/NonNullableString"

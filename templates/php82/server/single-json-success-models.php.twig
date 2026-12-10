@@ -1,0 +1,7 @@
+        $successModels = {{ op.response.serverSingleJsonSuccessModels|php_export_inline|raw }};
+        $successModel = self::responseModelForStatus($successModels, $result->statusCode);
+        if ($successModel !== null
+            && !$result->body instanceof $successModel
+        ) {
+            throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned an incompatible response model for its status.');
+        }

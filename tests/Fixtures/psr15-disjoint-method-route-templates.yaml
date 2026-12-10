@@ -1,0 +1,42 @@
+openapi: 3.1.0
+info:
+  title: PSR-15 disjoint method route templates
+  version: 1.0.0
+paths:
+  /orgs/{org}/attestations/{attestation_id}:
+    delete:
+      operationId: deleteAttestationById
+      tags: [Attestations]
+      parameters:
+        - name: org
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: attestation_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Deleted
+  /orgs/{org}/attestations/{subject_digest}:
+    get:
+      operationId: listAttestationsByDigest
+      tags: [Attestations]
+      parameters:
+        - name: org
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: subject_digest
+          in: path
+          required: true
+          x-multi-segment: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Listed

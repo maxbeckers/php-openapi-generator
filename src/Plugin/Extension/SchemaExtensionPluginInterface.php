@@ -12,7 +12,7 @@ namespace MaxBeckers\OpenApiGenerator\Plugin\Extension;
 interface SchemaExtensionPluginInterface
 {
     /**
-     * Process the schema context. May mutate $context->schema as a side-effect.
+     * Process the schema context. May mutate its structure as a side-effect.
      *
      * Return a SchemaExtensionResult to inject extra methods / use statements,
      * or null if this plugin makes no changes for the given schema.

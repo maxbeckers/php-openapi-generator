@@ -1,0 +1,52 @@
+openapi: 3.0.3
+info:
+  title: Contract Test Scaffold
+  version: 1.0.0
+paths:
+  /widgets:
+    post:
+      operationId: createWidget
+      tags:
+        - Widgets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Widget'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+        '204':
+          description: Created without a representation
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+components:
+  schemas:
+    Widget:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          minLength: 2
+        name:
+          type: string
+          minLength: 1
+    ApiError:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string

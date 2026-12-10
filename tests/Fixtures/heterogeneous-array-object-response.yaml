@@ -1,0 +1,76 @@
+openapi: 3.1.0
+info:
+  title: Heterogeneous array and object response
+  version: 1.0.0
+paths:
+  /content:
+    get:
+      operationId: getContent
+      tags: [Content]
+      responses:
+        '200':
+          description: Content in either representation
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ContentDirectory'
+                  - $ref: '#/components/schemas/ContentFile'
+                  - $ref: '#/components/schemas/ContentSymlink'
+                  - $ref: '#/components/schemas/ContentSubmodule'
+                discriminator:
+                  propertyName: type
+                  mapping:
+                    array: '#/components/schemas/ContentDirectory'
+                    file: '#/components/schemas/ContentFile'
+                    symlink: '#/components/schemas/ContentSymlink'
+                    submodule: '#/components/schemas/ContentSubmodule'
+            application/vnd.example.object:
+              schema:
+                $ref: '#/components/schemas/ContentTree'
+components:
+  schemas:
+    ContentDirectory:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        properties:
+          name: {type: string}
+          metadata:
+            type: object
+            properties:
+              empty: {type: object}
+              list: {type: array, items: {type: string}}
+          tags:
+            type: array
+            items: {type: string}
+        required: [name]
+    ContentFile:
+      type: object
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [file]}
+        name: {type: string}
+      required: [type, name]
+    ContentSymlink:
+      type: object
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [symlink]}
+        target: {type: string}
+      required: [type, target]
+    ContentSubmodule:
+      type: object
+      additionalProperties: false
+      properties:
+        type: {type: string, enum: [submodule]}
+        name: {type: string}
+        sha: {type: string}
+      required: [type, name, sha]
+    ContentTree:
+      type: object
+      additionalProperties: false
+      properties:
+        sha: {type: string}
+      required: [sha]

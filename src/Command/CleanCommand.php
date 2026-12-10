@@ -13,8 +13,9 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Throwable;
 
-#[AsCommand(name: 'clean', description: 'Remove all generated PHP model files')]
+#[AsCommand(name: 'clean', description: 'Remove owned, unmodified generated files')]
 class CleanCommand extends Command
 {
     protected function configure(): void
@@ -46,7 +47,7 @@ class CleanCommand extends Command
 
         try {
             $config = $configLoader->load($configFile);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             $output->writeln('<error>Failed to load config: ' . $e->getMessage() . '</error>');
 
             return Command::FAILURE;
@@ -58,7 +59,7 @@ class CleanCommand extends Command
             $service = new OpenApiService(new OpenApiLoader(), new FileWriter());
             $service->clean($config, dirname($configFile));
             $output->writeln('<info>Done.</info>');
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             $output->writeln('<error>Clean failed: ' . $e->getMessage() . '</error>');
 
             return Command::FAILURE;

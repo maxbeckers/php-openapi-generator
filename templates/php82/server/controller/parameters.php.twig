@@ -1,18 +1,25 @@
-{% for p in op.allParams() %}
-{% if p.in == 'path' %}
-{% set raw = framework == 'laravel' ? "$request->route('" ~ p.wireName ~ "')" : "$request->attributes->get('" ~ p.wireName ~ "')" %}
-{% elseif p.in == 'query' %}
-{% set raw = "$this->queryParameterValues($request, '" ~ p.wireName ~ "')" %}
-{% elseif p.in == 'header' %}
-{% set raw = "$request->headers->get('" ~ p.wireName ~ "')" %}
+{% for p in op.parameters.allParams() %}
+{% if p.identity.in == 'path' %}
+{% set raw = framework == 'laravel' ? "$request->route('" ~ p.identity.wireName ~ "')" : "$request->attributes->get('" ~ p.identity.wireName ~ "')" %}
+{% elseif p.identity.in == 'query' %}
+{% if p.type.isObject %}
+{% set raw = "$this->queryObjectParameterValues($request, " ~ (p.identity.wireName|php_export) ~ (hasStrictQueryMap ? ", " ~ (p.constraints.queryMapBounds is not null ? 'true' : 'false') : '') ~ ", " ~ (p.serialization.style|php_export) ~ ", " ~ (p.type.objectFieldTypes|keys|php_export_inline|raw) ~ ", " ~ (p.constraints.nullableDeepObject ? 'true' : 'false') ~ ")" %}
 {% else %}
-{% set raw = "$request->cookies->get('" ~ p.wireName ~ "')" %}
+{% set raw = "$this->queryParameterValues($request, '" ~ p.identity.wireName ~ "')" %}
 {% endif %}
-{% set typeExpression = p.shortValueType() is not null ? p.shortValueType() ~ '::class' : "'" ~ p.valueType ~ "'" %}
-{% if p.isArray() %}
-{% set delimiter = p.isMultiValueQuery() ? 'null' : "'" ~ p.arrayDelimiter() ~ "'" %}
-            {{ p.name }}: $this->parseParameter({{ raw }}, '{{ p.wireName }}', {{ typeExpression }}, {{ p.required ? 'true' : 'false' }}, true, {{ delimiter }}),
+{% elseif p.identity.in == 'header' %}
+{% set raw = "$request->headers->get('" ~ p.identity.wireName ~ "')" %}
 {% else %}
-            {{ p.name }}: $this->parseParameter({{ raw }}, '{{ p.wireName }}', {{ typeExpression }}, {{ p.required ? 'true' : 'false' }}),
+{% set raw = "$request->cookies->get('" ~ p.identity.wireName ~ "')" %}
+{% endif %}
+{% set typeExpression = p.shortValueType() is not null ? p.shortValueType() ~ '::class' : "'" ~ p.type.valueType ~ "'" %}
+{% if p.type.isObject %}
+{% set classExpression = p.objectClass() is not null ? p.objectClass()|php_fqcn ~ '::class' : 'null' %}
+            {{ p.identity.name }}: $this->parseObjectParameter({{ raw }}, {{ p.identity.wireName|php_export }}, {{ p.constraints.required ? 'true' : 'false' }}, {{ classExpression }}, {{ p.type.objectFieldTypes|php_export_inline|raw }}, {{ p.constraints.queryMapBounds|php_export_inline|raw }}, {{ p.constraints.nullableDeepObject ? 'true' : 'false' }}),
+{% elseif p.isArray() %}
+{% set delimiter = p.isMultiValueQuery() ? 'null' : "'" ~ p.arrayDelimiter() ~ "'" %}
+            {{ p.identity.name }}: $this->parseParameter({{ raw }}, '{{ p.identity.wireName }}', {{ typeExpression }}, {{ p.constraints.required ? 'true' : 'false' }}, true, {{ delimiter }}),
+{% else %}
+            {{ p.identity.name }}: $this->parseParameter({{ raw }}, '{{ p.identity.wireName }}', {{ typeExpression }}, {{ p.constraints.required ? 'true' : 'false' }}),
 {% endif %}
 {% endfor %}

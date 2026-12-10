@@ -1,0 +1,64 @@
+openapi: 3.1.0
+info:
+  title: Repeated scalar parts
+  version: 1.0.0
+paths:
+  /transcriptions:
+    post:
+      operationId: transcribe
+      tags: [Audio]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Transcription'
+      responses:
+        '204':
+          description: Accepted
+components:
+  schemas:
+    Transcription:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+        languages:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        keywords:
+          type: array
+          items:
+            type: string
+        granularities:
+          type: array
+          default: [segment]
+          items:
+            type: string
+            enum: [word, segment]
+        weights:
+          type: array
+          items:
+            type: integer
+        chunking_strategy:
+          anyOf:
+            - anyOf:
+                - type: string
+                  enum: [auto]
+                - $ref: '#/components/schemas/VadConfig'
+            - type: "null"
+    VadConfig:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [server_vad]
+        threshold:
+          type: number

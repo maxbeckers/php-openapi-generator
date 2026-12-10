@@ -1,0 +1,43 @@
+{% if hasFrameworkActions and hasRequestBodies %}
+{% include 'server/controller/request-body/json-body-parsing.php.twig' %}
+{% if hasFrameworkActions and (hasRawEncodedRequestBodies or hasMultipartRequestBodies or hasFormEncodedRequestBodies) %}
+    /** @param string|list<string> $expected */
+    protected function assertRequestContentType({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string|array $expected): void
+    {
+        $actual = $request->headers->get('Content-Type');
+        $actual = is_string($actual) ? strtolower(trim(explode(';', $actual, 2)[0])) : '';
+        $expectedTypes = is_array($expected) ? $expected : [$expected];
+        $expectedTypes = array_map(static fn(string $type): string => strtolower(trim(explode(';', $type, 2)[0])), $expectedTypes);
+        if (!in_array($actual, $expectedTypes, true)) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf(
+                'Expected Content-Type one of "%s", got "%s".',
+                implode(', ', $expectedTypes),
+                $actual === '' ? '(missing)' : $actual,
+            ));
+        }
+    }
+
+{% endif %}
+{% if hasFrameworkActions and hasRawEncodedRequestBodies %}
+    /** @param string|list<string> $contentType */
+    protected function parseRawRequestBody({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string|array $contentType, bool $required = true): ?string
+    {
+        $content = $request->getContent();
+        if ($content === '') {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        $this->assertRequestContentType($request, $contentType);
+
+        return $content;
+    }
+
+{% endif %}
+{% include 'server/controller/multipart-request-body-parsing.php.twig' %}
+{% include 'server/controller/request-body/url-encoded-value.php.twig' %}
+{% include 'server/controller/request-body/url-encoded-body-parsing.php.twig' %}
+{% endif %}

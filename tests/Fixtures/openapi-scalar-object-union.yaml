@@ -1,0 +1,30 @@
+openapi: 3.1.0
+info:
+  title: Scalar and object union
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Voice:
+      anyOf:
+        - $ref: '#/components/schemas/VoiceName'
+        - type: object
+          additionalProperties: false
+          required:
+            - id
+          properties:
+            id:
+              type: string
+    VoiceName:
+      anyOf:
+        - type: string
+        - type: string
+          enum:
+            - alloy
+            - ash
+    AudioOutput:
+      type: object
+      properties:
+        voice:
+          $ref: '#/components/schemas/Voice'
+          default: alloy

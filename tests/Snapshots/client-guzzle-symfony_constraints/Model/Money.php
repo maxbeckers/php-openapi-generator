@@ -19,6 +19,9 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 readonly class Money
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         #[Assert\NotNull(groups: ['Default', 'request', 'response'])]
         /**
@@ -32,16 +35,36 @@ readonly class Money
          * ISO 4217 currency code.
          */
         public string $currency,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['amount', 'currency'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): Money
     {
+        if (!array_key_exists('amount', $data)) {
+            throw new \InvalidArgumentException('Missing required property amount.');
+        }
+        if ($data['amount'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for amount.');
+        }
+        if (!array_key_exists('currency', $data)) {
+            throw new \InvalidArgumentException('Missing required property currency.');
+        }
+        if ($data['currency'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for currency.');
+        }
         $instance = new Money(
-            amount: $data['amount'] ?? 0,
-            currency: $data['currency'] ?? '',
+            amount: $data['amount'],
+            currency: $data['currency'],
+            additionalProperties: array_diff_key($data, array_fill_keys(['amount', 'currency'], true)),
         );
 
         return $instance;
@@ -58,7 +81,7 @@ readonly class Money
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): Money
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Money
     {
         return Money::fromArray($data);
     }
@@ -68,7 +91,7 @@ readonly class Money
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['amount'] = $this->amount;
         $data['currency'] = $this->currency;
 
@@ -81,6 +104,12 @@ readonly class Money
     public function toRequestArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('amount', $data)) {
+            $data['amount'] = self::directionalArrayValue($this->amount, $data['amount'], true);
+        }
+        if (array_key_exists('currency', $data)) {
+            $data['currency'] = self::directionalArrayValue($this->currency, $data['currency'], true);
+        }
 
         return $data;
     }
@@ -91,7 +120,80 @@ readonly class Money
     public function toResponseArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('amount', $data)) {
+            $data['amount'] = self::directionalArrayValue($this->amount, $data['amount'], false);
+        }
+        if (array_key_exists('currency', $data)) {
+            $data['currency'] = self::directionalArrayValue($this->currency, $data['currency'], false);
+        }
 
         return $data;
+    }
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+    public function toRequestJsonValue(): mixed
+    {
+        $data = $this->toRequestArray();
+        if (array_key_exists('amount', $data)) {
+            $data['amount'] = self::directionalJsonValue($this->amount, $data['amount'], true);
+        }
+        if (array_key_exists('currency', $data)) {
+            $data['currency'] = self::directionalJsonValue($this->currency, $data['currency'], true);
+        }
+
+        return (object) $data;
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+        $data = $this->toResponseArray();
+        if (array_key_exists('amount', $data)) {
+            $data['amount'] = self::directionalJsonValue($this->amount, $data['amount'], false);
+        }
+        if (array_key_exists('currency', $data)) {
+            $data['currency'] = self::directionalJsonValue($this->currency, $data['currency'], false);
+        }
+
+        return (object) $data;
+    }
+
+    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestJsonValue')) {
+                return $value->toRequestJsonValue();
+            }
+            if (!$request && method_exists($value, 'toResponseJsonValue')) {
+                return $value->toResponseJsonValue();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
     }
 }

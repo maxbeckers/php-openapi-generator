@@ -1,0 +1,95 @@
+{%- import 'model/macros/validation.php.twig' as validation -%}
+{% if config.validationStrategy.name == 'NativeMethod' or schema.validation.hasAdvancedRules %}
+
+{% if config.validationStrategy.name == 'NativeMethod' %}
+    /**
+     * @return array<string>
+     */
+    public function validate(): array
+    {
+        $errors = {% if schema.structure.parentClass is not null and not schema.structure.isUnionWrapper %}parent::validate(){% else %}[]{% endif %};
+{% if not schema.structure.isUnionWrapper %}
+{% for prop in schema.structure.properties %}
+{% if not (config.splitReadWriteDtos and prop.constraints.writeOnly) %}
+{% set isInheritedNullable = schema.structure.parentConstructorProperties|filter(parentProp => parentProp.identity.phpName == prop.identity.phpName and (parentProp.type.nullable or parentProp.type.phpType starts with '?' or parentProp.type.phpType ends with '|null'))|length > 0 %}
+{% set nativeIndent = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required ? '            ' : '        ' %}
+{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'all', isInheritedNullable)|trim("\n\r") %}
+{% if nativeChecks != '' %}
+{% if config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+        if ($this->{{ prop.identity.phpName }} !== UnsetValue::Value) {
+{{ nativeChecks }}
+        }
+{% else %}
+{{ nativeChecks }}
+{% endif %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if schema.validation.hasAdvancedRules %}
+        $errors = [...$errors, ...$this->validateAdvancedSchema('all')];
+{% endif %}
+
+        return $errors;
+    }
+
+    /**
+     * @return array<string>
+     */
+    public function validateForRequest(): array
+    {
+        $errors = {% if schema.structure.parentClass is not null and not schema.structure.isUnionWrapper %}parent::validateForRequest(){% else %}[]{% endif %};
+{% if not schema.structure.isUnionWrapper %}
+{% for prop in schema.structure.properties %}
+{% set nativeIndent = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required ? '            ' : '        ' %}
+{% set isInheritedNullable = schema.structure.parentConstructorProperties|filter(parentProp => parentProp.identity.phpName == prop.identity.phpName and (parentProp.type.nullable or parentProp.type.phpType starts with '?' or parentProp.type.phpType ends with '|null'))|length > 0 %}
+{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'request', isInheritedNullable)|trim("\n\r") %}
+{% if nativeChecks != '' %}
+{% if config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+        if ($this->{{ prop.identity.phpName }} !== UnsetValue::Value) {
+{{ nativeChecks }}
+        }
+{% else %}
+{{ nativeChecks }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if schema.validation.hasAdvancedRules %}
+        $errors = [...$errors, ...$this->validateAdvancedSchema('request')];
+{% endif %}
+
+        return $errors;
+    }
+
+    /**
+     * @return array<string>
+     */
+    public function validateForResponse(): array
+    {
+        $errors = {% if schema.structure.parentClass is not null and not schema.structure.isUnionWrapper %}parent::validateForResponse(){% else %}[]{% endif %};
+{% if not schema.structure.isUnionWrapper %}
+{% for prop in schema.structure.properties %}
+{% set nativeIndent = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required ? '            ' : '        ' %}
+{% set isInheritedNullable = schema.structure.parentConstructorProperties|filter(parentProp => parentProp.identity.phpName == prop.identity.phpName and (parentProp.type.nullable or parentProp.type.phpType starts with '?' or parentProp.type.phpType ends with '|null'))|length > 0 %}
+{% set nativeChecks = validation.renderNativeValidationChecks(config, prop, nativeIndent, 'response', isInheritedNullable)|trim("\n\r") %}
+{% if nativeChecks != '' %}
+{% if config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+        if ($this->{{ prop.identity.phpName }} !== UnsetValue::Value) {
+{{ nativeChecks }}
+        }
+{% else %}
+{{ nativeChecks }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if schema.validation.hasAdvancedRules %}
+        $errors = [...$errors, ...$this->validateAdvancedSchema('response')];
+{% endif %}
+
+        return $errors;
+    }
+
+{% endif %}
+{% endif %}

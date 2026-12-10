@@ -1,0 +1,49 @@
+    public function toRequestJsonValue(): mixed
+    {
+{% if schema.structure.isUnionWrapper %}
+        $value = {% if hasNullableObjectUnionBranch %}is_array($this->data) ? (object) self::unionArrayValue($this->data, true, $this->matches) : self::unionJsonValue($this->data, true, $this->matches){% else %}self::unionJsonValue($this->data, true, $this->matches){% endif %};
+{% if hasObjectOnlyUnionBranches %}
+        if ($this->data === []) {
+            return (object) $value;
+        }
+{% endif %}
+
+        return $value;
+{% else %}
+        $data = {% if schema.structure.parentClass is not null %}(array) parent::toRequestJsonValue(){% else %}$this->toRequestArray(){% endif %};
+{% for prop in schema.structure.properties %}
+{% if not prop.constraints.readOnly %}
+        if (array_key_exists('{{ prop.identity.wireName }}', $data)) {
+            $data['{{ prop.identity.wireName }}'] = self::directionalJsonValue($this->{{ prop.identity.phpName }}, $data['{{ prop.identity.wireName }}'], true);
+        }
+{% endif %}
+{% endfor %}
+
+        return (object) $data;
+{% endif %}
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+{% if schema.structure.isUnionWrapper %}
+        $value = self::unionJsonValue($this->data, false, $this->matches, $this->responseJsonValue);
+{% if hasObjectOnlyUnionBranches %}
+        if ($this->data === []) {
+            return (object) $value;
+        }
+{% endif %}
+
+        return $value;
+{% else %}
+        $data = {% if schema.structure.parentClass is not null %}(array) parent::toResponseJsonValue(){% else %}$this->toResponseArray(){% endif %};
+{% for prop in schema.structure.properties %}
+{% if not prop.constraints.writeOnly %}
+        if (array_key_exists('{{ prop.identity.wireName }}', $data)) {
+            $data['{{ prop.identity.wireName }}'] = self::directionalJsonValue($this->{{ prop.identity.phpName }}, $data['{{ prop.identity.wireName }}'], false);
+        }
+{% endif %}
+{% endfor %}
+
+        return (object) $data;
+{% endif %}
+    }

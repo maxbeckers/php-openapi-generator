@@ -1,0 +1,73 @@
+openapi: 3.1.0
+info:
+  title: Required property alternatives
+  version: 1.0.0
+paths:
+  /updates:
+    post:
+      operationId: update
+      tags: [Widgets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Update'
+      responses:
+        '204':
+          description: Updated
+components:
+  schemas:
+    Update:
+      type: object
+      additionalProperties: false
+      properties:
+        scopes:
+          type: array
+          items:
+            type: string
+        expires_in_seconds:
+          type: integer
+          minimum: 1
+      anyOf:
+        - required: [scopes]
+        - required: [expires_in_seconds]
+    CreateVectorStoreFileBatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        file_ids:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            type: string
+        files:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/CreateVectorStoreFileRequest'
+      anyOf:
+        - required: [file_ids]
+        - required: [files]
+    CreateVectorStoreFileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        file_id:
+          type: string
+      required: [file_id]
+    ImageReference:
+      type: object
+      additionalProperties: false
+      properties:
+        image_url:
+          type: string
+        file_id:
+          type: string
+      anyOf:
+        - required: [image_url]
+        - required: [file_id]
+      not:
+        required: [image_url, file_id]

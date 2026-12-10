@@ -1,0 +1,10 @@
+components:
+  schemas:
+    User:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+        customerId:
+          type: string

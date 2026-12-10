@@ -1,19 +1,104 @@
-        $request = $this->requestFactory->createRequest('{{ op.httpMethod|upper }}', $url);
+{% set requestBodyContentTypeValue = op.request.contentTypes|length > 1 ? '$' ~ op.request.mediaTypeParameterName : ((op.request.contentType ?? 'application/json')|php_export|raw) %}
+        $request = $this->requestFactory->createRequest('{{ op.identity.httpMethod|upper }}', $url);
 {% if hasHeaders %}
         foreach ($headers as $name => $value) {
             $request = $request->withHeader($name, $value);
         }
 {% endif %}
-{% if op.requestBodyType is not null and op.requestBodyRequired %}
-        $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR));
-        $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
-{% elseif op.requestBodyType is not null %}
-        if ($body !== null) {
-            $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR));
-            $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
+{% if op.request.encoding == 'raw-multipart' %}
+{% set multipartClass = op.request.multipartRequestModelType()|split('\\')|last %}
+        if (strtolower(trim(explode(';', ${{ op.request.mediaTypeParameterName }}, 2)[0])) === 'multipart/form-data') {
+{% if op.request.multipartRequestModelType() != op.request.type %}
+            if (!$body instanceof {{ multipartClass }}) {
+                throw new \InvalidArgumentException('Multipart request requires a {{ multipartClass }} body.');
+            }
+{% endif %}
+            $encodedBody = $this->encodeMultipartRequestBody($body->toRequestArray(), {{ op.request.multipartFields|php_export_inline|raw }}{% if op.request.hasMultipartFiles() %}, ${{ op.request.multipartFilesParameterName }}{% endif %});
+            $request = $request->withHeader('Content-Type', $encodedBody['contentType'])->withBody($this->streamFactory->createStream($encodedBody['body']));
+        } else {
+            if (!is_string($body)) {
+                throw new \InvalidArgumentException('SDP request requires a string body.');
+            }
+{% if op.request.hasMultipartFiles() %}
+            if (${{ op.request.multipartFilesParameterName }} !== []) {
+                throw new \InvalidArgumentException('Multipart file metadata requires a multipart request.');
+            }
+{% endif %}
+            $request = $request->withHeader('Content-Type', ${{ op.request.mediaTypeParameterName }})->withBody($this->streamFactory->createStream($body));
         }
+{% elseif op.request.type is not null and op.request.encoding in ['json-multipart', 'json-multipart-distinct'] %}
+{% if op.request.encoding == 'json-multipart-distinct' %}
+{% set multipartClass = op.request.multipartRequestModelType()|split('\\')|last %}
+{% set jsonClass = op.request.jsonRequestModelType()|split('\\')|last %}
+{% endif %}
+{% if op.request.hasMultipartFiles() %}
+        if (strtolower(trim(explode(';', ${{ op.request.mediaTypeParameterName }}, 2)[0])) !== 'multipart/form-data' && ${{ op.request.multipartFilesParameterName }} !== []) {
+            throw new \InvalidArgumentException('Multipart file metadata requires a multipart request.');
+        }
+{% endif %}
+{% if not op.request.required %}        if ($body !== null) {
+{% endif %}
+{{ op.request.required ? '' : '    ' }}        if (strtolower(trim(explode(';', ${{ op.request.mediaTypeParameterName }}, 2)[0])) === 'multipart/form-data') {
+{% if op.request.encoding == 'json-multipart-distinct' %}
+{% if op.request.multipartTypeCheckRequired %}
+{{ op.request.required ? '' : '    ' }}            if (!$body instanceof {{ multipartClass }}) {
+{{ op.request.required ? '' : '    ' }}                throw new \InvalidArgumentException('Multipart request requires a {{ multipartClass }} body.');
+{{ op.request.required ? '' : '    ' }}            }
+{% endif %}
+{% endif %}
+{{ op.request.required ? '' : '    ' }}            $encodedBody = $this->encodeMultipartRequestBody({{ op.request.encoding == 'json-multipart-distinct' ? '$body->toRequestArray()' : op.request.requestBodyWireExpression() }}, {{ op.request.multipartFields|php_export_inline|raw }}{% if op.request.hasMultipartFiles() %}, ${{ op.request.multipartFilesParameterName }}{% endif %});
+{{ op.request.required ? '' : '    ' }}            $bodyStream = $this->streamFactory->createStream($encodedBody['body']);
+{{ op.request.required ? '' : '    ' }}            $request = $request->withHeader('Content-Type', $encodedBody['contentType'])->withBody($bodyStream);
+{{ op.request.required ? '' : '    ' }}        } else {
+{% if op.request.encoding == 'json-multipart-distinct' %}
+{% if op.request.jsonTypeCheckRequired %}
+{{ op.request.required ? '' : '    ' }}            if (!$body instanceof {{ jsonClass }}) {
+{{ op.request.required ? '' : '    ' }}                throw new \InvalidArgumentException('JSON request requires a {{ jsonClass }} body.');
+{{ op.request.required ? '' : '    ' }}            }
+{% endif %}
+{% endif %}
+{{ op.request.required ? '' : '    ' }}            $bodyStream = $this->streamFactory->createStream(json_encode((object) {{ op.request.encoding == 'json-multipart-distinct' ? '$body->toRequestJsonValue()' : op.request.requestBodyWireExpression(false, true) }}, JSON_THROW_ON_ERROR));
+{{ op.request.required ? '' : '    ' }}            $request = $request->withHeader('Content-Type', ${{ op.request.mediaTypeParameterName }})->withBody($bodyStream);
+{{ op.request.required ? '' : '    ' }}        }
+{% if not op.request.required %}        }
+{% endif %}
+{% else %}
+{% if op.request.type is not null and op.request.required %}
+{% if op.request.encoding == 'json' %}
+        $bodyStream = $this->streamFactory->createStream(json_encode({{ op.request.requestBodyWireExpression(false, true) }}, JSON_THROW_ON_ERROR));
+        $request = $request->withHeader('Content-Type', {{ requestBodyContentTypeValue|raw }})->withBody($bodyStream);
+{% elseif op.request.encoding == 'raw' %}
+        $bodyStream = $this->streamFactory->createStream({{ op.request.requestBodyWireExpression() }});
+        $request = $request->withHeader('Content-Type', {{ requestBodyContentTypeValue|raw }})->withBody($bodyStream);
+{% elseif op.request.encoding == 'multipart' %}
+        $encodedBody = $this->encodeMultipartRequestBody({{ op.request.requestBodyWireExpression() }}, {{ op.request.multipartFields|php_export_inline|raw }}{% if op.request.hasMultipartFiles() %}, ${{ op.request.multipartFilesParameterName }}{% endif %});
+        $bodyStream = $this->streamFactory->createStream($encodedBody['body']);
+        $request = $request->withHeader('Content-Type', $encodedBody['contentType'])->withBody($bodyStream);
+{% elseif op.request.encoding == 'form' %}
+        $bodyStream = $this->streamFactory->createStream($this->encodeUrlEncodedRequestBody({{ op.request.requestBodyWireExpression() }}, {{ op.request.formFields|php_export|raw }}));
+        $request = $request->withHeader('Content-Type', {{ op.request.contentType|php_export|raw }})->withBody($bodyStream);
+{% endif %}
+{% elseif op.request.type is not null %}
+        if ($body !== null) {
+{% if op.request.encoding == 'json' %}
+            $bodyStream = $this->streamFactory->createStream(json_encode({{ op.request.requestBodyWireExpression(false, true) }}, JSON_THROW_ON_ERROR));
+            $request = $request->withHeader('Content-Type', {{ requestBodyContentTypeValue|raw }})->withBody($bodyStream);
+{% elseif op.request.encoding == 'raw' %}
+            $bodyStream = $this->streamFactory->createStream({{ op.request.requestBodyWireExpression() }});
+            $request = $request->withHeader('Content-Type', {{ requestBodyContentTypeValue|raw }})->withBody($bodyStream);
+{% elseif op.request.encoding == 'multipart' %}
+            $encodedBody = $this->encodeMultipartRequestBody({{ op.request.requestBodyWireExpression() }}, {{ op.request.multipartFields|php_export_inline|raw }}{% if op.request.hasMultipartFiles() %}, ${{ op.request.multipartFilesParameterName }}{% endif %});
+            $bodyStream = $this->streamFactory->createStream($encodedBody['body']);
+            $request = $request->withHeader('Content-Type', $encodedBody['contentType'])->withBody($bodyStream);
+{% elseif op.request.encoding == 'form' %}
+            $bodyStream = $this->streamFactory->createStream($this->encodeUrlEncodedRequestBody({{ op.request.requestBodyWireExpression() }}, {{ op.request.formFields|php_export|raw }}));
+            $request = $request->withHeader('Content-Type', {{ op.request.contentType|php_export|raw }})->withBody($bodyStream);
+{% endif %}
+        }
+{% endif %}
 {% endif %}
         $response = $this->httpClient->sendRequest($request);
 {% set responseContentType = "$response->getHeaderLine('Content-Type')" %}
 {% set responseBody = '(string) $response->getBody()' %}
+{% set responseHeaders = "array_map('array_values', $response->getHeaders())" %}
 {% include 'client/operation/response.php.twig' %}

@@ -1,0 +1,35 @@
+openapi: 3.1.0
+info:
+  title: Multipart anyOf single-or-array file upload
+  version: 1.0.0
+paths:
+  /images:
+    post:
+      operationId: editImages
+      tags: [Images]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImageEdit'
+      responses:
+        '204':
+          description: Accepted
+components:
+  schemas:
+    ImageEdit:
+      type: object
+      required: [image]
+      properties:
+        image:
+          anyOf:
+            - type: string
+              format: binary
+            - type: array
+              maxItems: 16
+              items:
+                type: string
+                format: binary
+        prompt:
+          type: string

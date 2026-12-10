@@ -1,10 +1,17 @@
-{% if op.returnType == 'void' %}
+{% if config.typedResponses %}
+{% include 'server/controller/typed-response.php.twig' %}
+{% else %}
+{% if op.response.returnType == 'void' %}
 
         return new {{ jsonResponse }}(null, {{ op.successCodes[0] ?? 204 }});
 {% else %}
-{% if op.returnsNullable %}
+{% if op.response.returnsNullable %}
         if ($result === null) {
-            return new {{ jsonResponse }}(null, {{ op.emptySuccessCodes()[0] ?? 204 }});
+{% if op.response.serverRawSuccessContentType(config.typedResponses) is not null %}
+            return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}('', {{ op.response.emptySuccessCodes()[0] ?? op.response.primarySuccessCode() }});
+{% else %}
+            return new {{ jsonResponse }}(null, {{ op.response.emptySuccessCodes()[0] ?? op.response.primarySuccessCode() }});
+{% endif %}
         }
 {% endif %}
 {% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
@@ -14,28 +21,43 @@
 {% elseif config.validationStrategy.name == 'LaravelValidation' and config.validateServerResponse and config.frameworkTarget.value == 'laravel' %}
         $this->validateLaravelResponsePayload($result);
 {% endif %}
-{% if op.returnsArray and '\\' not in op.returnType %}
+{% if op.response.serverJsonSuccessContentTypes() is not empty %}
+        $jsonContentTypes = {{ op.response.serverJsonSuccessContentTypes()|php_export_inline|raw }};
+{% endif %}
+{% if op.response.serverRawSuccessContentType(config.typedResponses) is not null %}
 
-        return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }});
-{% elseif op.returnsArray %}
+        return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}($result, {{ op.response.primarySuccessCode() }}, ['Content-Type' => {{ op.response.serverRawSuccessContentType(config.typedResponses)|php_export|raw }}]);
+{% elseif op.response.returnsArray and '\\' not in op.response.returnType %}
 
-        return new {{ jsonResponse }}(array_map(static fn($item) => is_object($item) && method_exists($item, 'toResponseArray') ? $item->toResponseArray() : (is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item), $result), {{ op.primarySuccessCode() }});
-{% elseif op.returnType == 'mixed' %}
+        return new {{ jsonResponse }}($result, {{ op.response.primarySuccessCode() }}{% if op.response.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.response.primarySuccessCode() }}){% endif %});
+{% elseif op.response.returnsArray %}
 
-        return new {{ jsonResponse }}(is_object($result) && method_exists($result, 'toResponseArray') ? $result->toResponseArray() : $result, {{ op.primarySuccessCode() }});
-{% elseif not op.returnsModel() %}
+        return new {{ jsonResponse }}(array_map(self::serializeResponseItem(...), $result), {{ op.response.primarySuccessCode() }}{% if op.response.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.response.primarySuccessCode() }}){% endif %});
+{% elseif op.response.returnType == 'mixed' %}
 
-        return new {{ jsonResponse }}($result, {{ op.primarySuccessCode() }});
-{% elseif op.returnTypes|length > 1 %}
+{% if op.response.unmodeledJsonObjectResponse %}
+        if (!is_object($result) && (!is_array($result) || $result === [] || array_is_list($result))) {
+            throw new \UnexpectedValueException('Expected a JSON object response for {{ op.operationId }}.');
+        }
+{% endif %}
+        return new {{ jsonResponse }}(is_object($result) && method_exists($result, 'toResponseJsonValue') ? $result->toResponseJsonValue() : (is_object($result) && method_exists($result, 'toResponseArray') ? $result->toResponseArray() : $result), {{ op.response.primarySuccessCode() }}{% if op.response.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.response.primarySuccessCode() }}){% endif %});
+{% elseif op.response.returnsEnum %}
+
+        return new {{ jsonResponse }}($result->toArray(), {{ op.response.primarySuccessCode() }}{% if op.response.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.response.primarySuccessCode() }}){% endif %});
+{% elseif not op.response.returnsModel() %}
+
+        return new {{ jsonResponse }}($result, {{ op.response.primarySuccessCode() }}{% if op.response.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.response.primarySuccessCode() }}){% endif %});
+{% elseif op.response.returnTypes|length > 1 %}
         $statusCode = match (true) {
-{% for type, code in op.successCodesByType() %}
+{% for type, code in op.response.successCodesByType() %}
             $result instanceof {{ type }} => {{ code }},
 {% endfor %}
         };
 
-        return new {{ jsonResponse }}($result->toResponseArray(), $statusCode);
+        return new {{ jsonResponse }}($result->toResponseJsonValue(), $statusCode{% if op.response.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, $statusCode){% endif %});
 {% else %}
 
-        return new {{ jsonResponse }}($result->toResponseArray(), {{ op.primarySuccessCode() }});
+        return new {{ jsonResponse }}($result->toResponseJsonValue(), {{ op.response.primarySuccessCode() }}{% if op.response.serverJsonSuccessContentTypes() is not empty %}, self::jsonContentTypeHeaders($jsonContentTypes, {{ op.response.primarySuccessCode() }}){% endif %});
+{% endif %}
 {% endif %}
 {% endif %}

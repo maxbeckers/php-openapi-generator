@@ -1,0 +1,76 @@
+    /**
+     * @param array<string, array<string, mixed>> $metadata
+     * @param \Closure({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }}): mixed $handler
+     */
+    private function withRawMultipart({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, array $metadata, \Closure $handler): mixed
+    {
+        $this->assertRequestContentType($request, 'multipart/form-data');
+        if ($request->request->all() !== [] || $request->files->all() !== []) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Raw multipart parsing requires enable_post_data_reading=0.');
+        }
+        $contentType = $request->headers->get('Content-Type') ?? '';
+        if (preg_match('/^multipart\/form-data\s*;\s*boundary=(?:"([A-Za-z0-9+_.:-]{1,70})"|([A-Za-z0-9+_.:-]{1,70}))\s*$/iD', $contentType, $matches) !== 1) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart boundary.');
+        }
+        $boundary = $matches[1] !== '' ? $matches[1] : $matches[2];
+        $stream = $request->getContent(true);
+        $body = stream_get_contents($stream, {{ config.symfonyRawMultipartMaxBytes + 1 }});
+        if ($body === false) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unable to read multipart request body.');
+        }
+        if (strlen($body) > {{ config.symfonyRawMultipartMaxBytes }}) {
+            throw new \Symfony\Component\HttpKernel\Exception\HttpException(413, 'Multipart request body exceeds the configured limit.');
+        }
+
+        $files = [];
+        $fields = [];
+        $temporaryFiles = [];
+        try {
+            $delimiter = '--' . $boundary;
+            if (!str_starts_with($body, $delimiter . "\r\n")) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart framing.');
+            }
+            $offset = strlen($delimiter) + 2;
+            $partCount = 0;
+            while (true) {
+                if (++$partCount > 128) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Too many multipart parts.');
+                }
+{% include 'server/raw-multipart-part-headers.php.twig' %}
+                $marker = "\r\n" . $delimiter;
+                $end = $offset;
+                do {
+                    $end = strpos($body, $marker, $end);
+                    if ($end === false) {
+                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Unterminated multipart part.');
+                    }
+                    $suffix = substr($body, $end + strlen($marker), 2);
+                    if ($suffix !== "\r\n" && $suffix !== '--') {
+                        $end += strlen($marker);
+                    }
+                } while ($suffix !== "\r\n" && $suffix !== '--');
+                $value = substr($body, $offset, $end - $offset);
+{% include 'server/raw-multipart-part-value.php.twig' %}
+                $offset = $end + strlen($marker) + 2;
+                if ($suffix === '--') {
+                    if (substr($body, $offset) !== "\r\n" && substr($body, $offset) !== '') {
+                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid multipart closing boundary.');
+                    }
+                    break;
+                }
+            }
+            foreach ($metadata as $name => $field) {
+                if (($field['repeatedBinaryChoice'] ?? false) && isset($files[$name]) && is_array($files[$name]) && count($files[$name]) === 1) {
+                    $files[$name] = $files[$name][0];
+                }
+            }
+
+            return $handler($request->duplicate(null, $fields, null, null, $files));
+        } finally {
+            foreach ($temporaryFiles as $path) {
+                if (is_file($path) && !unlink($path)) {
+                    throw new \RuntimeException('Unable to remove multipart upload file.');
+                }
+            }
+        }
+    }

@@ -1,0 +1,84 @@
+{% include 'server/psr15/query-parameter-parsing.php.twig' %}
+{% if hasObjectParams %}
+{% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\InvalidArgumentException'} %}
+{% endif %}
+{% if hasScalarParams %}
+    /**
+     * @param non-empty-string|null $delimiter
+     */
+    private function parseParameter(mixed $raw, string $name, string $type, bool $required, bool $array, ?string $delimiter): mixed
+    {
+        $values = is_array($raw) ? $raw : [$raw];
+        $values = array_values(array_map('strval', array_filter($values, 'is_scalar')));
+        if ($values === []) {
+            if ($required) {
+                throw new \InvalidArgumentException(sprintf('Missing required parameter "%s".', $name));
+            }
+
+            return null;
+        }
+        if (!$array) {
+            return $this->castParameter($values[count($values) - 1], $name, $type);
+        }
+        if ($delimiter !== null) {
+            $items = [];
+            foreach ($values as $value) {
+                foreach ($value === '' ? [] : explode($delimiter, $value) as $item) {
+                    $items[] = $item;
+                }
+            }
+            $values = $items;
+        }
+
+        return array_map(fn(string $value): mixed => $this->castParameter($value, $name, $type), $values);
+    }
+
+{% endif %}
+{% if hasObjectParams %}
+    /**
+     * @param {{ '%-160s'|format('array<string, string>') }} $fieldTypes
+     * @param array{minProperties: int|null, maxProperties: int|null, minKeyLength: int|null, maxKeyLength: int|null, minValueLength: int|null, maxValueLength: int|null}|null $mapBounds
+     */
+    private function parseObjectParameter(mixed $raw, string $name, bool $required, ?string $class, array $fieldTypes, ?array $mapBounds = null, bool $nullableLiteral = false): mixed
+    {
+{% if hasNullableDeepObjectParams %}
+        if ($raw === {{ unsetValueType|php_fqcn }}::Value) {
+            return $raw;
+        }
+{% endif %}
+        if ($raw === null) {
+            return null;
+        }
+        if (!is_array($raw)) {
+            $raw = [];
+        }
+        $values = [];
+        foreach ($raw as $key => $value) {
+            if (is_scalar($value)) {
+                $fieldName = (string) $key;
+                $values[$fieldName] = isset($fieldTypes[$fieldName])
+                    ? $this->castParameter((string) $value, $name, $fieldTypes[$fieldName])
+                    : (string) $value;
+            }
+        }
+        if ($values === []) {
+{% if hasNullableDeepObjectParams %}
+            if ($nullableLiteral) {
+                return {{ unsetValueType|php_fqcn }}::Value;
+            }
+{% endif %}
+            if ($required) {
+                throw new \InvalidArgumentException(sprintf('Missing required parameter "%s".', $name));
+            }
+
+            return null;
+        }
+        if ($mapBounds !== null) {
+            $this->validateQueryMap($values, $name, $mapBounds);
+        }
+
+        return $class === null ? $values : $class::fromArray($values);
+    }
+
+{% endif %}
+{% include 'server/psr15/parameter-value-parsing.php.twig' %}

@@ -1,0 +1,68 @@
+openapi: 3.1.0
+info:
+  title: GitHub multi-segment paths
+  version: 1.0.0
+components:
+  parameters:
+    Path:
+      name: path
+      in: path
+      required: true
+      x-multi-segment: true
+      schema:
+        type: string
+paths:
+  /repos/{owner}/contents/{path}:
+    parameters:
+      - name: owner
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Path'
+    get:
+      operationId: getContent
+      tags: [Repositories]
+      responses:
+        '204':
+          description: Done
+  /artifacts/{digest}/metadata/storage-records:
+    get:
+      operationId: getStorageRecords
+      tags: [Repositories]
+      parameters:
+        - name: digest
+          in: path
+          required: true
+          x-multi-segment: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Done
+  /plain/{path}:
+    get:
+      operationId: getPlain
+      tags: [Repositories]
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Done
+  /query:
+    get:
+      operationId: getQuery
+      tags: [Repositories]
+      parameters:
+        - name: ref
+          in: query
+          x-multi-segment: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Done

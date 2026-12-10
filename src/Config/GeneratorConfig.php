@@ -14,63 +14,68 @@ use MaxBeckers\OpenApiGenerator\Plugin\Extension\SchemaExtensionPluginInterface;
  */
 class GeneratorConfig
 {
+    use LegacyConfigPropertyBridge;
+
     /** Directory where generated files are written (absolute or relative to config file). */
-    public string $outputDir = 'generated';
+    public string $outputDir;
 
     /** Target PHP version; defaults to the running PHP version, including its patch level. */
-    public string $phpVersion = PHP_VERSION;
+    public string $phpVersion;
 
     /** Root namespace for generated model classes. */
-    public string $modelNamespace = 'Generated\\Model';
+    public string $modelNamespace;
 
     /** Output sub-directory for model classes, relative to $outputDir. */
-    public string $modelOutputDir = 'Model';
+    public string $modelOutputDir;
 
     /** Suffix appended to generated class names (e.g. 'Dto'). */
-    public string $classSuffix = '';
+    public string $classSuffix;
 
     /** Suffix appended to generated interface names. */
-    public string $interfaceSuffix = 'Interface';
+    public string $interfaceSuffix;
 
     /** Suffix appended to generated enum names. */
-    public string $enumSuffix = '';
+    public string $enumSuffix;
 
     /** Prefix prepended to all generated class/interface/enum names. */
-    public string $classPrefix = '';
+    public string $classPrefix;
 
     /** Convention used when naming PHP properties. */
-    public PropertyNaming $propertyNaming = PropertyNaming::CamelCase;
+    public PropertyNaming $propertyNaming;
 
     /** When a generated name conflicts with a PHP reserved word, append this suffix. */
-    public string $reservedWordSuffix = '_';
+    public string $reservedWordSuffix;
 
     // -------------------------------------------------------------------------
     // Class generation options
     // -------------------------------------------------------------------------
 
     /** Whether to generate a typed constructor (constructor promotion). */
-    public bool $generateConstructor = true;
+    public bool $generateConstructor;
 
     /** Whether to mark constructor-promoted properties as readonly. */
-    public bool $phpReadonly = true;
+    public bool $phpReadonly;
 
     /** Whether to generate PHPDoc blocks on properties and methods. */
-    public bool $generatePhpDoc = true;
+    public bool $generatePhpDoc;
 
     /** Whether to generate a static fromArray() factory method on DTOs. */
-    public bool $generateFromArray = true;
+    public bool $generateFromArray;
 
     /** Whether to generate a toArray() method on DTOs. */
-    public bool $generateToArray = true;
+    public bool $generateToArray;
 
     /** Whether toArray() omits null values from the output. */
-    public bool $omitNullsInToArray = true;
+    public bool $omitNullsInToArray;
+
+    /** How optional DTO properties represent an absent value. */
+    public PropertyPresenceMode $propertyPresenceMode;
 
     /** Fully-qualified class to use for date-time properties (must implement DateTimeInterface). */
-    public string $dateTimeClass = \DateTimeImmutable::class;
+    public string $dateTimeClass;
 
     /** Fully-qualified class to use for date-only properties. */
-    public string $dateClass = \DateTimeImmutable::class;
+    public string $dateClass;
 
     /**
      * Custom type mappings: maps OAS format strings to PHP type strings.
@@ -78,7 +83,10 @@ class GeneratorConfig
      *
      * @var array<string, string>
      */
-    public array $typeMapping = [];
+    public array $typeMapping;
+
+    /** @var list<string> Exact nonstandard response media types known to carry JSON. */
+    public array $jsonResponseMediaTypes;
 
     // -------------------------------------------------------------------------
     // Split read/write DTOs
@@ -88,21 +96,21 @@ class GeneratorConfig
      * When true, properties with readOnly:true are excluded from request DTOs
      * and properties with writeOnly:true are excluded from response DTOs.
      */
-    public bool $splitReadWriteDtos = false;
+    public bool $splitReadWriteDtos;
 
     // -------------------------------------------------------------------------
     // Enum options
     // -------------------------------------------------------------------------
 
     /** Behaviour when an unknown enum value is encountered in fromArray(). */
-    public EnumUnknownDefault $enumUnknownDefault = EnumUnknownDefault::Null;
+    public EnumUnknownDefault $enumUnknownDefault;
 
     // -------------------------------------------------------------------------
     // Property ordering
     // -------------------------------------------------------------------------
 
     /** Whether to sort properties so that required ones appear before optional ones. */
-    public bool $sortPropertiesByRequired = true;
+    public bool $sortPropertiesByRequired;
 
     // -------------------------------------------------------------------------
     // Plugins
@@ -119,7 +127,7 @@ class GeneratorConfig
      * automatically.  Use this when you want full control over which plugins
      * run and in what order.
      */
-    public bool $disableBuiltinPlugins = false;
+    public bool $disableBuiltinPlugins;
 
     /**
      * User-registered property-extension plugins.
@@ -144,22 +152,52 @@ class GeneratorConfig
     // -------------------------------------------------------------------------
 
     /** Promote newly introduced preflight compatibility warnings to errors. */
-    public bool $strictSpecValidation = false;
+    public bool $strictSpecValidation;
+
+    /** Reinterpret null-only intersections with one object reference as nullable objects. */
+    public bool $allowNullableObjectIntersection;
+
+    /** Encode supported nullable multipart scalars as JSON when their part encoding is unspecified. */
+    public bool $assumeJsonMultipartNullableScalars;
+
+    /** Encode supported nullable string-or-object multipart unions as JSON parts. */
+    public bool $assumeJsonMultipartNullableUnions;
+
+    /** Use bracketed fields for supported nullable nested multipart objects. */
+    public bool $assumeBracketedMultipartObjects;
+
+    /** Enable raw multipart parsing and repeated unbracketed scalar arrays for clients and Symfony/Laravel servers. */
+    public bool $symfonyRawMultipart;
+
+    /** Maximum bytes in a raw multipart request. */
+    public int $symfonyRawMultipartMaxBytes;
+
+    /** Maximum bytes in a raw multipart file part. */
+    public int $symfonyRawMultipartMaxFileBytes;
+
+    /** Infer response and multipart settings required by complex Symfony APIs. */
+    public bool $autoEnableSymfonyCompatibility;
+
+    /** Infer response and multipart settings required by complex client APIs. */
+    public bool $autoEnableClientCompatibility;
+
+    /** Infer response and multipart settings required by complex server APIs. */
+    public bool $autoEnableServerCompatibility;
 
     /** Strategy for generating validation code. */
-    public ValidationStrategy $validationStrategy = ValidationStrategy::None;
+    public ValidationStrategy $validationStrategy;
 
     /** When true, validate() is called on server-side request parameters. */
-    public bool $validateServerRequest = false;
+    public bool $validateServerRequest;
 
     /** When true, validate() is called on client-side request parameters. */
-    public bool $validateClientRequest = false;
+    public bool $validateClientRequest;
 
     /** When true, validate() is called on client-side responses. */
-    public bool $validateClientResponse = false;
+    public bool $validateClientResponse;
 
     /** When true, validate() is called on server-side responses. */
-    public bool $validateServerResponse = false;
+    public bool $validateServerResponse;
 
     // -------------------------------------------------------------------------
     // Spec / auto-generation
@@ -181,14 +219,14 @@ class GeneratorConfig
      *
      * @var string[]
      */
-    public array $includeTags = [];
+    public array $includeTags;
 
     /**
      * Exclude operations with these tags (applied after $includeTags).
      *
      * @var string[]
      */
-    public array $excludeTags = [];
+    public array $excludeTags;
 
     /**
      * Only generate models used by these operationIds.
@@ -196,14 +234,14 @@ class GeneratorConfig
      *
      * @var string[]
      */
-    public array $includeOperationIds = [];
+    public array $includeOperationIds;
 
     /**
      * Exclude these operationIds.
      *
      * @var string[]
      */
-    public array $excludeOperationIds = [];
+    public array $excludeOperationIds;
 
     /**
      * Only generate models used by paths matching these patterns (fnmatch-style).
@@ -211,35 +249,79 @@ class GeneratorConfig
      *
      * @var string[]
      */
-    public array $includePaths = [];
+    public array $includePaths;
 
     /**
      * Exclude paths matching these patterns (applied after $includePaths).
      *
      * @var string[]
      */
-    public array $excludePaths = [];
+    public array $excludePaths;
 
     /** What to generate: model-only, server-side stubs, or client-side HTTP service. */
-    public GenerationTarget $generationTarget = GenerationTarget::Server;
+    public GenerationTarget $generationTarget;
 
     /** HTTP client adapter to use when generationTarget is Client. */
-    public HttpClientAdapter $httpClient = HttpClientAdapter::SymfonyHttpClient;
+    public HttpClientAdapter $httpClient;
 
     /** Framework integration when generationTarget is Server. */
-    public FrameworkTarget $frameworkTarget = FrameworkTarget::None;
+    public FrameworkTarget $frameworkTarget;
 
     /** Root namespace for generated API classes (server/client). */
-    public string $apiNamespace = '';
+    public string $apiNamespace;
 
     /** Output sub-directory for API classes, relative to $outputDir. */
-    public string $apiOutputDir = '';
+    public string $apiOutputDir;
+
+    /** Whether to generate offline PHPUnit contract-test scaffolds. */
+    public bool $generateContractTests;
+
+    /** Output sub-directory for generated PHPUnit contract tests. */
+    public string $contractTestOutputDir;
+
+    /** Namespace for generated PHPUnit contract tests. */
+    public string $contractTestNamespace;
 
     /** Whether to generate typed exception classes per error status code. */
-    public bool $typedErrorResponses = false;
+    public bool $typedErrorResponses;
+
+    /** Whether generated operations use ApiResponse wrappers with status, headers, and body. */
+    public bool $typedResponses;
 
     /** Whether to inject security scheme authentication into generated clients. */
-    public bool $generateSecuritySchemes = true;
+    public bool $generateSecuritySchemes;
+
+    public OutputConfig $output;
+    public FilterConfig $filter;
+    public ApiConfig $api;
+    public ContractTestConfig $contractTests;
+    public NamingConfig $naming;
+    public ModelConfig $model;
+    public ValidationConfig $validation;
+
+    public function __construct()
+    {
+        $this->output = new OutputConfig();
+        $this->filter = new FilterConfig();
+        $this->api = new ApiConfig();
+        $this->contractTests = new ContractTestConfig();
+        $this->naming = new NamingConfig();
+        $this->model = new ModelConfig();
+        $this->validation = new ValidationConfig();
+        $this->rebindLegacyConfigProperties();
+    }
+
+    public function __clone()
+    {
+        $this->output = clone $this->output;
+        $this->filter = clone $this->filter;
+        $this->api = clone $this->api;
+        $this->contractTests = clone $this->contractTests;
+        $this->naming = clone $this->naming;
+        $this->model = clone $this->model;
+        $this->validation = clone $this->validation;
+        $this->rebindLegacyConfigProperties();
+    }
 
     public function setOutputDir(string $outputDir): static
     {
@@ -349,6 +431,13 @@ class GeneratorConfig
     public function setOmitNullsInToArray(bool $omitNullsInToArray): static
     {
         $this->omitNullsInToArray = $omitNullsInToArray;
+
+        return $this;
+    }
+
+    public function setPropertyPresenceMode(PropertyPresenceMode $propertyPresenceMode): static
+    {
+        $this->propertyPresenceMode = $propertyPresenceMode;
 
         return $this;
     }
@@ -588,9 +677,37 @@ class GeneratorConfig
         return $this;
     }
 
+    public function setGenerateContractTests(bool $generateContractTests): static
+    {
+        $this->generateContractTests = $generateContractTests;
+
+        return $this;
+    }
+
+    public function setContractTestOutputDir(string $contractTestOutputDir): static
+    {
+        $this->contractTestOutputDir = $contractTestOutputDir;
+
+        return $this;
+    }
+
+    public function setContractTestNamespace(string $contractTestNamespace): static
+    {
+        $this->contractTestNamespace = $contractTestNamespace;
+
+        return $this;
+    }
+
     public function setTypedErrorResponses(bool $typedErrorResponses): static
     {
         $this->typedErrorResponses = $typedErrorResponses;
+
+        return $this;
+    }
+
+    public function setTypedResponses(bool $typedResponses): static
+    {
+        $this->typedResponses = $typedResponses;
 
         return $this;
     }

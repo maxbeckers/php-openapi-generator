@@ -1,0 +1,60 @@
+openapi: 3.1.0
+info:
+  title: Multipart scalar fields
+  version: 1.0.0
+paths:
+  /audio/translations:
+    post:
+      operationId: createTranslation
+      tags: [Audio]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateTranslationRequest'
+      responses:
+        '204':
+          description: Request received
+components:
+  schemas:
+    CreateTranslationRequest:
+      type: object
+      additionalProperties: false
+      required: [file, model, server_token]
+      properties:
+        server_token:
+          type: string
+          readOnly: true
+        file:
+          type: string
+          format: binary
+        model:
+          description: ID of the model to use.
+          example: whisper-1
+          anyOf:
+            - type: string
+            - type: string
+              enum: [whisper-1]
+              x-stainless-const: true
+            - type: string
+              const: gpt-transcribe
+        prompt:
+          type: string
+        response_format:
+          type: string
+          enum: [json, text, srt, verbose_json, vtt]
+          default: json
+        temperature:
+          type: number
+          default: 0
+        count:
+          type: integer
+        enabled:
+          type: boolean
+        weights:
+          type: array
+          minItems: 1
+          x-php-multipart-array: bracketed
+          items:
+            type: number

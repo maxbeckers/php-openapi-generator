@@ -1,0 +1,9 @@
+{% macro hydrateArrayItem(prop, elementType, config) -%}
+{%- if prop.type.isArrayItemNullable -%}$item === null ? null : ({%- endif -%}
+{%- if prop.constraints.schema.items.format in ['date', 'date-time', 'date-time-only'] and elementType not in ['string', 'int', 'float', 'bool', 'mixed', 'array'] -%}
+is_string($item) ? new {{ elementType }}($item) : throw new \InvalidArgumentException('Expected a string for {{ prop.identity.wireName }}.')
+{%- else -%}
+{{ elementType }}::fromArray($item){% if prop.type.isArrayItemEnum and (config.enumUnknownDefault.value != 'throw' or prop.type.isArrayItemNullable) %} ?? throw new \InvalidArgumentException('Unknown value for {{ prop.identity.wireName }}.'){% endif %}
+{%- endif -%}
+{%- if prop.type.isArrayItemNullable -%}){%- endif -%}
+{%- endmacro %}

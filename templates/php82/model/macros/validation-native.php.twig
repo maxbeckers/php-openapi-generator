@@ -1,0 +1,120 @@
+{%- macro renderNativeValidationChecks(config, prop, indent, direction = 'all', inheritedNullable = false) -%}
+{% if config.validationStrategy.name == 'NativeMethod' and prop.constraints.schema is not null %}
+{% if not ((direction == 'request' and prop.constraints.readOnly) or (direction == 'response' and prop.constraints.writeOnly)) %}
+{% set isStringType = prop.constraints.schema.type == 'string' %}
+{% set isNumericType = prop.constraints.schema.type == 'number' or prop.constraints.schema.type == 'integer' %}
+{% set isArrayType = prop.constraints.schema.type == 'array' %}
+{% set unionTypes = prop.constraints.schema.types|filter(type => type != 'null') %}
+{% set isTypeUnion = unionTypes|length > 1 %}
+{% set isNullableType = prop.type.phpType starts with '?' or prop.type.phpType ends with '|null' or inheritedNullable %}
+{% if isTypeUnion %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}!(
+{% for type in unionTypes %}
+{{ indent }}    {% if type == 'string' %}is_string($this->{{ prop.identity.phpName }}){% elseif type == 'integer' %}is_int($this->{{ prop.identity.phpName }}){% elseif type == 'number' %}(is_int($this->{{ prop.identity.phpName }}) || is_float($this->{{ prop.identity.phpName }})){% elseif type == 'boolean' %}is_bool($this->{{ prop.identity.phpName }}){% elseif type == 'array' %}(is_array($this->{{ prop.identity.phpName }}) && array_is_list($this->{{ prop.identity.phpName }})){% elseif type == 'object' %}(is_array($this->{{ prop.identity.phpName }}) && (!array_is_list($this->{{ prop.identity.phpName }}) || $this->{{ prop.identity.phpName }} === [])){% else %}false{% endif %}{% if not loop.last %} ||{% endif %}
+{% endfor %}
+{{ indent }})) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must match one of its declared schema types.';
+{{ indent }}}
+{% endif %}
+{% if prop.constraints.required and not prop.type.nullable and isNullableType %}
+{{ indent }}if ($this->{{ prop.identity.phpName }} === null) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must not be null.';
+{{ indent }}}
+{% endif %}
+{% if isStringType and prop.constraints.required and not prop.type.nullable and prop.constraints.schema.minLength is not null and prop.constraints.schema.minLength >= 1 %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}trim($this->{{ prop.identity.phpName }}) === '') {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must not be blank.';
+{{ indent }}}
+{% endif %}
+{% if isStringType and prop.constraints.schema.minLength is not null and prop.constraints.schema.minLength > 0 %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}mb_strlen($this->{{ prop.identity.phpName }}, 'UTF-8') < {{ prop.constraints.schema.minLength }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must have length >= {{ prop.constraints.schema.minLength }}.';
+{{ indent }}}
+{% endif %}
+{% if isStringType and prop.constraints.schema.maxLength is not null %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}mb_strlen($this->{{ prop.identity.phpName }}, 'UTF-8') > {{ prop.constraints.schema.maxLength }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must have length <= {{ prop.constraints.schema.maxLength }}.';
+{{ indent }}}
+{% endif %}
+{% if isStringType %}
+{% set patterns = prop.constraints.schema.patterns is not empty ? prop.constraints.schema.patterns : (prop.constraints.schema.pattern is not null ? [prop.constraints.schema.pattern] : []) %}
+{% for pattern in patterns %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}preg_match({{ ('~' ~ (pattern|replace({'~': '\\~'})) ~ '~u')|php_export }}, $this->{{ prop.identity.phpName }}) !== 1) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must match pattern {{ pattern|replace({"'": "\\'"}) }}.';
+{{ indent }}}
+{% endfor %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.minimum is not null %}
+{% if prop.constraints.schema.exclusiveMinimum %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}$this->{{ prop.identity.phpName }} <= {{ prop.constraints.schema.minimum }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be > {{ prop.constraints.schema.minimum }}.';
+{{ indent }}}
+{% else %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}$this->{{ prop.identity.phpName }} < {{ prop.constraints.schema.minimum }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be >= {{ prop.constraints.schema.minimum }}.';
+{{ indent }}}
+{% endif %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.maximum is not null %}
+{% if prop.constraints.schema.exclusiveMaximum %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}$this->{{ prop.identity.phpName }} >= {{ prop.constraints.schema.maximum }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be < {{ prop.constraints.schema.maximum }}.';
+{{ indent }}}
+{% else %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}$this->{{ prop.identity.phpName }} > {{ prop.constraints.schema.maximum }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be <= {{ prop.constraints.schema.maximum }}.';
+{{ indent }}}
+{% endif %}
+{% endif %}
+{% if isNumericType and prop.constraints.schema.multipleOf is not null %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}fmod((float) $this->{{ prop.identity.phpName }}, (float) {{ prop.constraints.schema.multipleOf }}) !== 0.0) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be a multiple of {{ prop.constraints.schema.multipleOf }}.';
+{{ indent }}}
+{% endif %}
+{% include 'model/macros/validation-native-array-items.php.twig' %}
+{% if isArrayType and prop.constraints.schema.minItems is not null and prop.constraints.schema.minItems > 0 %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}count($this->{{ prop.identity.phpName }}) < {{ prop.constraints.schema.minItems }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must contain at least {{ prop.constraints.schema.minItems }} item(s).';
+{{ indent }}}
+{% endif %}
+{% if isArrayType and prop.constraints.schema.maxItems is not null %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}count($this->{{ prop.identity.phpName }}) > {{ prop.constraints.schema.maxItems }}) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must contain at most {{ prop.constraints.schema.maxItems }} item(s).';
+{{ indent }}}
+{% endif %}
+{% if isArrayType and prop.constraints.schema.uniqueItems %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}count(array_unique($this->{{ prop.identity.phpName }}, SORT_REGULAR)) !== count($this->{{ prop.identity.phpName }})) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must contain unique items.';
+{{ indent }}}
+{% endif %}
+{% if prop.constraints.schema.enum is not null and prop.constraints.schema.enum is not empty %}
+{% set enumValues = prop.constraints.schema.enum|filter(enumValue => enumValue is not null) %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}!in_array($this->{{ prop.identity.phpName }}, [{% for enumValue in enumValues %}{{ enumValue|php_export }}{% if not loop.last %}, {% endif %}{% endfor %}], true)) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be one of: {{ enumValues|join(', ')|replace({"'": "\\'"}) }}.';
+{{ indent }}}
+{% endif %}
+{% if isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'email' %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}filter_var($this->{{ prop.identity.phpName }}, FILTER_VALIDATE_EMAIL) === false) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be a valid email address.';
+{{ indent }}}
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'uuid' %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $this->{{ prop.identity.phpName }}) !== 1) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be a valid UUID.';
+{{ indent }}}
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'date' %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}(($date = \DateTimeImmutable::createFromFormat('!Y-m-d', $this->{{ prop.identity.phpName }})) === false || $date->format('Y-m-d') !== $this->{{ prop.identity.phpName }})) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be a valid date.';
+{{ indent }}}
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format in ['date-time', 'date-time-only'] %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}\DateTimeImmutable::createFromFormat(\DateTimeInterface::ATOM, $this->{{ prop.identity.phpName }}) === false) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be a valid date-time.';
+{{ indent }}}
+{% elseif isStringType and prop.type.phpType in ['string', '?string'] and prop.constraints.schema.format == 'uri' %}
+{{ indent }}if ({% if isNullableType %}$this->{{ prop.identity.phpName }} !== null && {% endif %}filter_var($this->{{ prop.identity.phpName }}, FILTER_VALIDATE_URL) === false) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }} must be a valid URI.';
+{{ indent }}}
+{% endif %}
+{% include 'model/macros/validation-native-nested.php.twig' %}
+{% endif %}
+{% endif %}
+{%- endmacro -%}

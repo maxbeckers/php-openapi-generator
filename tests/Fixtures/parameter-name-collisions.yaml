@@ -1,0 +1,23 @@
+openapi: 3.0.3
+info:
+  title: Parameter name collisions
+  version: 1.0.0
+paths:
+  /lists/{list_id}:
+    get:
+      operationId: getList
+      tags: [Lists]
+      parameters:
+        - name: list_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: list_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: No content

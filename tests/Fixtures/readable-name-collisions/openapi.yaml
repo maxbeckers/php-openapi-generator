@@ -1,0 +1,47 @@
+openapi: 3.0.3
+info:
+  title: Readable collisions
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    User:
+      type: object
+      properties:
+        root:
+          type: string
+    Directory:
+      type: object
+      properties:
+        customer:
+          $ref: './customers.yaml#/components/schemas/User'
+        administrator:
+          $ref: './administration.yaml#/components/schemas/User'
+        sameCustomer:
+          $ref: './customers.yaml#/components/schemas/User'
+    Explicit:
+      type: object
+      x-php-class-name: DomainIdentity
+      properties:
+        record-id:
+          type: string
+          x-php-name: externalRecordId
+        record_id:
+          type: string
+          x-php-name: databaseRecordId
+        details:
+          type: object
+          x-php-name: profile
+          x-php-class-name: IdentityProfile
+          properties:
+            label:
+              type: string
+    Principal:
+      oneOf:
+        - $ref: './customers.yaml#/components/schemas/User'
+        - $ref: './administration.yaml#/components/schemas/User'
+      discriminator:
+        propertyName: kind
+        mapping:
+          customer: './customers.yaml#/components/schemas/User'
+          administrator: './administration.yaml#/components/schemas/User'

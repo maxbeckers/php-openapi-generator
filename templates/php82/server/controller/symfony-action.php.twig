@@ -1,14 +1,14 @@
-    #[Route('{{ op.path }}', methods: ['{{ op.httpMethod|upper }}'])]
-    public function {{ op.operationId }}Action(Request $request): JsonResponse
+    #[Route('{{ op.identity.path }}', {% if op.parameters.multiSegmentRequirements() is not empty %}requirements: {{ op.parameters.multiSegmentRequirements()|php_export_inline|raw }}, {% endif %}methods: ['{{ op.identity.httpMethod|upper }}'])]
+    public function {{ op.identity.operationId }}Action(Request $request): {{ config.typedResponses or op.response.serverRawSuccessContentType(config.typedResponses) is not null ? symfonyResponseClass : 'JsonResponse' }}
     {
 {% include 'server/controller/request-body.php.twig' with {framework: 'symfony'} %}
-{% if op.returnType == 'void' %}
-        $this->{{ op.operationId }}(
+{% if op.response.returnType == 'void' and not config.typedResponses %}
+        $this->{{ op.identity.operationId }}(
 {% else %}
-        $result = $this->{{ op.operationId }}(
+        $result = $this->{{ op.identity.operationId }}(
 {% endif %}
 {% include 'server/controller/parameters.php.twig' with {framework: 'symfony'} %}
-{% if op.requestBodyType is not null %}
+{% if op.request.type is not null %}
             body: $body,
 {% endif %}
         );

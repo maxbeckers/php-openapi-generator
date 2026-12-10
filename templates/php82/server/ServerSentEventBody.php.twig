@@ -1,0 +1,27 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+use Psr\Http\Message\StreamInterface;
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+final class ServerSentEventBody implements StreamInterface
+{
+    /** @var \Iterator<array-key, mixed> */
+    private \Iterator $events;
+    private string $buffer = '';
+    private int $position = 0;
+    private bool $started = false;
+    private bool $advance = false;
+    private bool $ended = false;
+    private bool $closed = false;
+
+{% include 'server/sse-body/construction.php.twig' %}
+{% include 'server/sse-body/stream-state.php.twig' %}
+{% include 'server/sse-body/reading.php.twig' %}
+{% include 'server/sse-body/buffer-advancement.php.twig' %}
+}

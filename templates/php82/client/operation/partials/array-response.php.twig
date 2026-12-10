@@ -1,0 +1,94 @@
+{% set itemType = op.response.shortReturnItemType() %}
+{% if itemType ends with '[]' %}
+{% set leafType = (op.response.returnType|split('[]'))[0] %}
+{% set leafShortType = leafType|split('\\')|last %}
+{% set nestedArrayDepth = op.response.returnType|split('[]')|length - 1 %}
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+{% for level in 1..nestedArrayDepth %}
+        $hydrateNestedArray{{ level }} = static function (mixed $value, mixed $shape){% if level > 1 %} use ($hydrateNestedArray{{ level - 1 }}){% endif %}: array {
+            if (!is_array($value) || !array_is_list($value) || !is_array($shape)) {
+                throw new \UnexpectedValueException('Expected a nested JSON array response for {{ op.identity.operationId }}.');
+            }
+            $result = [];
+            foreach ($value as $index => $item) {
+{% if level > 1 %}
+                $result[] = $hydrateNestedArray{{ level - 1 }}($item, $shape[$index]);
+{% else %}
+{% if leafType == 'mixed' %}
+                $result[] = $shape[$index];
+{% elseif '\\' in leafType %}
+{% if op.response.returnsEnum %}
+                try {
+                    $entry = {{ leafShortType }}::fromArray($item);
+                } catch (\ValueError|\TypeError $exception) {
+                    throw new \UnexpectedValueException('Expected a valid enum response item for {{ op.identity.operationId }}.', previous: $exception);
+                }
+                if (!$entry instanceof {{ leafShortType }}) {
+                    throw new \UnexpectedValueException('Expected a valid enum response item for {{ op.identity.operationId }}.');
+                }
+                $result[] = $entry;
+{% else %}
+                if (!$shape[$index] instanceof \stdClass || !is_array($item)) {
+                    throw new \UnexpectedValueException('Expected a JSON object response item for {{ op.identity.operationId }}.');
+                }
+                $result[] = {{ leafShortType }}::fromResponseArray($item, $shape[$index]);
+{% endif %}
+{% elseif leafType in ['string', 'int', 'float', 'bool'] %}
+{% if leafType == 'float' %}
+                if (!is_int($item) && !is_float($item)) {
+{% else %}
+                if (!is_{{ leafType }}($item)) {
+{% endif %}
+                    throw new \UnexpectedValueException('Expected a {{ leafType }} response item for {{ op.identity.operationId }}.');
+                }
+                $result[] = {% if leafType == 'float' %}(float) {% endif %}$item;
+{% else %}
+                throw new \UnexpectedValueException('Unsupported nested response item type for {{ op.identity.operationId }}.');
+{% endif %}
+{% endif %}
+            }
+
+            return $result;
+        };
+{% endfor %}
+        $result = $hydrateNestedArray{{ nestedArrayDepth }}($data, $jsonShape);
+{% else %}
+        if (!is_array($data) || !array_is_list($data){% if op.response.returnsModel() and not op.response.returnsEnum %} || !is_array($jsonShape){% endif %}) {
+            throw new \UnexpectedValueException('Expected a JSON array response for {{ op.identity.operationId }}.');
+        }
+{% if '\\' in op.response.returnType %}
+        $result = [];
+        foreach ($data as $index => $item) {
+{% if op.response.returnsEnum %}
+            try {
+                $value = {{ itemType }}::fromArray($item);
+            } catch (\ValueError|\TypeError $exception) {
+                throw new \UnexpectedValueException('Expected a valid enum response item for {{ op.identity.operationId }}.', previous: $exception);
+            }
+            if (!$value instanceof {{ itemType }}) {
+                throw new \UnexpectedValueException('Expected a valid enum response item for {{ op.identity.operationId }}.');
+            }
+            $result[] = $value;
+{% else %}
+            if (!is_array($item) || !$jsonShape[$index] instanceof \stdClass) {
+                throw new \UnexpectedValueException('Expected each {{ op.identity.operationId }} response item to be a JSON object.');
+            }
+            $result[] = {{ itemType }}::fromResponseArray($item, $jsonShape[$index]);
+{% endif %}
+        }
+{% elseif itemType == 'mixed' %}
+        $result = $data;
+{% else %}
+        $result = [];
+        foreach ($data as $item) {
+{% if itemType == 'float' %}
+            if (!is_int($item) && !is_float($item)) {
+{% else %}
+            if (!is_{{ itemType }}($item)) {
+{% endif %}
+                throw new \UnexpectedValueException('Expected each {{ op.identity.operationId }} response item to be of type {{ itemType }}.');
+            }
+            $result[] = {% if itemType == 'float' %}(float) {% endif %}$item;
+        }
+{% endif %}
+{% endif %}

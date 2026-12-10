@@ -1,0 +1,21 @@
+openapi: 3.0.3
+info:
+  title: API tag name collisions
+  version: 1.0.0
+paths:
+  /segment:
+    get:
+      tags:
+        - segmenting contacts
+      operationId: getSegment
+      responses:
+        '204':
+          description: No content
+  /segments:
+    get:
+      tags:
+        - Segmenting Contacts
+      operationId: getSegments
+      responses:
+        '204':
+          description: No content

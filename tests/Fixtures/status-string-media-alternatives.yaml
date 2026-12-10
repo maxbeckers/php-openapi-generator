@@ -1,0 +1,67 @@
+openapi: 3.1.0
+info:
+  title: Status-specific string alternatives
+  version: 1.0.0
+paths:
+  /document:
+    get:
+      operationId: getDocument
+      tags: [Documents]
+      responses:
+        '200':
+          description: A document or its plain text
+          content:
+            application/json:
+              schema: {type: string}
+            text/plain:
+              schema: {type: string}
+        '201':
+          description: A document or archive
+          content:
+            application/json:
+              schema: {type: string}
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '202':
+          description: A document or archive in raw form
+          content:
+            text/plain:
+              schema: {type: string}
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '203':
+          description: A document in JSON formats
+          content:
+            application/json:
+              schema: {type: string}
+            application/vnd.example+json:
+              schema: {type: string}
+        '204':
+          description: No document
+        '206':
+          description: A raw document
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '207':
+          description: A JSON string
+          content:
+            application/vnd.example+json:
+              schema: {type: string}
+  /single:
+    get:
+      operationId: getSingle
+      tags: [Documents]
+      responses:
+        '200':
+          description: A JSON string
+          content:
+            application/json:
+              schema: {type: string}
+        '201':
+          description: A raw string
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '204':
+          description: No document

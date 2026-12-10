@@ -1,0 +1,95 @@
+openapi: "3.1.0"
+info:
+  title: Advanced Schema Validation API
+  version: "1.0.0"
+paths: {}
+components:
+  schemas:
+    AdvancedValidationPayload:
+      type: object
+      properties:
+        choice:
+          oneOf:
+            - $ref: '#/components/schemas/ShortText'
+            - $ref: '#/components/schemas/StartsWithA'
+        accepted:
+          anyOf:
+            - $ref: '#/components/schemas/ShortText'
+            - $ref: '#/components/schemas/StartsWithA'
+            - type: integer
+              minimum: 10
+        excluded:
+          type: string
+          not:
+            const: blocked
+        conditional:
+          type: object
+          properties:
+            mode:
+              type: string
+            value:
+              type: integer
+          if:
+            properties:
+              mode:
+                const: strict
+            required:
+              - mode
+          then:
+            properties:
+              value:
+                minimum: 5
+            required:
+              - value
+          else:
+            properties:
+              value:
+                maximum: 4
+            required:
+              - value
+    ShortText:
+      type: string
+      minLength: 2
+    StartsWithA:
+      type: string
+      pattern: '^A'
+    MessageUnion:
+      oneOf:
+        - $ref: '#/components/schemas/TextMessage'
+        - $ref: '#/components/schemas/NumberMessage'
+    MessageAnyOf:
+      anyOf:
+        - $ref: '#/components/schemas/AnyTextMessage'
+        - $ref: '#/components/schemas/AnyNumberMessage'
+    TextMessage:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          minLength: 2
+    NumberMessage:
+      type: object
+      required:
+        - count
+      properties:
+        count:
+          type: integer
+          minimum: 10
+    AnyTextMessage:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          minLength: 2
+    AnyNumberMessage:
+      type: object
+      required:
+        - count
+      properties:
+        count:
+          type: integer
+          minimum: 10

@@ -29,7 +29,7 @@ class TrimPlugin implements PropertyExtensionPluginInterface
         }
 
         $limit = (int) $trim;
-        $wireName = $context->property->wireName;
+        $wireName = $context->property->identity->wireName;
         $extraCode = sprintf(
             "if (isset(\$data['%s']) && is_string(\$data['%s'])) {\n            \$data['%s'] = substr(\$data['%s'], 0, %d);\n        }",
             $wireName,

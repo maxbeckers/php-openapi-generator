@@ -14,11 +14,21 @@ namespace Generated\Model;
 
 readonly class PluginTestSchema
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public string $name,
         #[\SensitiveParameter]
         public string $password,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['name', 'password'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
@@ -28,9 +38,22 @@ readonly class PluginTestSchema
         if (isset($data['name']) && is_string($data['name'])) {
             $data['name'] = substr($data['name'], 0, 30);
         }
+        if (!array_key_exists('name', $data)) {
+            throw new \InvalidArgumentException('Missing required property name.');
+        }
+        if ($data['name'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for name.');
+        }
+        if (!array_key_exists('password', $data)) {
+            throw new \InvalidArgumentException('Missing required property password.');
+        }
+        if ($data['password'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for password.');
+        }
         $instance = new PluginTestSchema(
-            name: $data['name'] ?? '',
-            password: $data['password'] ?? '',
+            name: $data['name'],
+            password: $data['password'],
+            additionalProperties: array_diff_key($data, array_fill_keys(['name', 'password'], true)),
         );
 
         return $instance;
@@ -47,7 +70,7 @@ readonly class PluginTestSchema
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): PluginTestSchema
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): PluginTestSchema
     {
         return PluginTestSchema::fromArray($data);
     }
@@ -57,7 +80,7 @@ readonly class PluginTestSchema
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['name'] = $this->name;
         $data['password'] = $this->password;
 
@@ -70,6 +93,12 @@ readonly class PluginTestSchema
     public function toRequestArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('name', $data)) {
+            $data['name'] = self::directionalArrayValue($this->name, $data['name'], true);
+        }
+        if (array_key_exists('password', $data)) {
+            $data['password'] = self::directionalArrayValue($this->password, $data['password'], true);
+        }
 
         return $data;
     }
@@ -80,8 +109,81 @@ readonly class PluginTestSchema
     public function toResponseArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('name', $data)) {
+            $data['name'] = self::directionalArrayValue($this->name, $data['name'], false);
+        }
+        if (array_key_exists('password', $data)) {
+            $data['password'] = self::directionalArrayValue($this->password, $data['password'], false);
+        }
 
         return $data;
+    }
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+    public function toRequestJsonValue(): mixed
+    {
+        $data = $this->toRequestArray();
+        if (array_key_exists('name', $data)) {
+            $data['name'] = self::directionalJsonValue($this->name, $data['name'], true);
+        }
+        if (array_key_exists('password', $data)) {
+            $data['password'] = self::directionalJsonValue($this->password, $data['password'], true);
+        }
+
+        return (object) $data;
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+        $data = $this->toResponseArray();
+        if (array_key_exists('name', $data)) {
+            $data['name'] = self::directionalJsonValue($this->name, $data['name'], false);
+        }
+        if (array_key_exists('password', $data)) {
+            $data['password'] = self::directionalJsonValue($this->password, $data['password'], false);
+        }
+
+        return (object) $data;
+    }
+
+    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestJsonValue')) {
+                return $value->toRequestJsonValue();
+            }
+            if (!$request && method_exists($value, 'toResponseJsonValue')) {
+                return $value->toResponseJsonValue();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
     }
 
     /**

@@ -1,0 +1,58 @@
+{% if routes|length > 1 %}
+                return $this->dispatchRoute($route['id'], $request, $parameters);
+{% else %}
+{% for group in groups %}
+{% set groupIndex = loop.index0 %}
+{% for op in group.operations %}
+                return $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $parameters);
+{% endfor %}
+{% endfor %}
+{% endif %}
+            }
+        }
+
+        if (!$this->useNotFoundResponses) {
+            return $this->responseFactory->createResponse(501);
+        }
+        if ($matchedPath === null) {
+            return $this->responseFactory->createResponse(404);
+        }
+
+        return $this->responseFactory->createResponse(405)->withHeader('Allow', implode(', ', array_unique($allowed)));
+    }
+
+{% if routes|length > 1 %}
+    /**
+     * @param array<string, string> $pathParameters
+     */
+    private function dispatchRoute(string $routeId, ServerRequestInterface $request, array $pathParameters): ResponseInterface
+    {
+        return match ($routeId) {
+{% for group in groups %}
+{% set groupIndex = loop.index0 %}
+{% for op in group.operations %}
+            '{{ groupIndex }}_{{ loop.index0 }}' => $this->operation{{ groupIndex }}_{{ loop.index0 }}($request, $pathParameters),
+{% endfor %}
+{% endfor %}
+            default => throw new \LogicException('Unknown route identifier.'),
+        };
+    }
+
+{% endif %}
+{% for group in groups %}
+{% set groupIndex = loop.index0 %}
+{% for op in group.operations %}
+    /**
+     * @param array<string, string> $pathParameters
+     */
+    private function operation{{ groupIndex }}_{{ loop.index0 }}(ServerRequestInterface $request, array $pathParameters): ResponseInterface
+    {
+{% include 'server/psr15/operation-arguments.php.twig' %}
+
+{% if op.response.returnType != 'void' or config.typedResponses %}
+        $result = {% else %}        {% endif %}$this->api{{ groupIndex }}->{{ op.identity.operationId }}({% for p in op.parameters.allParams() %}{% if not loop.first %}, {% endif %}$arg{{ loop.index0 }}{% endfor %}{% if op.request.type is not null %}{% if op.parameters.allParams() is not empty %}, {% endif %}$body{% endif %});
+{% include 'server/psr15/operation-response-rendering.php.twig' %}
+    }
+
+{% endfor %}
+{% endfor %}

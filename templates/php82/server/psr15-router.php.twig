@@ -1,0 +1,137 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+{% import 'shared/payload-validation-macros.php.twig' as validation %}
+{% set hasRequestBodies = false %}
+{% set hasResponsePayloads = false %}
+{% set hasJsonResponsePayloads = false %}
+{% set hasParams = false %}
+{% set hasScalarParams = false %}
+{% set hasObjectParams = false %}
+{% set hasScalarQueryParams = false %}
+{% set hasObjectQueryParams = false %}
+{% set hasNullableDeepObjectParams = false %}
+{% set hasStrictQueryMap = false %}
+{% set unsetValueType = null %}
+{% set hasJsonBodies = false %}
+{% set hasRawBodies = false %}
+{% set hasMultipartBodies = false %}
+{% set hasJsonMultipartBodies = false %}
+{% set hasFormBodies = false %}
+{% set hasEnumBodies = false %}
+{% set hasTypedRawResponses = false %}
+{% set hasErrorMediaAlternatives = false %}
+{% set hasRawErrorContentTypes = false %}
+{% set hasSingleSuccessMediaTypes = false %}
+{% set hasJsonSuccessContentTypes = false %}
+{% set hasSingleJsonSuccessModels = false %}
+{% set hasTypedBodylessResponses = false %}
+{% set hasDirectServerSentEvents = false %}
+{% set hasWildcardRawResponses = false %}
+{% set hasPathParams = routes|filter(route => route.names is not empty)|length > 0 %}
+{% for group in groups %}
+{% for op in group.operations %}
+{% set hasRequestBodies = hasRequestBodies or op.request.type is not null %}
+{% set hasResponsePayloads = hasResponsePayloads or op.response.returnType != 'void' %}
+{% set hasJsonResponsePayloads = hasJsonResponsePayloads or ((op.response.returnType != 'void' or config.typedResponses) and op.response.serverRawSuccessContentType(config.typedResponses) is null) %}
+{% set hasParams = hasParams or op.parameters.allParams() is not empty %}
+{% set hasScalarParams = hasScalarParams or op.parameters.allParams()|filter(p => not p.type.isObject)|length > 0 %}
+{% set hasObjectParams = hasObjectParams or op.parameters.allParams()|filter(p => p.type.isObject)|length > 0 %}
+{% set hasScalarQueryParams = hasScalarQueryParams or op.parameters.query|filter(p => not p.type.isObject)|length > 0 %}
+{% set hasObjectQueryParams = hasObjectQueryParams or op.parameters.query|filter(p => p.type.isObject)|length > 0 %}
+{% for p in op.parameters.query %}
+{% if p.constraints.queryMapBounds is not null %}
+{% set hasStrictQueryMap = true %}
+{% endif %}
+{% if p.constraints.nullableDeepObject %}
+{% set hasNullableDeepObjectParams = true %}
+{% set unsetValueType = p.type.unsetValueType %}
+{% endif %}
+{% endfor %}
+{% set hasJsonBodies = hasJsonBodies or (op.request.type is not null and op.request.encoding in ['json', 'json-multipart', 'json-multipart-distinct']) %}
+{% set hasRawBodies = hasRawBodies or (op.request.type is not null and op.request.encoding == 'raw') %}
+{% set hasMultipartBodies = hasMultipartBodies or (op.request.type is not null and op.request.encoding in ['multipart', 'json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
+{% set hasJsonMultipartBodies = hasJsonMultipartBodies or (op.request.type is not null and op.request.encoding in ['json-multipart', 'json-multipart-distinct', 'raw-multipart']) %}
+{% set hasFormBodies = hasFormBodies or (op.request.type is not null and op.request.encoding == 'form') %}
+{% set hasEnumBodies = hasEnumBodies or op.request.isEnum %}
+{% set hasTypedRawResponses = hasTypedRawResponses or (config.typedResponses and (op.response.serverRawSuccessContentType(config.typedResponses) is not null or op.response.serverRawErrorContentTypes() is not empty)) %}
+{% set hasErrorMediaAlternatives = hasErrorMediaAlternatives or (config.typedResponses and (op.response.serverErrorMediaAlternatives() is not empty or op.response.serverMediaAlternatives() is not empty)) %}
+{% set hasRawErrorContentTypes = hasRawErrorContentTypes or (config.typedResponses and op.response.serverRawErrorContentTypes() is not empty) %}
+{% set hasSingleSuccessMediaTypes = hasSingleSuccessMediaTypes or (config.typedResponses and op.response.serverSingleSuccessMediaTypes() is not empty) %}
+{% set hasJsonSuccessContentTypes = hasJsonSuccessContentTypes or ((op.response.returnType != 'void' or config.typedResponses) and op.response.serverJsonSuccessContentTypes() is not empty and op.response.serverRawSuccessContentType(config.typedResponses) is null) %}
+{% set hasSingleJsonSuccessModels = hasSingleJsonSuccessModels or (config.typedResponses and op.response.serverSingleJsonSuccessModels is not empty) %}
+{% set hasTypedBodylessResponses = hasTypedBodylessResponses or (config.typedResponses and (op.response.serverBodylessErrorCodes() is not empty or op.response.hasEmptyNotModifiedResponse() or op.response.emptySuccessCodes() is not empty)) %}
+{% set hasDirectServerSentEvents = hasDirectServerSentEvents or (config.typedResponses and op.response.serverSentEventSuccessStatuses()|filter(status => status not in op.response.serverSentEventMediaSelectionStatuses()) is not empty) %}
+{% set hasWildcardRawResponses = hasWildcardRawResponses or (config.typedResponses and op.response.serverRawSuccessContentType(config.typedResponses) is not null and '*' in op.response.serverRawSuccessContentType(config.typedResponses)) %}
+{% endfor %}
+{% endfor %}
+{% set nativeRequest = config.validationStrategy.name == 'NativeMethod' and config.validateServerRequest and hasRequestBodies %}
+{% set nativeResponse = config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse and (hasResponsePayloads or hasErrorMediaAlternatives) %}
+{% set symfonyRequest = config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerRequest and hasRequestBodies %}
+{% set symfonyResponse = config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerResponse and (hasResponsePayloads or hasErrorMediaAlternatives) %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ groups[0].namespace }};
+
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+{% if hasMultipartBodies %}
+use Psr\Http\Message\UploadedFileInterface;
+{% endif %}
+use Psr\Http\Server\RequestHandlerInterface;
+{% if symfonyRequest or symfonyResponse %}
+use Symfony\Component\Validator\Validation;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
+{% endif %}
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+final class Psr15Router implements RequestHandlerInterface
+{
+    private const ROUTES = {{ routes|php_export_array }};
+
+{% if hasDirectServerSentEvents or hasWildcardRawResponses %}
+{% include 'server/response-content-type.php.twig' %}
+{% endif %}
+{% include 'server/psr15/response-status-helpers.php.twig' %}
+{% if config.typedResponses and hasErrorMediaAlternatives %}
+{% include 'server/response-alternative-helpers.php.twig' %}
+{% endif %}
+{% include 'server/psr15/constructor.php.twig' %}
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $path = $request->getUri()->getPath();
+        $method = strtoupper($request->getMethod());
+        $matchedPath = null;
+        $matchedTemplate = null;
+        $allowed = [];
+        foreach (self::ROUTES as $route) {
+            if (preg_match($route['pattern'], $path, $matches) !== 1
+{% if hasMultiplePaths %}
+                || ($matchedTemplate !== null && $matchedTemplate !== $route['template'])
+{% endif %}
+            ) {
+                continue;
+            }
+            $matchedPath = $route['path'];
+            $matchedTemplate ??= $route['template'];
+            $allowed[] = $route['method'];
+            if ($method === $route['method']) {
+                $parameters = [];
+{% if hasPathParams %}
+                foreach ($route['names'] as $index => $name) {
+{% if routes|length > 1 %}
+                    if (!isset($matches[$index + 1])) {
+                        throw new \LogicException('Route capture does not match its parameter list.');
+                    }
+{% endif %}
+                    $parameters[$name] = rawurldecode($matches[$index + 1]);
+                }
+{% endif %}
+
+{% include 'server/psr15/operations.php.twig' %}
+{% include 'server/psr15/validation-methods.php.twig' %}
+{% include 'server/psr15-helpers.php.twig' %}
+}

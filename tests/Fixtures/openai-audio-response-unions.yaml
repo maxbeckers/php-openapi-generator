@@ -1,0 +1,75 @@
+openapi: 3.1.0
+info:
+  title: OpenAI audio response unions
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    TranslationResponse:
+      oneOf:
+        - $ref: '#/components/schemas/TranslationJson'
+        - $ref: '#/components/schemas/TranslationVerboseJson'
+    TranscriptionResponse:
+      anyOf:
+        - $ref: '#/components/schemas/TranslationJson'
+        - $ref: '#/components/schemas/TranslationVerboseJson'
+    InlineResponse:
+      oneOf:
+        - type: object
+          properties:
+            message:
+              type: string
+          required: [message]
+        - $ref: '#/components/schemas/TranslationJson'
+    UniqueResponse:
+      oneOf:
+        - type: object
+          properties:
+            values:
+              type: array
+              uniqueItems: true
+          required: [values]
+        - type: object
+          properties:
+            text:
+              type: string
+          required: [text]
+    NumericResponse:
+      oneOf:
+        - type: object
+          properties:
+            number:
+              const: 9007199254740992
+          required: [number]
+        - type: object
+          properties:
+            fallback:
+              type: boolean
+          required: [fallback]
+    TranslationJson:
+      type: object
+      properties:
+        text:
+          type: string
+      required: [text]
+    TranslationVerboseJson:
+      type: object
+      properties:
+        language:
+          type: string
+        duration:
+          type: number
+          format: double
+        text:
+          type: string
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Segment'
+      required: [language, duration, text]
+    Segment:
+      type: object
+      properties:
+        text:
+          type: string
+      required: [text]

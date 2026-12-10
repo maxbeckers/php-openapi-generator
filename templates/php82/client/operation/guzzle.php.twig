@@ -1,16 +1,15 @@
+{% set requestBodyContentTypeValue = op.request.contentTypes|length > 1 ? '$' ~ op.request.mediaTypeParameterName : ((op.request.contentType ?? 'application/json')|php_export|raw) %}
         $options = [];
-{% if op.requestBodyType is not null and op.requestBodyRequired %}
-        $options[RequestOptions::JSON] = $body->toRequestArray();
-{% elseif op.requestBodyType is not null %}
-        if ($body !== null) {
-            $options[RequestOptions::JSON] = $body->toRequestArray();
-        }
-{% endif %}
+{% include 'client/operation/partials/guzzle-request-body.php.twig' %}
 {% if hasHeaders %}
         $options[RequestOptions::HEADERS] = $headers;
 {% endif %}
         $options[RequestOptions::HTTP_ERRORS] = false;
-        $response = $this->httpClient->request('{{ op.httpMethod|upper }}', $url, $options);
+{% if config.typedResponses and op.response.hasClientServerSentEventSuccessResponse() %}
+        $options[RequestOptions::STREAM] = true;
+{% endif %}
+        $response = $this->httpClient->request('{{ op.identity.httpMethod|upper }}', $url, $options);
 {% set responseContentType = "$response->getHeaderLine('Content-Type')" %}
 {% set responseBody = '(string) $response->getBody()' %}
+{% set responseHeaders = "array_map('array_values', $response->getHeaders())" %}
 {% include 'client/operation/response.php.twig' %}

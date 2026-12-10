@@ -1,0 +1,75 @@
+{% macro renderLaravelPayloadMethod(indent, includeRequest, includeResponse) %}
+{% if includeRequest %}
+{{ indent }}private function validateLaravelRequestPayload(mixed $value): void
+{{ indent }}{
+{{ indent }}    if (is_array($value)) {
+{{ indent }}        foreach ($value as $item) {
+{{ indent }}            $this->validateLaravelRequestPayload($item);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    if (!is_object($value)) {
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    $class = $value::class;
+{{ indent }}    if (!method_exists($class, 'requestRules')) {
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    $validator = \Illuminate\Support\Facades\Validator::make(
+{{ indent }}        method_exists($value, 'toRequestArray')
+{{ indent }}            ? $value->toRequestArray()
+{{ indent }}            : (method_exists($value, 'toArray') ? $value->toArray() : get_object_vars($value)),
+{{ indent }}        $class::requestRules(),
+{{ indent }}    );
+
+{{ indent }}    if ($validator->fails()) {
+{{ indent }}        throw new \Illuminate\Validation\ValidationException($validator);
+{{ indent }}    }
+
+{{ indent }}    foreach (get_object_vars($value) as $propertyValue) {
+{{ indent }}        $this->validateLaravelRequestPayload($propertyValue);
+{{ indent }}    }
+{{ indent }}}
+
+{% endif %}
+{% if includeResponse %}
+{{ indent }}private function validateLaravelResponsePayload(mixed $value): void
+{{ indent }}{
+{{ indent }}    if (is_array($value)) {
+{{ indent }}        foreach ($value as $item) {
+{{ indent }}            $this->validateLaravelResponsePayload($item);
+{{ indent }}        }
+
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    if (!is_object($value)) {
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    $class = $value::class;
+{{ indent }}    if (!method_exists($class, 'responseRules')) {
+{{ indent }}        return;
+{{ indent }}    }
+
+{{ indent }}    $validator = \Illuminate\Support\Facades\Validator::make(
+{{ indent }}        method_exists($value, 'toResponseArray')
+{{ indent }}            ? $value->toResponseArray()
+{{ indent }}            : (method_exists($value, 'toArray') ? $value->toArray() : get_object_vars($value)),
+{{ indent }}        $class::responseRules(),
+{{ indent }}    );
+
+{{ indent }}    if ($validator->fails()) {
+{{ indent }}        throw new \InvalidArgumentException('Validation failed: ' . $validator->errors());
+{{ indent }}    }
+
+{{ indent }}    foreach (get_object_vars($value) as $propertyValue) {
+{{ indent }}        $this->validateLaravelResponsePayload($propertyValue);
+{{ indent }}    }
+{{ indent }}}
+{% endif %}
+{% endmacro %}

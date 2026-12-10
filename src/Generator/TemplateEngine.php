@@ -7,6 +7,10 @@ namespace MaxBeckers\OpenApiGenerator\Generator;
 use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
 use Twig\TwigFilter;
+use MaxBeckers\OpenApiGenerator\Generator\Context\PhpExportable;
+use DateTimeImmutable;
+use DateTimeZone;
+use InvalidArgumentException;
 
 /**
  * Thin wrapper around Twig that loads templates from the versioned template
@@ -27,7 +31,7 @@ class TemplateEngine
         $versionedDir = $this->resolveTemplateDir($templateBasePath, $phpVersion);
 
         if ($versionedDir === null) {
-            throw new \InvalidArgumentException(sprintf(
+            throw new InvalidArgumentException(sprintf(
                 'Template directory not found for PHP %s under %s',
                 $phpVersion,
                 $templateBasePath
@@ -44,7 +48,7 @@ class TemplateEngine
 
         $defaultGlobals = [
             'generationMeta' => [
-                'generatedAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(DATE_ATOM),
+                'generatedAt' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format(DATE_ATOM),
                 'openapiVersion' => null,
                 'apiVersion' => null,
                 'generatorVersion' => null,
@@ -74,6 +78,8 @@ class TemplateEngine
 
     private function registerFilters(): void
     {
+        $this->twig->addFilter(new TwigFilter('php_doc', static fn (string $text): string => str_replace('*/', '* /', $text)));
+
         // camel_case: converts "foo_bar" or "FooBar" to "fooBar"
         $this->twig->addFilter(new TwigFilter('camel_case', function (string $input): string {
             $words = preg_split('/[^a-zA-Z0-9]+/', $input) ?: [$input];
@@ -91,12 +97,81 @@ class TemplateEngine
 
         // php_export: like var_export but returns the string
         $this->twig->addFilter(new TwigFilter('php_export', function (mixed $value): string {
-            return var_export($value, true);
+            return var_export($this->normalizePhpExportValue($value), true);
         }));
+
+        $this->twig->addFilter(new TwigFilter('php_export_array', function (mixed $value): string {
+            $value = $this->normalizePhpExportValue($value);
+
+            return is_array($value) ? $this->exportPhpArray($value) : var_export($value, true);
+        }));
+
+        $this->twig->addFilter(new TwigFilter('php_export_inline', fn (mixed $value): string => $this->exportPhpInline($value)));
 
         $this->twig->addFilter(new TwigFilter('php_fqcn', static function (string $className): string {
             return '\\' . ltrim($className, '\\');
         }));
+    }
+
+    private function exportPhpInline(mixed $value): string
+    {
+        if ($value instanceof PhpExportable) {
+            return $this->exportPhpInline($value->toArray());
+        }
+        if (!is_array($value)) {
+            return match ($value) {
+                null => 'null',
+                true => 'true',
+                false => 'false',
+                default => var_export($value, true),
+            };
+        }
+
+        $list = array_is_list($value);
+        $items = [];
+        foreach ($value as $key => $item) {
+            $items[] = ($list ? '' : $this->exportPhpInline($key) . ' => ') . $this->exportPhpInline($item);
+        }
+
+        return '[' . implode(', ', $items) . ']';
+    }
+
+    private function normalizePhpExportValue(mixed $value): mixed
+    {
+        if ($value instanceof PhpExportable) {
+            return $this->normalizePhpExportValue($value->toArray());
+        }
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                $value[$key] = $this->normalizePhpExportValue($item);
+            }
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     */
+    private function exportPhpArray(array $value, int $depth = 0): string
+    {
+        if ($value === []) {
+            return '[]';
+        }
+
+        $lines = [];
+        foreach ($value as $key => $item) {
+            $exportedKey = is_int($key) ? (string) $key : var_export($key, true);
+            $exportedValue = match (true) {
+                is_array($item) => $this->exportPhpArray($item, $depth + 1),
+                $item === null => 'null',
+                is_bool($item) => $item ? 'true' : 'false',
+                default => var_export($item, true),
+            };
+            $lines[] = str_repeat(' ', 8 + $depth * 4) . $exportedKey . ' => ' . $exportedValue . ',';
+        }
+
+        return "[\n" . implode("\n", $lines) . "\n" . str_repeat(' ', 4 + $depth * 4) . ']';
     }
 
     private function resolveTemplateDir(string $templateBasePath, string $phpVersion): ?string

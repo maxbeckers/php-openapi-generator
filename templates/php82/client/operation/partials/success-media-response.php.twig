@@ -1,0 +1,37 @@
+        $responseMediaType = strtolower(trim(explode(';', {{ responseContentType }}, 2)[0]));
+        $jsonShape = match ($responseMediaType) {
+{% for mediaType, type in clientMediaArms %}
+{% if type == 'object' or '\\' in type %}
+            {{ mediaType|php_export|raw }} => json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR),
+{% endif %}
+{% endfor %}
+            default => null,
+        };
+        $result = match ($responseMediaType) {
+{% for mediaType, type in clientMediaArms %}
+            {{ mediaType|php_export|raw }} => {% if op.response.isClientArrayObjectUnionResponseMediaType(mediaType) %}($jsonShape instanceof \stdClass || (is_array($jsonShape) && array_is_list($jsonShape))) && is_array($data)
+                ? {{ type|php_fqcn }}::fromResponseArray($data, $jsonShape)
+                : throw new \UnexpectedValueException('Expected an object or array response for {{ op.identity.operationId }}.'){% elseif type ends with '[]' %}is_array($jsonShape) && is_array($data) && array_is_list($data)
+                ? array_map(static function (mixed $item, mixed $shape): {{ type|slice(0, -2)|php_fqcn }} {
+                    if (!$shape instanceof \stdClass || !is_array($item)) {
+                        throw new \UnexpectedValueException('Expected each {{ op.identity.operationId }} response item to be a JSON object.');
+                    }
+
+                    return {{ type|slice(0, -2)|php_fqcn }}::fromResponseArray($item, $shape);
+                }, $data, $jsonShape)
+                : throw new \UnexpectedValueException('Expected a JSON array response for {{ op.identity.operationId }}.'){% elseif type == 'object' %}$jsonShape instanceof \stdClass
+                ? $jsonShape
+                : throw new \UnexpectedValueException('Expected a JSON object response for {{ op.identity.operationId }}.'){% elseif '\\' in type %}$jsonShape instanceof \stdClass && is_array($data)
+                ? {{ type|php_fqcn }}::fromResponseArray($data, $jsonShape)
+                : throw new \UnexpectedValueException('Expected a JSON object response for {{ op.identity.operationId }}.'){% else %}is_string($data)
+                ? $data
+                : throw new \UnexpectedValueException('Expected a raw string response for {{ op.identity.operationId }}.'){% endif %},
+{% endfor %}
+            default => throw new \UnexpectedValueException(sprintf(
+                'Unexpected response Content-Type "%s" for operation "%s".',
+                {{ responseContentType }},
+                '{{ op.identity.operationId }}',
+            )),
+        };
+{% include 'client/operation/partials/response-validation.php.twig' %}
+{% include 'client/operation/partials/response-return.php.twig' %}

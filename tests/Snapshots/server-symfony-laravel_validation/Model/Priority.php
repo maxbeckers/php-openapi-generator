@@ -38,4 +38,24 @@ enum Priority: int
     {
         return $this->value;
     }
+
+    public function toRequestArray(): int
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseArray(): int
+    {
+        return $this->toArray();
+    }
+
+    public function toRequestJsonValue(): int
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseJsonValue(): int
+    {
+        return $this->toArray();
+    }
 }

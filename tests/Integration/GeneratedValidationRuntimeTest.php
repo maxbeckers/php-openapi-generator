@@ -14,6 +14,10 @@ use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Validator\Validation;
+use Closure;
+use DateTimeInterface;
+use Exception;
+use InvalidArgumentException;
 
 final class GeneratedValidationRuntimeTest extends TestCase
 {
@@ -21,7 +25,7 @@ final class GeneratedValidationRuntimeTest extends TestCase
 
     private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
-    private ?\Closure $autoloader = null;
+    private ?Closure $autoloader = null;
     private string $namespace;
 
     protected function setUp(): void
@@ -59,13 +63,15 @@ final class GeneratedValidationRuntimeTest extends TestCase
             [['tags' => ['one']], 'tags must contain at least 2 item(s).'],
             [['tags' => ['one', 'two', 'three', 'four']], 'tags must contain at most 3 item(s).'],
             [['tags' => ['same', 'same']], 'tags must contain unique items.'],
+            [['tags' => ['x', 'two']], 'tags.0 must have length >= 2.'],
+            [['tags' => ['toolong', 'two']], 'tags.0 must have length <= 5.'],
+            [['tags' => ['bad1', 'two']], 'tags.0 must match pattern ^[a-z]+$.'],
             [['state' => 'pending'], 'state must be one of: active, archived.'],
             [['email' => 'not-an-email'], 'email must be a valid email address.'],
             [['identifier' => 'not-a-uuid'], 'identifier must be a valid UUID.'],
             [['callback' => 'not a url'], 'callback must be a valid URI.'],
             [['child' => ['label' => 'x']], 'child.label must have length >= 2.'],
             [['children' => [['label' => 'x']]], 'children.0.label must have length >= 2.'],
-            [['__remove' => ['code']], 'code must have length >= 2.'],
         ];
 
         foreach ($cases as [$overrides, $expectedError]) {
@@ -74,7 +80,99 @@ final class GeneratedValidationRuntimeTest extends TestCase
         }
 
         $dateTimeModel = $payloadClass::fromArray(self::validPayload());
-        self::assertInstanceOf(\DateTimeInterface::class, $dateTimeModel->occurredAt);
+        self::assertInstanceOf(DateTimeInterface::class, $dateTimeModel->occurredAt);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Missing required property code.');
+        $payloadClass::fromArray(self::validPayload(['__remove' => ['code']]));
+    }
+
+    public function testZeroMinimumLengthDoesNotGenerateImpossibleChecks(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::NativeMethod);
+        $payloadClass = $this->namespace . '\\ValidationPayload';
+        $payload = $payloadClass::fromArray(self::validPayload([
+            'unconstrainedLength' => '',
+            'unconstrainedLengthItems' => [''],
+        ]));
+
+        self::assertSame([], $payload->validate());
+        $source = (string) file_get_contents(
+            $this->generatedCodeOutputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'ValidationPayload.php',
+        );
+        self::assertStringNotContainsString('must have length >= 0.', $source);
+    }
+
+    public function testNativeValidationEnforcesNegationConditionalsAndCompositionCardinality(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::NativeMethod, 'advanced-schema-validation.yaml');
+        $payloadClass = $this->namespace . '\\AdvancedValidationPayload';
+        $valid = $payloadClass::fromArray([
+            'choice' => 'BC',
+            'accepted' => 'ok',
+            'excluded' => 'available',
+            'conditional' => ['mode' => 'strict', 'value' => 5],
+        ]);
+        self::assertSame([], $valid->validate());
+        self::assertSame([], $payloadClass::fromArray([
+            'choice' => 'BC',
+            'accepted' => 'AB',
+            'excluded' => 'available',
+            'conditional' => ['mode' => 'strict', 'value' => 5],
+        ])->validate());
+
+        $invalidCases = [
+            [
+                'choice' => 'x',
+                'accepted' => 7,
+                'excluded' => 'blocked',
+                'conditional' => ['mode' => 'strict', 'value' => 4],
+            ],
+            [
+                'choice' => 'AB',
+                'accepted' => 'ok',
+                'excluded' => 'available',
+                'conditional' => ['mode' => 'relaxed', 'value' => 5],
+            ],
+        ];
+        foreach ($invalidCases as $invalid) {
+            self::assertNotEmpty($payloadClass::fromArray($invalid)->validate());
+        }
+    }
+
+    public function testUndiscriminatedReferenceCompositionsHydrateMatchingBranches(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::NativeMethod, 'advanced-schema-validation.yaml');
+        $unionClass = $this->namespace . '\\MessageUnion';
+        $anyOfClass = $this->namespace . '\\MessageAnyOf';
+
+        $textMessage = $unionClass::fromArray(['text' => 'hello']);
+        self::assertInstanceOf($this->namespace . '\\TextMessage', $textMessage);
+        self::assertSame([], $textMessage->validate());
+        self::assertInstanceOf($this->namespace . '\\NumberMessage', $unionClass::fromArray(['count' => 12]));
+        self::assertInstanceOf($this->namespace . '\\AnyTextMessage', $anyOfClass::fromArray(['text' => 'hello', 'count' => 12]));
+
+        try {
+            $unionClass::fromArray(['text' => 'hello', 'count' => 12]);
+            self::fail('oneOf must reject payloads matching multiple branches.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('exactly one', $exception->getMessage());
+        }
+
+        try {
+            $anyOfClass::fromArray(['unknown' => true]);
+            self::fail('anyOf must reject payloads matching no branches.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('at least one', $exception->getMessage());
+        }
+    }
+
+    public function testUndiscriminatedCompositionsHydrateWhenStandaloneValidationIsDisabled(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::None, 'advanced-schema-validation.yaml');
+        $unionClass = $this->namespace . '\\MessageUnion';
+
+        self::assertInstanceOf($this->namespace . '\\TextMessage', $unionClass::fromArray(['text' => 'hello']));
     }
 
     #[DataProvider('invalidDateValues')]
@@ -85,7 +183,7 @@ final class GeneratedValidationRuntimeTest extends TestCase
     ): void {
         $this->generateValidationModels($strategy);
 
-        $this->expectException(\Exception::class);
+        $this->expectException(Exception::class);
         ($this->namespace . '\\ValidationPayload')::fromArray(
             self::validPayload([$field => $value]),
         );
@@ -131,13 +229,15 @@ final class GeneratedValidationRuntimeTest extends TestCase
             [['tags' => ['one']], 'tags'],
             [['tags' => ['one', 'two', 'three', 'four']], 'tags'],
             [['tags' => ['same', 'same']], 'tags'],
+            [['tags' => ['x', 'two']], 'tags'],
+            [['tags' => ['toolong', 'two']], 'tags'],
+            [['tags' => ['bad1', 'two']], 'tags'],
             [['state' => 'pending'], 'state'],
             [['email' => 'not-an-email'], 'email'],
             [['identifier' => 'not-a-uuid'], 'identifier'],
             [['callback' => 'not a url'], 'callback'],
             [['child' => ['label' => 'x']], 'label'],
             [['children' => [['label' => 'x']]], 'label'],
-            [['__remove' => ['code']], 'code'],
         ];
 
         foreach ($cases as [$overrides, $expectedPath]) {
@@ -145,6 +245,10 @@ final class GeneratedValidationRuntimeTest extends TestCase
             self::assertNotCount(0, $violations, 'Expected Symfony violation for ' . $expectedPath);
             self::assertStringContainsString($expectedPath, (string) $violations[0]->getPropertyPath());
         }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Missing required property code.');
+        $payloadClass::fromArray(self::validPayload(['__remove' => ['code']]));
     }
 
     public function testLaravelRulesValidateBoundaryValuesFormatsEnumsAndNestedModels(): void
@@ -172,6 +276,9 @@ final class GeneratedValidationRuntimeTest extends TestCase
             [['tags' => ['one']], 'tags'],
             [['tags' => ['one', 'two', 'three', 'four']], 'tags'],
             [['tags' => ['same', 'same']], 'tags.'],
+            [['tags' => ['x', 'two']], 'tags.0'],
+            [['tags' => ['toolong', 'two']], 'tags.0'],
+            [['tags' => ['bad1', 'two']], 'tags.0'],
             [['state' => 'pending'], 'state'],
             [['email' => 'not-an-email'], 'email'],
             [['identifier' => 'not-a-uuid'], 'identifier'],
@@ -213,6 +320,8 @@ final class GeneratedValidationRuntimeTest extends TestCase
             'tags' => ['one', 'two'],
             'state' => 'active',
             'email' => 'ada@example.com',
+            'unconstrainedLength' => 'valid',
+            'unconstrainedLengthItems' => [],
             'identifier' => '550e8400-e29b-41d4-a716-446655440000',
             'birthDate' => '1990-02-03',
             'occurredAt' => '2026-09-29T10:15:30+00:00',
@@ -228,11 +337,11 @@ final class GeneratedValidationRuntimeTest extends TestCase
         return $payload;
     }
 
-    private function generateValidationModels(ValidationStrategy $strategy): void
+    private function generateValidationModels(ValidationStrategy $strategy, string $specFile = 'validation-runtime.yaml'): void
     {
         $this->namespace = 'Generated\\Validation' . bin2hex(random_bytes(6));
         $config = new GeneratorConfig();
-        $config->specFile = 'validation-runtime.yaml';
+        $config->specFile = $specFile;
         $config->modelNamespace = $this->namespace;
         $config->modelOutputDir = 'Model';
         $config->apiNamespace = '';

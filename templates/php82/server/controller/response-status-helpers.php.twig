@@ -1,0 +1,47 @@
+{% if group.operations|filter(op => ((op.response.returnType != 'void' or config.typedResponses) and op.response.serverJsonSuccessContentTypes() is not empty and op.response.serverRawSuccessContentType(config.typedResponses) is null) or op.response.serverRawErrorContentTypes() is not empty)|length > 0 %}
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+{% endif %}
+{% if not config.typedResponses and group.operations|filter(op => op.response.returnType != 'void' and op.response.serverJsonSuccessContentTypes() is not empty and op.response.serverRawSuccessContentType(config.typedResponses) is null)|length > 0 %}
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
+
+{% endif %}
+{% if config.typedResponses and group.operations|filter(op => op.response.serverSingleJsonSuccessModels is not empty)|length > 0 %}
+    /**
+     * @param array<int, class-string> $models
+     */
+    private static function responseModelForStatus(array $models, int $statusCode): ?string
+    {
+        return $models[$statusCode] ?? null;
+    }
+
+{% endif %}
+{% if config.typedResponses and group.operations|filter(op => op.response.serverRawSuccessContentType(config.typedResponses) is not null or op.response.serverRawErrorContentTypes() is not empty)|length > 0 %}
+    private function rawResponseBody(mixed $body): string
+    {
+        if (!is_string($body)) {
+            throw new \UnexpectedValueException('Raw response body must be a string.');
+        }
+
+        return $body;
+    }
+
+{% endif %}

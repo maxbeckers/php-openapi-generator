@@ -1,0 +1,36 @@
+openapi: 3.1.0
+info:
+  title: Nullable map union
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Record:
+      type: object
+      properties:
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        tool_choice:
+          $ref: '#/components/schemas/ToolChoice'
+    Metadata:
+      anyOf:
+        - type: object
+          additionalProperties:
+            type: string
+        - type: 'null'
+    ToolChoice:
+      oneOf:
+        - $ref: '#/components/schemas/ToolChoiceOptions'
+        - $ref: '#/components/schemas/ToolChoiceFunction'
+    ToolChoiceOptions:
+      type: string
+      enum: [auto, none]
+    ToolChoiceFunction:
+      type: object
+      required: [type, name]
+      properties:
+        type:
+          type: string
+          enum: [function]
+        name:
+          type: string

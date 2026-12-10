@@ -1,0 +1,43 @@
+openapi: 3.1.0
+info:
+  title: Audio text success alternatives
+  version: 1.0.0
+paths:
+  /transcriptions:
+    post:
+      operationId: createTranscription
+      tags: [Audio]
+      responses:
+        '200':
+          description: A transcription object or plain text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptionJson'
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    TranscriptionJson:
+      anyOf:
+        - $ref: '#/components/schemas/TranscriptionText'
+        - $ref: '#/components/schemas/TranscriptionDetailed'
+    AmbiguousTranscription:
+      oneOf:
+        - $ref: '#/components/schemas/TranscriptionText'
+        - $ref: '#/components/schemas/TranscriptionDetailed'
+    TranscriptionText:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+    TranscriptionDetailed:
+      type: object
+      required: [text, duration]
+      properties:
+        text:
+          type: string
+        duration:
+          type: number

@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: Multipart file metadata
+  version: 1.0.0
+paths:
+  /audio/optional:
+    post:
+      operationId: uploadOptional
+      tags: [Audio]
+      parameters:
+        - in: query
+          name: multipartFiles
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Upload'
+            encoding:
+              file:
+                contentType: audio/wav
+      responses:
+        '204':
+          description: Uploaded
+components:
+  schemas:
+    Upload:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+        optional_file:
+          type: string
+          format: binary

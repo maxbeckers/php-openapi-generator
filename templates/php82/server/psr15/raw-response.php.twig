@@ -1,0 +1,11 @@
+{% if hasTypedRawResponses %}
+    private function rawResponseBody(mixed $body): string
+    {
+        if (!is_string($body)) {
+            throw new \UnexpectedValueException('Raw response body must be a string.');
+        }
+
+        return $body;
+    }
+
+{% endif %}

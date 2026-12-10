@@ -1,0 +1,34 @@
+openapi: 3.1.0
+info:
+  title: Identical object array item intersection
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Label:
+      type: object
+      properties:
+        name:
+          type: string
+      required:
+        - name
+    Base:
+      type: object
+      properties:
+        labels:
+          type: array
+          items:
+            $ref: '#/components/schemas/Label'
+    Extended:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          properties:
+            labels:
+              type: array
+              items:
+                type:
+                  - object
+                  - 'null'
+                allOf:
+                  - $ref: '#/components/schemas/Label'

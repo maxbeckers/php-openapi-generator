@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: Nested array responses
+  version: 1.0.0
+paths:
+  /frequency:
+    get:
+      operationId: getFrequency
+      tags: [Stats]
+      responses:
+        '200':
+          description: Weekly statistics
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CodeFrequency'
+        '204':
+          description: No data
+  /measurements:
+    get:
+      operationId: getMeasurements
+      tags: [Stats]
+      responses:
+        '200':
+          description: Nested measurements
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: array
+                  items:
+                    type: array
+                    items:
+                      type: number
+  /records:
+    get:
+      operationId: getRecords
+      tags: [Stats]
+      responses:
+        '200':
+          description: Nested models
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Record'
+  /states:
+    get:
+      operationId: getStates
+      tags: [Stats]
+      responses:
+        '200':
+          description: Nested enums
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/State'
+components:
+  schemas:
+    CodeFrequency:
+      type: array
+      items:
+        type: integer
+    Record:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: integer
+    State:
+      type: string
+      enum: [ready, pending]

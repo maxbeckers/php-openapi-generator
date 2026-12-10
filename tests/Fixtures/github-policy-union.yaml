@@ -1,0 +1,33 @@
+openapi: 3.1.0
+info:
+  title: GitHub policy conditions
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    WorkflowPathCondition:
+      type: object
+      properties:
+        workflow_path:
+          type: object
+          properties:
+            include:
+              type: array
+              items:
+                type: string
+            exclude:
+              type: array
+              items:
+                type: string
+          required: [include, exclude]
+      required: [workflow_path]
+    RepositoryConditions:
+      type: object
+      oneOf:
+        - type: object
+          maxProperties: 0
+        - allOf:
+            - $ref: '#/components/schemas/WorkflowPathCondition'
+            - type: object
+              required: [workflow_path]
+              maxProperties: 1

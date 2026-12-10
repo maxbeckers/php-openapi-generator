@@ -1,0 +1,42 @@
+openapi: 3.1.0
+info:
+  title: GitHub Markdown responses
+  version: 1.0.0
+paths:
+  /markdown/raw:
+    post:
+      operationId: renderRaw
+      tags: [Markdown]
+      requestBody:
+        required: false
+        content:
+          text/plain:
+            schema:
+              type: string
+          text/x-markdown:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: HTML response
+          headers:
+            Content-Length:
+              schema:
+                type: integer
+            X-CommonMarker-Version:
+              schema:
+                type: string
+          content:
+            text/html:
+              schema:
+                type: string
+        '304':
+          $ref: '#/components/responses/not_modified'
+components:
+  responses:
+    not_modified:
+      description: Not modified
+      headers:
+        ETag:
+          schema:
+            type: string

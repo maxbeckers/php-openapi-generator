@@ -1,0 +1,45 @@
+{% if op.response.clientStatusMediaResponses is not empty %}
+{% include 'client/operation/partials/status-media-response.php.twig' %}
+{% else %}
+{% if encodingArms|filter(arm => arm[1] is not null)|length == 0 %}
+        $defaultEncoding = null;
+{% else %}
+        $defaultEncoding = match (true) {
+{% for arm in encodingArms %}
+            {{ arm[0] }} => {{ arm[1] is null ? 'null' : arm[1]|php_export|raw }},
+{% endfor %}
+{% if encodingArms|filter(arm => arm[0] == 'true') is empty %}
+            default => null,
+{% endif %}
+        };
+{% endif %}
+{% set clientMediaArms = op.response.clientSuccessMediaArms() %}
+{% set stringSuccessMediaTypes = op.response.clientStringSuccessMediaTypes() %}
+{% include 'client/operation/partials/response-body-decoding.php.twig' %}
+{% if clientMediaArms is not empty %}
+        if ($data === null) {
+            throw new \UnexpectedValueException('Expected a non-null response for {{ op.identity.operationId }}.');
+        }
+{% endif %}
+{% if op.response.returnsNullable %}
+{% include 'client/operation/partials/nullable-response.php.twig' %}
+{% endif %}
+{% if clientMediaArms is not empty %}
+{% include 'client/operation/partials/success-media-response.php.twig' %}
+{% elseif op.response.returnType == 'mixed' %}
+{% include 'client/operation/partials/mixed-response.php.twig' %}
+{% elseif op.response.returnsArray %}
+{% include 'client/operation/partials/array-response.php.twig' %}
+{% elseif op.response.returnsEnum %}
+{% include 'client/operation/partials/enum-response.php.twig' %}
+{% elseif not op.response.returnsModel() %}
+{% include 'client/operation/partials/scalar-response.php.twig' %}
+{% else %}
+{% include 'client/operation/partials/model-response.php.twig' %}
+{% endif %}
+{% if clientMediaArms is empty and op.response.returnType != 'mixed' and (op.response.returnsArray or op.response.returnsModel()) %}
+{% include 'client/operation/partials/response-validation.php.twig' %}
+
+{% include 'client/operation/partials/response-return.php.twig' %}
+{% endif %}
+{% endif %}

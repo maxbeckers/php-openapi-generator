@@ -1,0 +1,67 @@
+{% if schema.validation.hasAdvancedRules and (
+    config.validationStrategy.name == 'NativeMethod'
+    or schema.structure.isUnionWrapper
+    or ((schema.identity.schema.oneOf is not empty or schema.identity.schema.anyOf is not empty) and schema.identity.schema.discriminator is null)
+) %}
+{% if config.validationStrategy.name == 'NativeMethod' %}
+    /**
+     * @return list<string>
+     */
+    private function validateAdvancedSchema(string $direction): array
+    {
+{% if config.generateToArray %}
+        $data = match ($direction) {
+            'request' => $this->toRequestArray(),
+            'response' => $this->toResponseArray(),
+            default => $this->toArray(),
+        };
+{% else %}
+{% if isAdditionalPropertiesMap %}
+        $data = $this->additionalProperties;
+{% else %}
+        $data = [];
+{% for prop in schema.structure.properties %}
+{% if prop.constraints.readOnly %}
+        if ($direction !== 'request' && ({% if config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}$this->{{ prop.identity.phpName }} !== UnsetValue::Value{% else %}{{ prop.constraints.required ? 'true' : '$this->' ~ prop.identity.phpName ~ ' !== null' }}{% endif %})) {
+            $data[{{ prop.identity.wireName|php_export }}] = $this->{{ prop.identity.phpName }};
+        }
+{% elseif prop.constraints.writeOnly %}
+        if ($direction !== 'response' && ({% if config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}$this->{{ prop.identity.phpName }} !== UnsetValue::Value{% else %}{{ prop.constraints.required ? 'true' : '$this->' ~ prop.identity.phpName ~ ' !== null' }}{% endif %})) {
+            $data[{{ prop.identity.wireName|php_export }}] = $this->{{ prop.identity.phpName }};
+        }
+{% else %}
+        if ({% if config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}$this->{{ prop.identity.phpName }} !== UnsetValue::Value{% else %}{{ prop.constraints.required ? 'true' : '$this->' ~ prop.identity.phpName ~ ' !== null' }}{% endif %}) {
+            $data[{{ prop.identity.wireName|php_export }}] = $this->{{ prop.identity.phpName }};
+        }
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endif %}
+
+        return self::validateSchemaValue(
+            $data,
+            self::VALIDATION_SCHEMA,
+            self::VALIDATION_SCHEMAS,
+            $direction,
+            {{ schema.identity.schemaName|php_export }},
+            0,
+            {% if schema.structure.isUnionWrapper %}$direction === 'response' ? $this->responseJsonValue : null{% else %}null{% endif %},
+        );
+    }
+{% endif %}
+
+    private static function serializeValidationValue(mixed $value): mixed
+    {
+        if ($value instanceof \stdClass) {
+            return get_object_vars($value);
+        }
+
+        return is_object($value) && method_exists($value, 'toArray') ? $value->toArray() : $value;
+    }
+
+{% include 'model/partials/validate-schema-value.php.twig' -%}
+{% include 'model/partials/validation-helpers.php.twig' %}
+
+    private const VALIDATION_SCHEMA = {{ schema.validation.schema|php_export_array }};
+    private const VALIDATION_SCHEMAS = {{ schema.validation.schemas|php_export_array }};
+{% endif %}

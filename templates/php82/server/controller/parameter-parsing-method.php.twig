@@ -1,0 +1,42 @@
+    /**
+     * Converts raw path/query/header/cookie values to the declared parameter type.
+     *
+     * @param non-empty-string|null $delimiter Splits each raw value into array items; null keeps values as items
+     *
+     * @throws \Symfony\Component\HttpKernel\Exception\BadRequestHttpException when a value is missing or invalid
+     */
+    protected function parseParameter(
+        mixed $raw,
+        string $name,
+        string $type,
+        bool $required,
+        bool $isArray = false,
+        ?string $delimiter = null,
+    ): mixed {
+        $values = is_array($raw) ? $raw : [$raw];
+        $values = array_values(array_map('strval', array_filter($values, static fn(mixed $value): bool => is_scalar($value))));
+        if ($values === []) {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Missing required parameter "%s".', $name));
+            }
+
+            return null;
+        }
+
+        if (!$isArray) {
+            return $this->castParameterValue($values[count($values) - 1], $name, $type);
+        }
+
+        if ($delimiter !== null) {
+            $items = [];
+            foreach ($values as $value) {
+                foreach ($value === '' ? [] : explode($delimiter, $value) as $item) {
+                    $items[] = $item;
+                }
+            }
+            $values = $items;
+        }
+
+        return array_map(fn(string $value): mixed => $this->castParameterValue($value, $name, $type), $values);
+    }
+

@@ -1,0 +1,30 @@
+openapi: 3.0.0
+info:
+  title: Defaults on inherited models
+  version: "1.0"
+paths: {}
+components:
+  schemas:
+    Base:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+        baseDefault:
+          type: string
+          default: base
+      discriminator:
+        propertyName: kind
+        mapping:
+          child: "#/components/schemas/Child"
+    Child:
+      allOf:
+        - $ref: "#/components/schemas/Base"
+        - type: object
+          properties:
+            childDefault:
+              type: integer
+              default: 10
+            noDefault:
+              type: string

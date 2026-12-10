@@ -1,0 +1,73 @@
+{% if config.propertyPresenceMode.value == 'sentinel' %}
+    /**
+     * @param {{ unionValueDocType }} $data
+     */
+    public static function fromArrayWithDefaults({{ unionValuePhpType }} $data = []): {{ schema.identity.className }}
+    {
+{% if schema.structure.isUnionWrapper %}
+{% if schema.structure.unionTypes|filter(type => type is not null) is not empty or schema.structure.unionArrayItemTypes|filter(type => type is not null) is not empty %}
+        $instance = self::fromArray($data);
+        $matches = array_map(
+            static function (mixed $match){% if schema.structure.unionTypes|filter(type => type is not null) is not empty %} use ($data){% endif %}: mixed {
+{% for unionType in schema.structure.unionTypes|filter(type => type is not null) %}
+                if ($match instanceof {{ unionType }}) {
+{% if schema.structure.hasScalarUnionBranch %}
+                    if (!is_array($data)) {
+                        throw new \LogicException('Cannot apply object defaults to a non-object union value.');
+                    }
+
+{% endif %}
+                    return $match::fromArrayWithDefaults($data);
+                }
+{% endfor %}
+{% for itemType in schema.structure.unionArrayItemTypes|filter(type => type is not null) %}
+                if (is_array($match) && array_is_list($match)) {
+                    return array_map(
+                        static fn(mixed $item): {{ itemType }} => $item instanceof {{ itemType }}
+                            ? $item::fromArrayWithDefaults($item->toArray())
+                            : {{ itemType }}::fromArrayWithDefaults($item),
+                        $match,
+                    );
+                }
+{% endfor %}
+
+                return $match;
+            },
+            $instance->matches,
+        );
+
+        return new self($instance->data, $matches, $instance->responseJsonValue);
+{% else %}
+        return self::fromArray($data);
+{% endif %}
+{% elseif (schema.identity.schema.oneOf is not empty or schema.identity.schema.anyOf is not empty) and schema.identity.schema.discriminator is null and not (schema.identity.schema.requiredPropertyUnion and config.validationStrategy.name == 'NativeMethod' and config.propertyPresenceMode.value == 'sentinel') %}
+        $instance = self::fromArray($data);
+        if ($instance::class !== self::class) {
+            return $instance::fromArrayWithDefaults($data);
+        }
+
+        return $instance;
+{% else %}
+{% if schema.structure.discriminatorCases is not empty and schema.identity.schema.discriminator is not null %}
+        switch ($data[{{ schema.identity.schema.discriminator.propertyName|php_export }}] ?? null) {
+{% for discValue, discClass in schema.structure.discriminatorCases %}
+            case {{ discValue|php_export }}:
+                return {{ discClass }}::fromArrayWithDefaults($data);
+{% endfor %}
+        }
+
+{% endif %}
+{% for prop in schema.structure.constructorProperties %}
+{% if not prop.constraints.required and prop.defaults.hasFactoryDefault %}
+        if (!array_key_exists({{ prop.identity.wireName|php_export }}, $data)) {
+            $data[{{ prop.identity.wireName|php_export }}] = {{ prop.defaults.factoryDefault|php_export }};
+        }
+{% endif %}
+{% endfor %}
+{% if schema.structure.constructorProperties|filter(prop => not prop.constraints.required and prop.defaults.hasFactoryDefault) is not empty %}
+
+{% endif %}
+        return self::fromArray($data);
+{% endif %}
+    }
+{% endif %}

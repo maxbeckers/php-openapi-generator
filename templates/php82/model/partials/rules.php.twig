@@ -1,0 +1,66 @@
+{% import 'model/macros/validation.php.twig' as validation %}
+{% if config.validationStrategy.name == 'LaravelValidation' %}
+
+    /**
+     * Returns Laravel validation rules for this model.
+     *
+     * @return array<string, string|array<string|\Closure>>
+     */
+    public static function rules(): array
+    {
+        $rules = [
+{% for prop in schema.structure.properties %}
+{% if not (config.splitReadWriteDtos and prop.constraints.writeOnly) %}
+            {{ (prop.identity.wireName)|php_export }} => {{ validation.renderLaravelValidationRules(config, prop)|trim("\n\r")|raw }},
+{% endif %}
+{% endfor %}
+        ];
+{% if hasLaravelRuleEnrichment %}
+{{ validation.renderLaravelRuleEnrichments(schema.structure.properties, 'rules', '        ')|trim("\n\r")|raw }}
+{% endif %}
+
+        return $rules;
+    }
+
+    /**
+     * Returns Laravel validation rules for incoming request payloads.
+     *
+     * @return array<string, string|array<string|\Closure>>
+     */
+    public static function requestRules(): array
+    {
+        $rules = [
+{% for prop in schema.structure.properties %}
+{% if not (config.splitReadWriteDtos and prop.constraints.writeOnly) and not prop.constraints.readOnly %}
+            {{ (prop.identity.wireName)|php_export }} => {{ validation.renderLaravelValidationRules(config, prop, 'request')|trim("\n\r")|raw }},
+{% endif %}
+{% endfor %}
+        ];
+{% if hasLaravelRuleEnrichment %}
+{{ validation.renderLaravelRuleEnrichments(schema.structure.properties, 'requestRules', '        ')|trim("\n\r")|raw }}
+{% endif %}
+
+        return $rules;
+    }
+
+    /**
+     * Returns Laravel validation rules for outgoing response payloads.
+     *
+     * @return array<string, string|array<string|\Closure>>
+     */
+    public static function responseRules(): array
+    {
+        $rules = [
+{% for prop in schema.structure.properties %}
+{% if not (config.splitReadWriteDtos and prop.constraints.writeOnly) and not prop.constraints.writeOnly %}
+            {{ (prop.identity.wireName)|php_export }} => {{ validation.renderLaravelValidationRules(config, prop, 'response')|trim("\n\r")|raw }},
+{% endif %}
+{% endfor %}
+        ];
+{% if hasLaravelRuleEnrichment %}
+{{ validation.renderLaravelRuleEnrichments(schema.structure.properties, 'responseRules', '        ')|trim("\n\r")|raw }}
+{% endif %}
+
+        return $rules;
+    }
+{% endif %}

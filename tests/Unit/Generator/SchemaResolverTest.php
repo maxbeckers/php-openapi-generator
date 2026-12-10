@@ -8,10 +8,12 @@ use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
 use MaxBeckers\OpenApiGenerator\Generator\SchemaKind;
 use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
+use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Discriminator;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 use PHPUnit\Framework\TestCase;
+use InvalidArgumentException;
 
 class SchemaResolverTest extends TestCase
 {
@@ -28,6 +30,38 @@ class SchemaResolverTest extends TestCase
     // Basic classification
     // -------------------------------------------------------------------------
 
+    public function testSchemaAndHoistedNamesAreIndependentOfTraversalOrder(): void
+    {
+        $resolve = static function (bool $reverse): array {
+            $properties = [
+                'first-name' => ['type' => 'object', 'properties' => ['first' => ['type' => 'string']]],
+                'first_name' => ['type' => 'object', 'properties' => ['second' => ['type' => 'string']]],
+            ];
+            $schemas = [
+                'root' => ['type' => 'object', 'properties' => $reverse ? array_reverse($properties, true) : $properties],
+                'rootFirstName' => ['type' => 'object'],
+                'root-first-name' => ['type' => 'object'],
+            ];
+            $loader = new OpenApiLoader();
+            $spec = $loader->load(['components' => ['schemas' => $reverse ? array_reverse($schemas, true) : $schemas]]);
+            $naming = new NamingStrategy(new GeneratorConfig());
+            $kinds = (new SchemaResolver($naming))->resolve($spec->components);
+            $names = [];
+            foreach ($kinds as $name => $kind) {
+                $names[$name] = $naming->generatedSchemaName($name, $kind);
+            }
+            ksort($names);
+
+            return [$names, $spec->components->schemas['root']->properties['first-name']->ref,
+                $spec->components->schemas['root']->properties['first_name']->ref];
+        };
+
+        self::assertSame($resolve(false), $resolve(true));
+        [$names, $first, $second] = $resolve(false);
+        self::assertNotSame($first, $second);
+        self::assertCount(count($names), array_unique(array_map('strtolower', $names)));
+    }
+
     public function testScalarSchemaClassifiedAsAlias(): void
     {
         $components = new Components();
@@ -36,6 +70,51 @@ class SchemaResolverTest extends TestCase
         $kinds = $this->resolver->resolve($components);
 
         self::assertSame(SchemaKind::Alias, $kinds['UserId']);
+    }
+
+    public function testExplicitClassNamesAreExactAndTakePriorityOverAutomaticNames(): void
+    {
+        $config = new GeneratorConfig();
+        $config->classPrefix = 'Api';
+        $config->classSuffix = 'Dto';
+        $naming = new NamingStrategy($config);
+        $components = new Components();
+        $components->schemas['source'] = $this->makeObjectSchema(['id']);
+        $components->schemas['source']->extensions['x-php-class-name'] = 'ApiOtherDto';
+        $components->schemas['Other'] = $this->makeObjectSchema(['name']);
+        (new SchemaResolver($naming))->resolve($components);
+        self::assertSame('ApiOtherDto', $naming->generatedSchemaName('source', SchemaKind::Object));
+        self::assertNotSame('ApiOtherDto', $naming->generatedSchemaName('Other', SchemaKind::Object));
+    }
+
+    public function testCaseInsensitiveExplicitClassNameConflictsAreRejected(): void
+    {
+        $naming = new NamingStrategy(new GeneratorConfig());
+        $components = new Components();
+        foreach (['First' => 'DomainUser', 'Second' => 'domainuser'] as $name => $override) {
+            $components->schemas[$name] = $this->makeObjectSchema(['id']);
+            $components->schemas[$name]->extensions['x-php-class-name'] = $override;
+        }
+        $this->expectException(InvalidArgumentException::class);
+        (new SchemaResolver($naming))->resolve($components);
+    }
+
+    public function testInlineAlternativesDoNotRenameExistingNamedTypes(): void
+    {
+        $spec = (new OpenApiLoader())->load(['components' => ['schemas' => [
+            'Root' => ['type' => 'object', 'properties' => ['child' => ['type' => 'object', 'properties' => ['id' => ['type' => 'string']]]]],
+            'RootChild' => ['type' => 'object'],
+            'RootChildInline' => ['type' => 'object'],
+        ]]]);
+        $naming = new NamingStrategy(new GeneratorConfig());
+        $kinds = (new SchemaResolver($naming))->resolve($spec->components);
+        self::assertSame('RootChild', $naming->generatedSchemaName('RootChild', SchemaKind::Object));
+        self::assertSame('RootChildInline', $naming->generatedSchemaName('RootChildInline', SchemaKind::Object));
+        $names = [];
+        foreach ($kinds as $name => $kind) {
+            $names[] = $naming->generatedSchemaName($name, $kind);
+        }
+        self::assertCount(count($names), array_unique(array_map('strtolower', $names)));
     }
 
     public function testTopLevelRefClassifiedAsAlias(): void

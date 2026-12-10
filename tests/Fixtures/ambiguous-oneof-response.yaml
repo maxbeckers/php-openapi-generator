@@ -1,0 +1,34 @@
+openapi: 3.1.0
+info:
+  title: Ambiguous oneOf response
+  version: 1.0.0
+paths:
+  /ambiguous:
+    get:
+      operationId: getAmbiguous
+      tags: [Ambiguous]
+      responses:
+        '200':
+          description: A response that matches two branches
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AmbiguousResponse'
+components:
+  schemas:
+    AmbiguousResponse:
+      oneOf:
+        - $ref: '#/components/schemas/First'
+        - $ref: '#/components/schemas/Second'
+    First:
+      type: object
+      properties:
+        first:
+          type: string
+      required: [first]
+    Second:
+      type: object
+      properties:
+        second:
+          type: string
+      required: [second]

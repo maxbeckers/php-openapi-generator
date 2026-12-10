@@ -1,0 +1,96 @@
+    private function responseAlternativeMediaType(mixed $headers): ?string
+    {
+        if (!is_array($headers)) {
+            throw new \UnexpectedValueException('Invalid response headers.');
+        }
+        $mediaType = null;
+        foreach ($headers as $name => $value) {
+            if (!is_string($name)) {
+                throw new \UnexpectedValueException('Invalid response header name.');
+            }
+            if (strtolower($name) === 'content-type') {
+                $values = is_array($value) ? $value : [$value];
+                if ($mediaType !== null || !array_is_list($values) || count($values) !== 1) {
+                    throw new \UnexpectedValueException('Invalid response Content-Type.');
+                }
+                $mediaType = strtolower(trim(explode(';', $values[0], 2)[0]));
+            }
+        }
+
+        return $mediaType;
+    }
+{% if hasSingleSuccessMediaTypes %}
+
+    /**
+     * @param array<int, string> $mediaTypes
+     */
+    private function responseMediaTypeForStatus(array $mediaTypes, int $statusCode): ?string
+    {
+        return $mediaTypes[$statusCode] ?? null;
+    }
+{% endif %}
+
+    /**
+     * @param array<int, array<string, string>> $alternatives
+     *
+     * @return array<string, string>|null
+     */
+    private function responseAlternativesForStatus(array $alternatives, int $statusCode): ?array
+    {
+        return $alternatives[$statusCode] ?? null;
+    }
+
+    private function encodeResponseAlternative(mixed $body, string $type, string $mediaType): string
+    {
+        if ($type === 'string') {
+            if (!is_string($body)) {
+                throw new \UnexpectedValueException('Incompatible response body.');
+            }
+        } elseif ($type === 'object') {
+            if (!$body instanceof \stdClass) {
+                throw new \UnexpectedValueException('Response body must be a JSON object.');
+            }
+        } elseif (str_ends_with($type, '[]')) {
+            $itemType = substr($type, 0, -2);
+            if (!is_array($body) || !array_is_list($body)) {
+                throw new \UnexpectedValueException('Response body must be an array.');
+            }
+            foreach ($body as $item) {
+                if (!$item instanceof $itemType) {
+                    throw new \UnexpectedValueException('Incompatible response item.');
+                }
+            }
+        } elseif (!$body instanceof $type) {
+            throw new \UnexpectedValueException('Incompatible response model.');
+        }
+        $json = $mediaType === 'application/json'
+{% if config.jsonResponseMediaTypes is not empty %}
+            || in_array($mediaType, {{ config.jsonResponseMediaTypes|map(type => type|lower)|php_export|raw }}, true)
+{% endif %}
+            || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'));
+        if (!$json) {
+            if (!is_string($body)) {
+                throw new \UnexpectedValueException('Raw response body must be a string.');
+            }
+
+            return $body;
+        }
+        $normalize = static function (mixed $item) use (&$normalize): mixed {
+            if ($item instanceof \BackedEnum) {
+                return $item->value;
+            }
+            if (is_object($item) && method_exists($item, 'toResponseJsonValue')) {
+                return $normalize($item->toResponseJsonValue());
+            }
+            if (is_object($item) && method_exists($item, 'toResponseArray')) {
+                return (object) $normalize($item->toResponseArray());
+            }
+            if (is_array($item)) {
+                return array_map($normalize, $item);
+            }
+
+            return $item;
+        };
+
+        return json_encode($normalize($body), JSON_THROW_ON_ERROR);
+    }

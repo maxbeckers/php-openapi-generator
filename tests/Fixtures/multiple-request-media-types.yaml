@@ -1,0 +1,35 @@
+openapi: 3.0.3
+info:
+  title: Multiple request media types
+  version: 1.0.0
+paths:
+  /archives/{archiveId}:
+    put:
+      tags:
+        - Archives
+      operationId: uploadArchive
+      parameters:
+        - name: archiveId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestMediaType
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+          application/x-tar:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: Archive uploaded

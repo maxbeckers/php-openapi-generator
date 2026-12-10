@@ -1,0 +1,9 @@
+{% if nativeResponse or symfonyResponse %}
+{% if op.response.returnType != 'void' and not op.response.returnsNullable %}
+        $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result->body);
+{% elseif op.response.returnType != 'void' %}
+        if ($result->body !== null) {
+            $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result->body);
+        }
+{% endif %}
+{% endif %}

@@ -1,21 +1,24 @@
-{% if op.requestBodyType is not null %}
-{% set bodyClass = op.requestBodyType|split('\\')|last %}
+{% if op.request.type is not null %}
+{% set rawMultipart = config.frameworkTarget.value in ['symfony', 'laravel'] and config.symfonyRawMultipart and op.request.multipartFields|filter(field => field.repeatedBinaryChoice|default(false) or field.repeatedScalarArray|default(false) or field.bracketedObject|default(false))|length > 0 %}
 {% set requestValidator = null %}
+{% if op.request.requestBodyIsModel() %}
+{% set bodyClass = op.request.type|split('\\')|last %}
+{% endif %}
+{% if op.request.requestBodyIsModel() or op.request.encoding in ['raw-multipart', 'json-multipart-distinct'] or (op.request.type ends with '[]' and '\\' in op.request.type) %}
 {% if config.validateServerRequest and config.validationStrategy.name == 'NativeMethod' %}
 {% set requestValidator = 'validateNativeRequestPayload' %}
 {% elseif config.validateServerRequest and config.validationStrategy.name == 'SymfonyConstraints' %}
 {% set requestValidator = 'validateSymfonyRequestPayload' %}
 {% endif %}
-        $body = $this->parseJsonRequestBody($request, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.requestBodyRequired %}, false{% endif %});
-{% if requestValidator is not null %}
-
-        try {
-            $this->{{ requestValidator }}($body);
-        } catch (\InvalidArgumentException $exception) {
-            throw new \Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException($exception->getMessage(), $exception);
-        }
-
-{% elseif framework == 'laravel' and config.validateServerRequest and config.validationStrategy.name == 'LaravelValidation' %}
-        $this->validateLaravelRequestPayload($body);
 {% endif %}
+{% if op.request.encoding in ['raw-multipart', 'json-multipart', 'json-multipart-distinct', 'multipart'] %}
+{% include 'server/controller/request-body/multipart.php.twig' %}
+{% elseif op.request.encoding == 'form' %}
+{% include 'server/controller/request-body/form.php.twig' %}
+{% elseif op.request.encoding == 'raw' %}
+{% include 'server/controller/request-body/raw.php.twig' %}
+{% else %}
+{% include 'server/controller/request-body/json.php.twig' %}
+{% endif %}
+{% include 'server/controller/request-body-validation.php.twig' with {requestValidator: requestValidator, framework: framework, config: config} %}
 {% endif %}

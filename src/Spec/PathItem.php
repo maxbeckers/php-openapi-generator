@@ -6,6 +6,8 @@ namespace MaxBeckers\OpenApiGenerator\Spec;
 
 class PathItem
 {
+    public const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace', 'query'];
+
     public ?string $summary = null;
     public ?string $description = null;
     /** @var Parameter[] path-level parameters, merged into each Operation */
@@ -18,6 +20,7 @@ class PathItem
     public ?Operation $head = null;
     public ?Operation $patch = null;
     public ?Operation $trace = null;
+    public ?Operation $query = null;
     /** @var array<string, mixed> */
     public array $extensions = [];
 
@@ -29,7 +32,7 @@ class PathItem
     public function getOperations(): array
     {
         $ops = [];
-        foreach (['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as $method) {
+        foreach (self::METHODS as $method) {
             if ($this->$method !== null) {
                 $ops[$method] = $this->$method;
             }

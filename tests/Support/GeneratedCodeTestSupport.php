@@ -9,6 +9,10 @@ use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use PHPUnit\Framework\Assert;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
 
 trait GeneratedCodeTestSupport
 {
@@ -43,8 +47,8 @@ trait GeneratedCodeTestSupport
 
     protected function assertAllGeneratedFilesLint(string $outputDir): void
     {
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($outputDir, \FilesystemIterator::SKIP_DOTS),
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($outputDir, FilesystemIterator::SKIP_DOTS),
         );
         $phpFiles = [];
 
@@ -67,7 +71,7 @@ trait GeneratedCodeTestSupport
                     options: ['bypass_shell' => true],
                 );
                 if (!is_resource($process)) {
-                    throw new \RuntimeException("Unable to start PHP syntax check for {$path}");
+                    throw new RuntimeException("Unable to start PHP syntax check for {$path}");
                 }
 
                 $processes[] = [$process, $pipes, $path];
@@ -86,8 +90,8 @@ trait GeneratedCodeTestSupport
 
     protected function assertGeneratedFileStructure(string $outputDir): void
     {
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($outputDir, \FilesystemIterator::SKIP_DOTS),
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($outputDir, FilesystemIterator::SKIP_DOTS),
         );
 
         foreach ($iterator as $file) {
@@ -162,9 +166,9 @@ trait GeneratedCodeTestSupport
             return;
         }
 
-        $files = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->generatedCodeOutputDir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
+        $files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($this->generatedCodeOutputDir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
         );
 
         foreach ($files as $file) {

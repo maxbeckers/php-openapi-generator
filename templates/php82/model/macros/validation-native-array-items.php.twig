@@ -1,0 +1,104 @@
+{% if isArrayType and prop.constraints.schema.items is not null and prop.constraints.schema.items.type in ['string', 'integer', 'number', 'boolean'] and not (prop.constraints.schema.items.format in ['date', 'date-time', 'date-time-only'] and prop.type.phpType not in ['string[]', '?string[]']) %}
+{% set itemSchema = prop.constraints.schema.items %}
+{% set itemNullable = itemSchema.nullable or 'null' in itemSchema.types %}
+{{ indent }}foreach ({% if isNullableType %}($this->{{ prop.identity.phpName }} ?? []){% else %}$this->{{ prop.identity.phpName }}{% endif %} as $index => $item) {
+{{ indent }}    /** @var mixed $item */
+{% if itemNullable %}
+{{ indent }}    if ($item === null) {
+{{ indent }}        continue;
+{{ indent }}    }
+{% endif %}
+{% if itemSchema.type == 'string' %}
+{{ indent }}    if (!is_string($item)) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a string.';
+{{ indent }}        continue;
+{{ indent }}    }
+{% elseif itemSchema.type == 'integer' %}
+{{ indent }}    if (!is_int($item)) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be an integer.';
+{{ indent }}        continue;
+{{ indent }}    }
+{% elseif itemSchema.type == 'number' %}
+{{ indent }}    if (!is_int($item) && !is_float($item)) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a number.';
+{{ indent }}        continue;
+{{ indent }}    }
+{% elseif itemSchema.type == 'boolean' %}
+{{ indent }}    if (!is_bool($item)) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a boolean.';
+{{ indent }}        continue;
+{{ indent }}    }
+{% endif %}
+{% if itemSchema.type == 'string' and itemSchema.minLength is not null and itemSchema.minLength > 0 %}
+{{ indent }}    if (mb_strlen($item) < {{ itemSchema.minLength }}) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must have length >= {{ itemSchema.minLength }}.';
+{{ indent }}    }
+{% endif %}
+{% if itemSchema.type == 'string' and itemSchema.maxLength is not null %}
+{{ indent }}    if (mb_strlen($item) > {{ itemSchema.maxLength }}) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must have length <= {{ itemSchema.maxLength }}.';
+{{ indent }}    }
+{% endif %}
+{% if itemSchema.type == 'string' %}
+{% set itemPatterns = itemSchema.patterns is not empty ? itemSchema.patterns : (itemSchema.pattern is not null ? [itemSchema.pattern] : []) %}
+{% for pattern in itemPatterns %}
+{{ indent }}    if (preg_match({{ ('~' ~ (pattern|replace({'~': '\\~'})) ~ '~u')|php_export }}, $item) !== 1) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must match pattern {{ pattern|replace({"'": "\\'"}) }}.';
+{{ indent }}    }
+{% endfor %}
+{% if itemSchema.format == 'email' %}
+{{ indent }}    if (filter_var($item, FILTER_VALIDATE_EMAIL) === false) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a valid email address.';
+{{ indent }}    }
+{% elseif itemSchema.format == 'uuid' %}
+{{ indent }}    if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $item) !== 1) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a valid UUID.';
+{{ indent }}    }
+{% elseif itemSchema.format == 'date' %}
+{{ indent }}    if (($date = \DateTimeImmutable::createFromFormat('!Y-m-d', $item)) === false || $date->format('Y-m-d') !== $item) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a valid date.';
+{{ indent }}    }
+{% elseif itemSchema.format in ['date-time', 'date-time-only'] %}
+{{ indent }}    if (\DateTimeImmutable::createFromFormat(\DateTimeInterface::ATOM, $item) === false) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a valid date-time.';
+{{ indent }}    }
+{% elseif itemSchema.format in ['uri', 'url'] %}
+{{ indent }}    if (filter_var($item, FILTER_VALIDATE_URL) === false) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a valid URI.';
+{{ indent }}    }
+{% endif %}
+{% endif %}
+{% if itemSchema.type in ['integer', 'number'] and itemSchema.minimum is not null %}
+{% if itemSchema.exclusiveMinimum %}
+{{ indent }}    if ($item <= {{ itemSchema.minimum }}) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be > {{ itemSchema.minimum }}.';
+{{ indent }}    }
+{% else %}
+{{ indent }}    if ($item < {{ itemSchema.minimum }}) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be >= {{ itemSchema.minimum }}.';
+{{ indent }}    }
+{% endif %}
+{% endif %}
+{% if itemSchema.type in ['integer', 'number'] and itemSchema.maximum is not null %}
+{% if itemSchema.exclusiveMaximum %}
+{{ indent }}    if ($item >= {{ itemSchema.maximum }}) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be < {{ itemSchema.maximum }}.';
+{{ indent }}    }
+{% else %}
+{{ indent }}    if ($item > {{ itemSchema.maximum }}) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be <= {{ itemSchema.maximum }}.';
+{{ indent }}    }
+{% endif %}
+{% endif %}
+{% if itemSchema.type in ['integer', 'number'] and itemSchema.multipleOf is not null %}
+{{ indent }}    if (fmod((float) $item, (float) {{ itemSchema.multipleOf }}) !== 0.0) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be a multiple of {{ itemSchema.multipleOf }}.';
+{{ indent }}    }
+{% endif %}
+{% if itemSchema.enum is not null and itemSchema.enum is not empty %}
+{{ indent }}    if (!in_array($item, {{ itemSchema.enum|php_export }}, true)) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . ' must be one of the allowed values.';
+{{ indent }}    }
+{% endif %}
+{{ indent }}}
+{% endif %}

@@ -7,6 +7,9 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Unit\Generator;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Generator\TemplateEngine;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 
 class TemplateEngineTest extends TestCase
 {
@@ -43,6 +46,17 @@ class TemplateEngineTest extends TestCase
         $engine = new TemplateEngine($this->templateBasePath, $config->phpVersion);
 
         self::assertSame('Hello world!', $engine->render('hello.twig', ['name' => 'world']));
+    }
+
+    public function testDocblockFilterEscapesCommentTerminatorsWithoutChangingTheDescription(): void
+    {
+        file_put_contents($this->templateBasePath . '/php82/doc.twig', '{{ description|php_doc|raw }}');
+        $engine = new TemplateEngine($this->templateBasePath, '8.2');
+
+        self::assertSame(
+            "Send to ** /payments**.\nKeep <markup> and \$values.",
+            $engine->render('doc.twig', ['description' => "Send to **/payments**.\nKeep <markup> and \$values."]),
+        );
     }
 
     /**
@@ -96,9 +110,9 @@ class TemplateEngineTest extends TestCase
             return;
         }
 
-        $items = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
+        $items = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
         );
 
         foreach ($items as $item) {

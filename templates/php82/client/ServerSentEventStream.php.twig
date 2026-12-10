@@ -1,0 +1,125 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+/**
+ * @implements \IteratorAggregate<int, ServerSentEvent>
+ *
+ * Lazily parses an HTTP response as server-sent events.
+ */
+final class ServerSentEventStream implements \IteratorAggregate
+{
+    private const MAX_EVENT_BYTES = 1_048_576;
+
+    private bool $cancelled = false;
+
+    private bool $started = false;
+
+    /**
+     * @param \Closure(): iterable<string> $readChunks
+     * @param \Closure(): void             $cancelResponse
+     */
+    public function __construct(
+        private \Closure $readChunks,
+        private \Closure $cancelResponse,
+    ) {}
+
+    /**
+     * @return \Traversable<int, ServerSentEvent>
+     */
+    public function getIterator(): \Traversable
+    {
+        if ($this->started) {
+            throw new \LogicException('A server-sent event stream can only be consumed once.');
+        }
+        if ($this->cancelled) {
+            throw new \LogicException('A cancelled server-sent event stream cannot be consumed.');
+        }
+
+        $this->started = true;
+
+        return $this->events();
+    }
+
+    public function cancel(): void
+    {
+        if ($this->cancelled) {
+            return;
+        }
+
+        $this->cancelled = true;
+        ($this->cancelResponse)();
+    }
+
+    /**
+     * @return \Generator<int, ServerSentEvent>
+     */
+    private function events(): \Generator
+    {
+        /** @var array{event: ?string, data: list<string>, dataBytes: int, hasData: bool, id: ?string, retry: ?int} $state */
+        $state = ['event' => null, 'data' => [], 'dataBytes' => 0, 'hasData' => false, 'id' => null, 'retry' => null];
+        $line = '';
+        $skipLineFeed = false;
+        $firstLine = true;
+
+        try {
+            if ($this->cancelled) {
+                return;
+            }
+            foreach (($this->readChunks)() as $content) {
+                if ($this->cancelled) {
+                    return;
+                }
+                if (!is_string($content)) {
+                    throw new \UnexpectedValueException('The response stream yielded a non-string chunk.');
+                }
+
+                for ($index = 0, $length = strlen($content); $index < $length; $index++) {
+                    $character = $content[$index];
+                    if ($skipLineFeed) {
+                        $skipLineFeed = false;
+                        if ($character === "\n") {
+                            continue;
+                        }
+                    }
+
+                    if ($character === "\r" || $character === "\n") {
+                        if ($firstLine) {
+                            $line = str_starts_with($line, "\xEF\xBB\xBF") ? substr($line, 3) : $line;
+                            $firstLine = false;
+                        }
+                        $event = $this->consumeLine($this->decodeUtf8($line), $state);
+                        $line = '';
+                        $skipLineFeed = $character === "\r";
+                        if ($event !== null) {
+                            yield $event;
+                            if ($this->isCancelled()) {
+                                return;
+                            }
+                        }
+                        continue;
+                    }
+
+                    $line .= $character;
+                    if (strlen($line) > self::MAX_EVENT_BYTES) {
+                        throw new \UnexpectedValueException('Server-sent event line exceeds the maximum supported size.');
+                    }
+                }
+            }
+        } finally {
+            $this->cancel();
+        }
+    }
+
+    private function isCancelled(): bool
+    {
+        return $this->cancelled;
+    }
+
+{% include 'client/partials/server-sent-event-parsing.php.twig' %}
+}

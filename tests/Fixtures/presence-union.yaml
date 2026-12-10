@@ -1,0 +1,29 @@
+openapi: 3.1.0
+info:
+  title: Defaults on union models
+  version: "1.0"
+paths: {}
+components:
+  schemas:
+    Message:
+      oneOf:
+        - $ref: "#/components/schemas/TextMessage"
+        - $ref: "#/components/schemas/NumberMessage"
+    TextMessage:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+        language:
+          type: string
+          default: en
+    NumberMessage:
+      type: object
+      required: [number]
+      properties:
+        number:
+          type: integer
+        unit:
+          type: string
+          default: items

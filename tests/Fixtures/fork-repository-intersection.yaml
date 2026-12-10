@@ -1,0 +1,40 @@
+openapi: 3.1.0
+info:
+  title: Fork repository intersection
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Forkee:
+      allOf:
+        - type: object
+          properties:
+            created_at:
+              oneOf:
+                - type: integer
+                - type: string
+                  format: date-time
+            pushed_at:
+              oneOf:
+                - type: integer
+                - type: string
+                  format: date-time
+              type:
+                - 'null'
+                - integer
+                - string
+            topics:
+              type: array
+              items:
+                type: string
+        - type: object
+          properties:
+            created_at:
+              type: string
+            pushed_at:
+              type: string
+            topics:
+              type: array
+              items:
+                type:
+                  - 'null'

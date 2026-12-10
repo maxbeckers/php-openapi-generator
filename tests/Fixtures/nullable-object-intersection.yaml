@@ -1,0 +1,33 @@
+openapi: 3.1.0
+info:
+  title: Nullable Object Intersection
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Card:
+      type: object
+      properties:
+        creator:
+          allOf:
+            - type: [object, 'null']
+              properties:
+                login:
+                  type: string
+              required: [login]
+            - type: [object, 'null']
+              properties:
+                id:
+                  type: integer
+              required: [id]
+        strictCreator:
+          allOf:
+            - type: [object, 'null']
+              properties:
+                id:
+                  type: integer
+            - type: object
+              properties:
+                login:
+                  type: string
+      required: [strictCreator]

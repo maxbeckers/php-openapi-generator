@@ -1,0 +1,39 @@
+{% if hasActionQueryParameters %}
+{% include 'server/controller/object-query-parameter-values.php.twig' %}
+{% endif %}
+{% if hasActionParameters %}
+{% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\Symfony\\Component\\HttpKernel\\Exception\\BadRequestHttpException'} %}
+{% endif %}
+{% if hasActionQueryParameters %}
+    /**
+     * Reads all raw values of a query parameter, keeping repeated keys (tags=a&tags=b) and "name[]" keys.
+     *
+     * @return list<string>
+     */
+    protected function queryParameterValues({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string $name): array
+    {
+        $queryString = $request->server->get('QUERY_STRING');
+        if (!is_string($queryString) || $queryString === '') {
+            $value = $request->query->all()[$name] ?? null;
+            $values = is_array($value) ? $value : [$value];
+
+            return array_values(array_map('strval', array_filter($values, 'is_scalar')));
+        }
+
+        $values = [];
+        foreach (explode('&', $queryString) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            if ($key === $name || $key === $name . '[]') {
+                $values[] = urldecode($value);
+            }
+        }
+
+        return $values;
+    }
+
+{% endif %}
+{% include 'server/controller/parameter-value-parsing.php.twig' %}

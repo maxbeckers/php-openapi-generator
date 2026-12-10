@@ -1,0 +1,109 @@
+    /**
+     * Reads object members encoded with OpenAPI deepObject or exploded form query style.
+     *
+     * @param list<string> $fieldNames
+     *
+     * @return array<array-key, string>|null{% if group.operations|filter(op => op.parameters.query|filter(p => p.constraints.nullableDeepObject)|length > 0)|length > 0 %}|UnsetValue{% endif %}
+     */
+{% set hasStrictQueryMap = group.operations|filter(op => op.parameters.query|filter(p => p.constraints.queryMapBounds is not null)|length > 0)|length > 0 %}
+    protected function queryObjectParameterValues({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, string $name{% if hasStrictQueryMap %}, bool $strictMap = false{% endif %}, string $style = 'deepObject', array $fieldNames = [], bool $nullableLiteral = false): array|null{{ group.operations|filter(op => op.parameters.query|filter(p => p.constraints.nullableDeepObject)|length > 0)|length > 0 ? '|UnsetValue' : '' }}
+    {
+        $queryString = $request->server->get('QUERY_STRING');
+        if (!is_string($queryString) || $queryString === '') {
+            $query = $request->query->all();
+            if ($style === 'form') {
+                $value = [];
+                foreach ($fieldNames as $fieldName) {
+                    if (array_key_exists($fieldName, $query) && is_scalar($query[$fieldName])) {
+                        $value[$fieldName] = (string) $query[$fieldName];
+                    }
+                }
+            } else {
+                $value = array_key_exists($name, $query) ? $query[$name] : [];
+                if ($nullableLiteral && $value === 'null') {
+                    return null;
+                }
+{% if group.operations|filter(op => op.parameters.query|filter(p => p.constraints.nullableDeepObject)|length > 0)|length > 0 %}
+                if ($nullableLiteral && !array_key_exists($name, $query)) {
+                    return UnsetValue::Value;
+                }
+{% endif %}
+            }
+{% if hasStrictQueryMap %}
+            if ($strictMap) {
+                if (!is_array($value)) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid query parameter "%s".', $name));
+                }
+                $this->validateQueryMap($value, $name, [
+                    'minProperties' => null, 'maxProperties' => null, 'minKeyLength' => 0,
+                    'maxKeyLength' => null, 'minValueLength' => null, 'maxValueLength' => null,
+                ]);
+
+                return $value;
+            }
+{% endif %}
+            if (!is_array($value)) {
+                return [];
+            }
+
+            return array_filter($value, 'is_scalar')
+                ? array_map('strval', array_filter($value, 'is_scalar'))
+                : [];
+        }
+
+        $values = [];
+        $nullLiteral = false;
+        foreach (explode('&', $queryString) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            $prefix = $name . '[';
+            if ($key === $name) {
+                if (!$nullableLiteral) {
+{% if hasStrictQueryMap %}
+                    if ($strictMap) {
+                        throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid query parameter "%s".', $name));
+                    }
+{% endif %}
+
+                    continue;
+                }
+                if (urldecode($value) !== 'null' || $nullLiteral || $values !== []) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid query parameter "%s".', $name));
+                }
+                $nullLiteral = true;
+
+                continue;
+            }
+            if ($style === 'form' && in_array($key, $fieldNames, true)) {
+                if ($nullLiteral || array_key_exists($key, $values)) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid query parameter "%s".', $name));
+                }
+                $values[$key] = urldecode($value);
+
+                continue;
+            }
+{% if hasStrictQueryMap %}
+            if ($strictMap && str_starts_with($key, $prefix) && !str_ends_with($key, ']')) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid query parameter "%s".', $name));
+            }
+{% endif %}
+            if ($style === 'deepObject' && str_starts_with($key, $prefix) && str_ends_with($key, ']')) {
+                $fieldName = substr($key, strlen($prefix), -1);
+{% if hasStrictQueryMap %}
+                if ($strictMap && ($nullLiteral || array_key_exists($fieldName, $values))) {
+                    throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid query parameter "%s".', $name));
+                }
+{% endif %}
+                $values[$fieldName] = urldecode($value);
+            }
+        }
+
+        if ($nullLiteral) {
+            return null;
+        }
+
+        return $values;
+    }

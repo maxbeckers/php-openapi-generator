@@ -1,0 +1,39 @@
+    /**
+     * @param {{ unionValueDocType }} $data
+     */
+    public static function fromRequestArray({{ unionValuePhpType }} $data): {{ schema.identity.className }}
+    {
+{% set readOnlyProperties = schema.structure.properties|filter(prop => prop.constraints.readOnly) %}
+{% for prop in schema.structure.properties %}
+{% if prop.constraints.readOnly %}
+        unset($data['{{ prop.identity.wireName }}']);
+{% endif %}
+{% endfor %}{% if readOnlyProperties is not empty %}{{ "\n" }}{% endif %}
+{% if schema.identity.schema.discriminator is not null and schema.structure.requestDefaultDiscriminatorValue is not null %}
+        if (!array_key_exists({{ schema.identity.schema.discriminator.propertyName|php_export }}, $data)) {
+            $data[{{ schema.identity.schema.discriminator.propertyName|php_export }}] = {{ schema.structure.requestDefaultDiscriminatorValue|php_export }};
+        }
+{% endif %}
+        return {{ schema.identity.className }}::fromArray($data);
+    }
+
+    /**
+     * @param {{ unionValueDocType }} $data
+     */
+    public static function fromResponseArray({{ unionValuePhpType }} $data, mixed $responseJsonValue = null): {{ schema.identity.className }}
+    {
+{% if schema.structure.isUnionWrapper %}
+        $instance = self::fromArray($data, $responseJsonValue);
+
+        return $responseJsonValue === null
+            ? $instance
+            : new self($instance->data, $instance->matches, $responseJsonValue);
+{% else %}
+{% set writeOnlyProperties = schema.structure.properties|filter(prop => prop.constraints.writeOnly) %}
+{% for prop in schema.structure.properties %}
+{% if prop.constraints.writeOnly %}
+        unset($data['{{ prop.identity.wireName }}']);
+{% endif %}
+{% endfor %}{% if writeOnlyProperties is not empty %}{{ "\n" }}{% endif %}        return {{ schema.identity.className }}::fromArray($data);
+{% endif %}
+    }

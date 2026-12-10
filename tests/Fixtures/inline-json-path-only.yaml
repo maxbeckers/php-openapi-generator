@@ -1,0 +1,25 @@
+openapi: 3.1.0
+info:
+  title: Inline JSON response with path parameter
+  version: 1.0.0
+paths:
+  /records/{id}:
+    get:
+      operationId: getRecord
+      tags: [Records]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Inline JSON object
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string

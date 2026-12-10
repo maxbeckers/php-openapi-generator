@@ -3,7 +3,7 @@
 
 declare(strict_types=1);
 
-namespace {{ schema.namespace }};
+namespace {{ schema.identity.namespace }};
 
 {% for use in useStatements %}
 {{ use }}
@@ -11,19 +11,19 @@ namespace {{ schema.namespace }};
 
 {{ generation.renderFileHeader(generationMeta, '') }}
 
-{% if schema.schema.description is not null or schema.schema.deprecated %}
+{% if schema.identity.schema.description is not null or schema.identity.schema.deprecated %}
 /**
-{% if schema.schema.description is not null %} * {{ schema.schema.description|raw }}
-{% endif %}{% if schema.schema.deprecated %} * @deprecated
+{% if schema.identity.schema.description is not null %} * {{ schema.identity.schema.description|php_doc|raw }}
+{% endif %}{% if schema.identity.schema.deprecated %} * @deprecated
 {% endif %} */
 {% endif %}
-interface {{ schema.className }}
+interface {{ schema.identity.className }}
 {
-{% if schema.schema.discriminator is not null %}
+{% if schema.identity.schema.discriminator is not null %}
     /**
-     * Create an instance from array data using the discriminator property "{{ schema.schema.discriminator.propertyName }}".
+     * Create an instance from array data using the discriminator property "{{ schema.identity.schema.discriminator.propertyName }}".
      */
-    public static function fromArray(array $data): {{ schema.className }};
+    public static function fromArray(array $data): {{ schema.identity.className }};
 
 {% endif %}
 }

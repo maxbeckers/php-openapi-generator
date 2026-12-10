@@ -30,14 +30,78 @@ final class OrdersApiClient implements OrdersApiClientInterface
         }
     }
 
-    private function decodeJsonResponse(string $contentType, string $body, string $operationId): mixed
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function responseContentTypeMatches(string $contentType, array $declaredContentTypes): bool
     {
-        if ($contentType !== '' && !str_contains(strtolower($contentType), 'json')) {
-            throw new \UnexpectedValueException(sprintf(
-                'Expected a JSON response for operation "%s", got content type "%s".',
-                $operationId,
-                $contentType,
-            ));
+        $actual = strtolower(trim(explode(';', $contentType, 2)[0]));
+        $actualParts = explode('/', $actual, 2);
+        if (count($actualParts) !== 2) {
+            return false;
+        }
+
+        foreach ($declaredContentTypes as $declaredContentType) {
+            $declaredParts = explode('/', strtolower($declaredContentType), 2);
+            if (count($declaredParts) === 2
+                && ($declaredParts[0] === '*' || $declaredParts[0] === $actualParts[0])
+                && ($declaredParts[1] === '*' || $declaredParts[1] === $actualParts[1])
+            ) {
+                return true;
+            }
+        }
+
+        if ($actualParts[0] === 'application'
+            && ($actualParts[1] === 'json' || str_ends_with($actualParts[1], '+json'))
+        ) {
+            foreach ($declaredContentTypes as $declaredContentType) {
+                $declaredMediaType = strtolower(trim(explode(';', $declaredContentType, 2)[0]));
+                if ($declaredMediaType === 'application/json'
+                    || (str_starts_with($declaredMediaType, 'application/') && str_ends_with($declaredMediaType, '+json'))
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $declaredContentTypes
+     */
+    private function decodeResponseBody(
+        string $contentType,
+        string $body,
+        string $operationId,
+        ?string $defaultEncoding,
+        array $declaredContentTypes,
+    ): mixed {
+        if ($contentType === '') {
+            if ($defaultEncoding === null) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Response Content-Type is required to select a representation for operation "%s".',
+                    $operationId,
+                ));
+            }
+            $encoding = $defaultEncoding;
+        } else {
+            if (!$this->responseContentTypeMatches($contentType, $declaredContentTypes)) {
+                throw new \UnexpectedValueException(sprintf(
+                    'Expected a declared response Content-Type for operation "%s", got content type "%s".',
+                    $operationId,
+                    $contentType,
+                ));
+            }
+            $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            $encoding = $mediaType === 'application/json'
+                || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'))
+                ? 'json'
+                : (str_starts_with($mediaType, 'text/') ? 'text' : 'binary');
+        }
+
+        if ($encoding !== 'json') {
+            return $body;
         }
 
         try {
@@ -62,17 +126,26 @@ final class OrdersApiClient implements OrdersApiClientInterface
     public function createOrder(CreateOrderRequest $body): Order
     {
         $url = rtrim($this->baseUrl, '/') . '/orders';
+        $headers = [];
+        $headers['Accept'] = 'application/json';
         $options = [];
-        $options[RequestOptions::JSON] = $body->toRequestArray();
+        $options[RequestOptions::JSON] = $body->toRequestJsonValue();
+        $options[RequestOptions::HEADERS] = $headers;
         $options[RequestOptions::HTTP_ERRORS] = false;
         $response = $this->httpClient->request('POST', $url, $options);
         $statusCode = $response->getStatusCode();
         $this->assertSuccessfulStatus($statusCode, 'createOrder');
-        $data = $this->decodeJsonResponse($response->getHeaderLine('Content-Type'), (string) $response->getBody(), 'createOrder');
-        if (!is_array($data)) {
+        $defaultEncoding = match (true) {
+            $statusCode === 201 => 'json',
+            default => null,
+        };
+        $responseBody = (string) $response->getBody();
+        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
             throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
         }
-        $result = Order::fromResponseArray($data);
+        $result = Order::fromResponseArray($data, $jsonShape);
 
         return $result;
     }

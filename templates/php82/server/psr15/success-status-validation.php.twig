@@ -1,0 +1,25 @@
+        $allowedStatuses = [{{ op.response.documentedSuccessStatusCodes()|join(', ') }}];
+        if ($result->statusCode < 200 || $result->statusCode >= 300
+{% if not op.response.hasDefaultSuccessResponse() %}
+            || !in_array($result->statusCode, $allowedStatuses, true)
+{% endif %}
+        ) {
+            throw new \UnexpectedValueException(sprintf(
+                'Undocumented success status %d returned by operation "%s".',
+                $result->statusCode,
+                '{{ op.identity.operationId }}',
+            ));
+        }
+{% if op.response.emptySuccessCodes() is not empty %}
+        if (in_array($result->statusCode, [{{ op.response.emptySuccessCodes()|join(', ') }}], true)) {
+            if (self::hasResponseBody($result->body)) {
+                throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} returned a body for a response declared without content.');
+            }
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            foreach ($result->headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+
+            return $response;
+        }
+{% endif %}

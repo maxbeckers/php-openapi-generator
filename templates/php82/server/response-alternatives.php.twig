@@ -1,0 +1,70 @@
+        $responseAlternatives = {{ op.response.serverMediaAlternatives()|php_export_inline|raw }};
+        $statusAlternatives = $this->responseAlternativesForStatus($responseAlternatives, $result->statusCode);
+        if ($statusAlternatives !== null) {
+            $headers = $result->headers;
+            $mediaType = $this->responseAlternativeMediaType($headers);
+{% if op.response.serverSingleSuccessMediaTypes() is not empty %}
+            $singleSuccessMediaTypes = {{ op.response.serverSingleSuccessMediaTypes()|php_export_inline|raw }};
+            $singleSuccessMediaType = $this->responseMediaTypeForStatus($singleSuccessMediaTypes, $result->statusCode);
+            if ($mediaType === null && $singleSuccessMediaType !== null) {
+                $mediaType = $singleSuccessMediaType;
+                $headers['Content-Type'] = $mediaType;
+            }
+{% endif %}
+            if ($mediaType === null || !isset($statusAlternatives[$mediaType])) {
+                throw new \UnexpectedValueException('Operation {{ op.identity.operationId }} requires a declared response Content-Type.');
+            }
+{% if op.response.hasServerSentEventSuccessResponse() %}
+            if ($statusAlternatives[$mediaType] === 'stream') {
+                if (!is_iterable($result->body)) {
+                    throw new \UnexpectedValueException('Server-sent event response body must be iterable.');
+                }
+                $headers['Content-Type'] ??= $mediaType;
+                $events = $result->body;
+
+{% if psr15 %}
+                $response = $this->responseFactory->createResponse($result->statusCode);
+                foreach ($headers as $name => $value) {
+                    $response = $response->withHeader($name, $value);
+                }
+
+                return $response->withBody(new ServerSentEventBody($events));
+{% else %}
+                return new StreamedResponse(static function () use ($events): void {
+                    foreach ($events as $event) {
+                        if (!$event instanceof ServerSentEvent) {
+                            throw new \UnexpectedValueException('Server-sent event response body must contain ServerSentEvent values.');
+                        }
+                        echo ServerSentEventEncoder::encode($event);
+                        if (ob_get_level() > 0) {
+                            ob_flush();
+                        }
+                        flush();
+                    }
+                }, $result->statusCode, $headers);
+{% endif %}
+            }
+{% endif %}
+            $body = $this->encodeResponseAlternative($result->body, $statusAlternatives[$mediaType], $mediaType);
+{% if config.validationStrategy.name == 'NativeMethod' and config.validateServerResponse %}
+            $this->validateNativeResponsePayload($result->body);
+{% elseif config.validationStrategy.name == 'SymfonyConstraints' and config.validateServerResponse %}
+            $this->validateSymfonyResponsePayload($result->body);
+{% elseif config.validationStrategy.name == 'LaravelValidation' and config.validateServerResponse and not psr15 and config.frameworkTarget.value == 'laravel' %}
+            $this->validateLaravelResponsePayload($result->body);
+{% endif %}
+{% if psr15 %}
+            $response = $this->responseFactory->createResponse($result->statusCode);
+            foreach ($headers as $name => $value) {
+                $response = $response->withHeader($name, $value);
+            }
+            $response->getBody()->write($body);
+
+            return $response;
+{% else %}
+{% if config.validateServerResponse and (config.validationStrategy.name == 'NativeMethod' or config.validationStrategy.name == 'SymfonyConstraints' or (config.validationStrategy.name == 'LaravelValidation' and config.frameworkTarget.value == 'laravel')) %}
+
+{% endif %}
+            return new {{ config.frameworkTarget.value == 'symfony' ? symfonyResponseClass : '\\Illuminate\\Http\\Response' }}($body, $result->statusCode, $headers);
+{% endif %}
+        }

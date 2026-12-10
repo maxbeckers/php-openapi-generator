@@ -7,12 +7,19 @@ namespace MaxBeckers\OpenApiGenerator\Tests\Integration;
 use MaxBeckers\OpenApiGenerator\Config\GenerationTarget;
 use MaxBeckers\OpenApiGenerator\Config\GeneratorConfig;
 use MaxBeckers\OpenApiGenerator\Config\ValidationStrategy;
+use MaxBeckers\OpenApiGenerator\Generator\NamingStrategy;
+use MaxBeckers\OpenApiGenerator\Generator\SchemaKind;
+use MaxBeckers\OpenApiGenerator\Generator\SchemaResolver;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Tests\Support\GeneratedCodeTestSupport;
+use MaxBeckers\OpenApiGenerator\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Closure;
+use DateTime;
+use InvalidArgumentException;
 
 final class SpecEdgeCaseCoverageTest extends TestCase
 {
@@ -20,7 +27,7 @@ final class SpecEdgeCaseCoverageTest extends TestCase
 
     private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
-    /** @var list<\Closure(string): void> */
+    /** @var list<Closure(string): void> */
     private array $autoloaders = [];
 
     protected function setUp(): void
@@ -179,6 +186,68 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         self::assertSame(['attempts' => 3], $aliasesClient->getRecordMap()->toArray());
     }
 
+    public function testNullableEnumsMapThroughOperationsAndEnabledValidation(): void
+    {
+        $config = $this->makeConfig('nullable-enums.yaml');
+        $config->validationStrategy = ValidationStrategy::NativeMethod;
+        $config->validateClientRequest = true;
+        $config->validateClientResponse = true;
+        $config->omitNullsInToArray = false;
+        $output = $this->generateCode($config, self::FIXTURES_DIR, false);
+        $this->assertAllGeneratedFilesLint($output);
+        $this->registerAutoloader($config->modelNamespace, 'Model');
+        $this->registerAutoloader($config->apiNamespace, 'Api');
+
+        $payloadSource = (string) file_get_contents($output . '/Model/NullablePayload.php');
+        self::assertStringContainsString('?NullableString $requiredString', $payloadSource);
+        self::assertStringContainsString('?NullableInteger $requiredInteger', $payloadSource);
+        $apiSource = (string) file_get_contents($output . '/Api/NullableApiClient.php');
+        self::assertStringContainsString('function getNullableState(?NullableString $state): ?NullableString', $apiSource);
+
+        $requestBody = null;
+        $stateResponses = 0;
+        $httpClient = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requestBody, &$stateResponses): MockResponse {
+            if ($method === 'POST') {
+                $requestBody = json_decode((string) $options['body'], true, flags: JSON_THROW_ON_ERROR);
+
+                return new MockResponse(
+                    '{"requiredString":null,"requiredInteger":1,"requiredInlineInteger":null,"optionalString":null,"defaultNull":null,"defaultedInlineString":null}',
+                    ['http_code' => 200],
+                );
+            }
+
+            ++$stateResponses;
+
+            return new MockResponse($stateResponses === 1 ? '"sent"' : 'null', ['http_code' => 200]);
+        });
+        $clientClass = $config->apiNamespace . '\\NullableApiClient';
+        $client = new $clientClass($httpClient, 'https://nullable.example.test');
+        $payloadClass = $config->modelNamespace . '\\NullablePayload';
+        $payload = $payloadClass::fromArray([
+            'requiredString' => null,
+            'requiredInteger' => 2,
+            'requiredInlineInteger' => null,
+            'optionalString' => 'sent',
+            'defaultNull' => null,
+            'defaultedInlineString' => null,
+        ]);
+        $response = $client->echoPayload($payload);
+
+        self::assertSame([
+            'requiredString' => null,
+            'requiredInteger' => 2,
+            'requiredInlineInteger' => null,
+            'optionalString' => 'sent',
+            'defaultNull' => null,
+            'defaultedInlineString' => null,
+        ], $requestBody);
+        self::assertNull($response->requiredString);
+        self::assertSame(1, $response->requiredInteger->value);
+        $enumClass = $config->modelNamespace . '\\NullableString';
+        self::assertSame('sent', $client->getNullableState($enumClass::fromArray('queued'))->value);
+        self::assertNull($client->getNullableState(null));
+    }
+
     public function testNamingConfigurationAndPhpDocSwitchAreApplied(): void
     {
         $config = $this->makeConfig();
@@ -187,7 +256,7 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         $config->interfaceSuffix = 'Contract';
         $config->generatePhpDoc = false;
         $config->sortPropertiesByRequired = false;
-        $config->dateClass = \DateTime::class;
+        $config->dateClass = DateTime::class;
         $output = $this->generateCode($config, self::FIXTURES_DIR, false);
         $this->assertAllGeneratedFilesLint($output);
 
@@ -198,9 +267,14 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         self::assertStringContainsString('\\DateTime $createdAt', $record);
         self::assertStringNotContainsString('Optional note', $record);
         $sortCheck = (string) file_get_contents($output . '/Model/EdgeSortCheck.php');
+        $toArrayStart = strpos($sortCheck, 'public function toArray(): array');
+        $toRequestArrayStart = strpos($sortCheck, 'public function toRequestArray(): array', $toArrayStart);
+        self::assertNotFalse($toArrayStart);
+        self::assertNotFalse($toRequestArrayStart);
+        $toArray = substr($sortCheck, $toArrayStart, $toRequestArrayStart - $toArrayStart);
         self::assertLessThan(
-            strpos($sortCheck, '$requiredSecond'),
-            strpos($sortCheck, '$optionalFirst'),
+            strpos($toArray, '$data[\'requiredSecond\']'),
+            strpos($toArray, '$data[\'optionalFirst\']'),
             'sortPropertiesByRequired=false should preserve schema property order.',
         );
     }
@@ -242,29 +316,170 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         self::assertSame(2, $parameters[0]->schema->minimum);
     }
 
-    public function testNormalizedSchemaNameCollisionsFailWithAnActionableMessage(): void
+    public function testNormalizedSchemaNameCollisionsGenerateDistinctClasses(): void
     {
         $config = $this->makeConfig('name-collisions.yaml');
+        $output = $this->generateCode($config, self::FIXTURES_DIR, false);
 
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('both normalize to PHP name "UserId"');
-        $this->generateCode($config, self::FIXTURES_DIR, false);
+        $files = glob($output . '/Model/UserId*.php') ?: [];
+        self::assertCount(2, $files);
+        $this->assertAllGeneratedFilesLint($output);
     }
 
-    public function testNormalizedPropertyNameCollisionsFailWithAnActionableMessage(): void
+    public function testNormalizedPropertyNameCollisionsRoundTripDistinctValues(): void
     {
         $config = $this->makeConfig('property-name-collisions.yaml');
+        $output = $this->generateCode($config, self::FIXTURES_DIR, false);
+        $this->assertAllGeneratedFilesLint($output);
+        $this->registerAutoloader($config->modelNamespace, 'Model');
 
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('both normalize to PHP name "$recordId" in schema "CollisionRecord"');
+        $modelClass = $config->modelNamespace . '\\CollisionRecord';
+        $model = $modelClass::fromArray([
+            'record-id' => 'dash',
+            'record_id' => 'underscore',
+            'class' => 'reserved',
+            'class_' => 'already-suffixed',
+        ]);
+        self::assertSame([
+            'record-id' => 'dash',
+            'record_id' => 'underscore',
+            'class' => 'reserved',
+            'class_' => 'already-suffixed',
+        ], $model->toArray());
+    }
+
+    public function testGeneratedNameCollisionsPreserveReactionValuesAndInlineReferences(): void
+    {
+        $config = $this->makeConfig('generated-name-collisions.yaml');
+        $output = $this->generateCode($config, self::FIXTURES_DIR, false);
+        $this->assertAllGeneratedFilesLint($output);
+        $this->registerAutoloader($config->modelNamespace, 'Model');
+        $this->registerAutoloader($config->apiNamespace, 'Api');
+
+        $reactionClass = $config->modelNamespace . '\\Reaction';
+        $reaction = $reactionClass::fromArray(['+1' => 'positive', '-1' => 'negative']);
+        self::assertSame(['+1' => 'positive', '-1' => 'negative'], $reaction->toArray());
+
+        $conditionFiles = glob($output . '/Model/RepositoryRulesetConditions*.php') ?: [];
+        self::assertCount(2, $conditionFiles);
+        self::assertFileExists($output . '/Model/RepositoryRulesetConditions.php');
+        self::assertFileExists($output . '/Model/RepositoryRulesetConditionsInline.php');
+        self::assertSame('positive', $reaction->plus1);
+        self::assertSame('negative', $reaction->minus1);
+        $rulesetClass = $config->modelNamespace . '\\RepositoryRuleset';
+        $ruleset = $rulesetClass::fromArray(['conditions' => ['ref_name' => 'main']]);
+        self::assertSame(['conditions' => ['ref_name' => 'main']], $ruleset->toArray());
+
+        $apiClass = $config->apiNamespace . '\\DefaultApiClient';
+        $api = new $apiClass(
+            new MockHttpClient(new MockResponse('{"separate":"from-api"}')),
+            'https://collision.example.test',
+        );
+        self::assertSame(['separate' => 'from-api'], $api->getConditions()->toArray());
+    }
+
+    public function testCollisionsAcrossInheritanceReservedTypesAndDiscriminatorItemsRoundTrip(): void
+    {
+        $config = $this->makeConfig('generated-name-collisions.yaml');
+        $config->validationStrategy = ValidationStrategy::NativeMethod;
+        $output = $this->generateCode($config, self::FIXTURES_DIR, false);
+        $this->assertAllGeneratedFilesLint($output);
+        $this->registerAutoloader($config->modelNamespace, 'Model');
+        $naming = new NamingStrategy($config);
+        $spec = (new OpenApiLoader())->loadFile(self::FIXTURES_DIR . '/generated-name-collisions.yaml');
+        (new SchemaResolver($naming))->resolve($spec->components);
+
+        $class = $config->modelNamespace . '\\ExtendedReaction';
+        $payload = ['+1' => 'inherited', '-1' => 'own'];
+        $instance = $class::fromArray($payload);
+        self::assertSame($payload, $instance->toArray());
+        self::assertSame([], $instance->validate());
+
+        $class = $config->modelNamespace . '\\InlineRoot';
+        self::assertSame(['child' => ['inline' => 'inline']], $class::fromArray(['child' => ['inline' => 'inline']])->toArray());
+        $class = $config->modelNamespace . '\\InlineRootChild';
+        self::assertSame(['named' => 'component'], $class::fromArray(['named' => 'component'])->toArray());
+
+        $class = $config->modelNamespace . '\\' . $naming->generatedSchemaName('string', SchemaKind::Object);
+        $payload = ['this' => 'reserved', 'this_' => 'escaped'];
+        self::assertSame($payload, $class::fromArray($payload)->toArray());
+
+        $payload = ['items' => [
+            ['kind' => 'first', 'firstValue' => 'one'],
+            ['kind' => 'second', 'secondValue' => 'two'],
+        ]];
+        foreach (['ItemHolder', 'NullableItemHolder'] as $name) {
+            $class = $config->modelNamespace . '\\' . $name;
+            $instance = $class::fromArray($payload);
+            self::assertSame($payload, $instance->toArray());
+            self::assertNotSame($instance->items[0]::class, $instance->items[1]::class);
+            $sparse = $class::fromArray(['items' => [4 => $payload['items'][0], 9 => $payload['items'][1]]]);
+            self::assertSame($payload, $sparse->toArray());
+            self::assertTrue(array_is_list($sparse->items));
+        }
+    }
+
+    public function testCollidingEnumNamesMapThroughParametersRequestsAndResponses(): void
+    {
+        $config = $this->makeConfig('generated-name-collisions.yaml');
         $this->generateCode($config, self::FIXTURES_DIR, false);
+        $this->registerAutoloader($config->modelNamespace, 'Model');
+        $this->registerAutoloader($config->apiNamespace, 'Api');
+        $naming = new NamingStrategy($config);
+        $spec = (new OpenApiLoader())->loadFile(self::FIXTURES_DIR . '/generated-name-collisions.yaml');
+        (new SchemaResolver($naming))->resolve($spec->components);
+        $queryClass = $config->modelNamespace . '\\' . $naming->generatedSchemaName('state-name', SchemaKind::Enum);
+        $bodyClass = $config->modelNamespace . '\\StateRequest';
+        $apiClass = $config->apiNamespace . '\\DefaultApiClient';
+        $api = new $apiClass(
+            new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+                self::assertSame('POST', $method);
+                self::assertSame('https://collision.example.test/state?state=ready', $url);
+                self::assertSame('{"state":"queued"}', $options['body']);
+
+                return new MockResponse('"sent"');
+            }),
+            'https://collision.example.test',
+        );
+        self::assertSame($queryClass::fromArray('sent'), $api->echoState(
+            $queryClass::fromArray('ready'),
+            $bodyClass::fromArray(['state' => 'queued']),
+        ));
+    }
+
+    public function testReadableCrossFileNamesAndExplicitOverridesRoundTrip(): void
+    {
+        $config = $this->makeConfig('readable-name-collisions/openapi.yaml');
+        $output = $this->generateCode($config, self::FIXTURES_DIR, false);
+        $this->assertAllGeneratedFilesLint($output);
+        $this->registerAutoloader($config->modelNamespace, 'Model');
+        foreach (['User', 'CustomersUser', 'AdministrationUser', 'DomainIdentity', 'IdentityProfile'] as $name) {
+            self::assertFileExists($output . '/Model/' . $name . '.php');
+        }
+        $class = $config->modelNamespace . '\\Directory';
+        $payload = ['customer' => ['kind' => 'customer', 'customerId' => 'one'], 'administrator' => ['kind' => 'administrator', 'administratorId' => 'two']];
+        $directory = $class::fromArray($payload);
+        self::assertSame($payload, $directory->toArray());
+        self::assertSame($config->modelNamespace . '\\CustomersUser', $directory->customer::class);
+        self::assertSame($config->modelNamespace . '\\AdministrationUser', $directory->administrator::class);
+        $class = $config->modelNamespace . '\\DomainIdentity';
+        $payload = ['record-id' => 'external', 'record_id' => 'database', 'details' => ['label' => 'profile']];
+        $identity = $class::fromArray($payload);
+        self::assertSame('external', $identity->externalRecordId);
+        self::assertSame('database', $identity->databaseRecordId);
+        self::assertSame('profile', $identity->profile->label);
+        self::assertSame($payload, $identity->toArray());
+        $class = $config->modelNamespace . '\\Principal';
+        $principal = $class::fromArray(['kind' => 'customer', 'customerId' => 'three']);
+        self::assertSame($config->modelNamespace . '\\CustomersUser', $principal::class);
+        self::assertSame(['kind' => 'customer', 'customerId' => 'three'], $principal->toArray());
     }
 
     public function testNormalizedOperationNameCollisionsFailWithAnActionableMessage(): void
     {
         $config = $this->makeConfig('operation-name-collisions.yaml');
 
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('both normalize to PHP method "getRecord"');
         $this->generateCode($config, self::FIXTURES_DIR, false);
     }
@@ -275,10 +490,8 @@ final class SpecEdgeCaseCoverageTest extends TestCase
     public static function unsupportedRequestContentTypes(): iterable
     {
         foreach ([
-            'text/plain' => '/upload',
-            'form-urlencoded' => '/upload/form',
-            'multipart' => '/upload/multipart',
-            'octet-stream' => '/upload/octet-stream',
+            'xml' => '/upload/form',
+            'nested form object' => '/upload/form-nested',
         ] as $contentType => $path) {
             foreach ([GenerationTarget::Server, GenerationTarget::Client] as $target) {
                 yield $contentType . ' ' . $target->value => [$path, $target];
@@ -287,15 +500,15 @@ final class SpecEdgeCaseCoverageTest extends TestCase
     }
 
     #[DataProvider('unsupportedRequestContentTypes')]
-    public function testNonJsonRequestBodiesAreRejectedInsteadOfMisgenerated(
+    public function testUnsupportedRequestBodiesAreRejectedInsteadOfMisgenerated(
         string $path,
         GenerationTarget $target,
     ): void {
         $config = $this->makeConfig('unsupported-request-content.yaml');
         $config->generationTarget = $target;
         $config->includePaths = [$path];
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('only application/json is supported');
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('has no generated body encoder');
         $this->generateCode($config, self::FIXTURES_DIR, false);
     }
 

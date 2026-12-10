@@ -15,7 +15,7 @@ class Operation
     /** @var Parameter[] */
     public array $parameters = [];
     public ?RequestBody $requestBody = null;
-    /** @var array<string, Response>  key = HTTP status code string, e.g. '200', 'default' */
+    /** @var array<int|string, Response> HTTP status codes or ranges and 'default' */
     public array $responses = [];
     /** @var array<array<string, string[]>>|null  null = inherit the global security requirements */
     public ?array $security = null;

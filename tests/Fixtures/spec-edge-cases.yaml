@@ -47,9 +47,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Record"
-            text/plain:
-              schema:
-                type: string
         "204":
           description: No content
     put:
@@ -256,4 +253,10 @@ components:
     Choice:
       oneOf:
         - $ref: "#/components/schemas/Record"
-        - $ref: "#/components/schemas/Combined"
+        - $ref: "#/components/schemas/ChoiceExtra"
+    ChoiceExtra:
+      type: object
+      required: [choiceName]
+      properties:
+        choiceName:
+          type: string

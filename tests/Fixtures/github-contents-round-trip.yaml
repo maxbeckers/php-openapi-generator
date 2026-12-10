@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info:
+  title: GitHub contents round trip
+  version: 1.0.0
+paths:
+  /repos/{owner}/{repo}/contents/{path}:
+    get:
+      operationId: getContents
+      tags: [GitHub]
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A GitHub content representation
+          headers:
+            X-Trace:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ContentDirectory'
+                  - $ref: '#/components/schemas/ContentFile'
+                discriminator:
+                  propertyName: type
+                  mapping:
+                    array: '#/components/schemas/ContentDirectory'
+                    file: '#/components/schemas/ContentFile'
+            application/vnd.github.object:
+              schema:
+                $ref: '#/components/schemas/ContentTree'
+  /repos/{owner}/{repo}/commits/{ref}:
+    get:
+      operationId: getCommit
+      tags: [GitHub]
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A commit or its diff or patch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Commit'
+            application/vnd.github.diff:
+              schema:
+                type: string
+            application/vnd.github.patch:
+              schema:
+                type: string
+  /user/starred:
+    get:
+      operationId: listStarredRepositories
+      tags: [GitHub]
+      responses:
+        '200':
+          description: Starred repositories, with optional star timestamps
+          headers:
+            Link:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Repository'
+            application/vnd.github.v3.star+json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StarredRepository'
+components:
+  schemas:
+    ContentDirectory:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required: [name]
+        properties:
+          name:
+            type: string
+          metadata:
+            type: object
+            properties:
+              empty:
+                type: object
+              list:
+                type: array
+                items:
+                  type: string
+    ContentFile:
+      type: object
+      additionalProperties: false
+      required: [type, name]
+      properties:
+        type:
+          type: string
+          enum: [file]
+        name:
+          type: string
+    ContentTree:
+      type: object
+      additionalProperties: false
+      required: [sha]
+      properties:
+        sha:
+          type: string
+    Commit:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+    Repository:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+    StarredRepository:
+      type: object
+      additionalProperties: false
+      required: [starred_at, repo]
+      properties:
+        starred_at:
+          type: string
+          format: date-time
+        repo:
+          $ref: '#/components/schemas/Repository'

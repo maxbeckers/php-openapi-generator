@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MaxBeckers\OpenApiGenerator\Generator;
 
+use MaxBeckers\OpenApiGenerator\Spec\SchemaReference;
 use MaxBeckers\OpenApiGenerator\Spec\Components;
 use MaxBeckers\OpenApiGenerator\Spec\Schema;
 
@@ -36,6 +37,9 @@ class SchemaResolver
      */
     private array $circularProperties = [];
 
+    /** @var array<string, string> Hoisted component key => preferred schema name */
+    private array $inlineNames = [];
+
     public function __construct(private readonly NamingStrategy $naming)
     {
     }
@@ -57,9 +61,12 @@ class SchemaResolver
         $this->state = [];
         $this->kinds = [];
         $this->circularProperties = [];
+        $this->inlineNames = [];
 
         // Hoist inline object properties in all component schemas
-        foreach (array_keys($this->schemas) as $name) {
+        $schemaNames = array_keys($this->schemas);
+        sort($schemaNames, SORT_STRING);
+        foreach ($schemaNames as $name) {
             $this->hoistInlineObjects($name, $this->schemas[$name]);
         }
 
@@ -72,25 +79,32 @@ class SchemaResolver
         }
 
         $generatedNames = [];
+        $overrides = [];
         foreach ($this->kinds as $schemaName => $kind) {
             if ($kind === SchemaKind::Alias) {
                 continue;
             }
-            $phpName = match ($kind) {
-                SchemaKind::Enum => $this->naming->enumName($schemaName),
-                SchemaKind::Interface => $this->naming->interfaceName($schemaName),
-                default => $this->naming->className($schemaName),
+            $sourceName = $this->inlineNames[$schemaName] ?? $schemaName;
+            $generatedNames[$schemaName] = match ($kind) {
+                SchemaKind::Enum => $this->naming->enumName($sourceName),
+                SchemaKind::Interface => $this->naming->interfaceName($sourceName),
+                default => $this->naming->className($sourceName),
             };
-            if (isset($generatedNames[$phpName])) {
-                throw new \InvalidArgumentException(sprintf(
-                    'Schema names "%s" and "%s" both normalize to PHP name "%s".',
-                    $generatedNames[$phpName],
-                    $schemaName,
-                    $phpName,
-                ));
+            if (array_key_exists('x-php-class-name', $this->schemas[$schemaName]->extensions)) {
+                $overrides[$schemaName] = $this->naming->validateOverride($this->schemas[$schemaName]->extensions['x-php-class-name'], true);
+                $generatedNames[$schemaName] = $overrides[$schemaName];
             }
-            $generatedNames[$phpName] = $schemaName;
         }
+        $alternatives = [];
+        foreach ($this->inlineNames as $schemaName => $sourceName) {
+            if (isset($generatedNames[$schemaName]) && !isset($overrides[$schemaName])) {
+                $alternatives[$schemaName] = [
+                    $this->naming->className($sourceName . 'Inline'),
+                    ...$this->naming->readableAlternatives($schemaName, $generatedNames[$schemaName], true),
+                ];
+            }
+        }
+        $this->naming->setResolvedSchemaNames($this->naming->makeUniqueNames($generatedNames, true, $alternatives, $overrides));
 
         return $this->kinds;
     }
@@ -167,7 +181,11 @@ class SchemaResolver
             return SchemaKind::Object;
         }
 
-        // oneOf / anyOf without discriminator where all members are $refs → object (union type)
+        if ($this->isScalarComposition($schema)) {
+            return SchemaKind::Alias;
+        }
+
+        // Undiscriminated oneOf / anyOf components are generated as object models.
         if (!empty($schema->oneOf) || !empty($schema->anyOf)) {
             $all = array_merge($schema->oneOf, $schema->anyOf);
             $this->visitCompositionMembers($name, $all);
@@ -209,6 +227,55 @@ class SchemaResolver
         return SchemaKind::Alias;
     }
 
+    /** @param array<string, true> $visited */
+    private function isScalarComposition(Schema $schema, array $visited = []): bool
+    {
+        $members = $schema->oneOf !== [] ? $schema->oneOf : $schema->anyOf;
+        if ($members === [] || $schema->allOf !== [] || $schema->properties !== []) {
+            return false;
+        }
+
+        foreach ($members as $member) {
+            if ($member->ref !== null) {
+                if (!SchemaReference::isComponentSchema($member->ref)) {
+                    return false;
+                }
+                $name = SchemaReference::componentName($member->ref);
+                if (isset($visited[$name]) || !isset($this->schemas[$name])) {
+                    return false;
+                }
+                $visited[$name] = true;
+                if (!$this->isScalarComposition($this->schemas[$name], $visited)
+                    && !$this->isScalarSchema($this->schemas[$name])
+                ) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (!$this->isScalarSchema($member)
+                && !$this->isScalarComposition($member, $visited)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function isScalarSchema(Schema $schema): bool
+    {
+        $types = $schema->types !== [] ? $schema->types : ($schema->type !== null ? [$schema->type] : []);
+
+        return count($types) === 1
+            && in_array($types[0], ['string', 'integer', 'number', 'boolean'], true)
+            && $schema->properties === []
+            && $schema->allOf === []
+            && $schema->oneOf === []
+            && $schema->anyOf === [];
+    }
+
     /**
      * Visit referenced schemas reachable from composition lists.
      *
@@ -224,7 +291,7 @@ class SchemaResolver
     private function visitSchemaRef(Schema $schema): void
     {
         if ($schema->ref !== null) {
-            $refName = $this->extractRefName($schema->ref);
+            $refName = SchemaReference::lastSegment($schema->ref);
             if ($refName !== '' && isset($this->schemas[$refName])) {
                 $this->visit($refName);
             }
@@ -238,7 +305,7 @@ class SchemaResolver
         }
 
         foreach ($schema->discriminator->mapping as $target) {
-            $name = $this->extractRefName($target);
+            $name = SchemaReference::lastSegment($target);
             if ($name !== '' && isset($this->schemas[$name])) {
                 $this->visit($name);
             }
@@ -256,9 +323,9 @@ class SchemaResolver
             $targetName = null;
 
             if ($propSchema->ref !== null) {
-                $targetName = $this->extractRefName($propSchema->ref);
+                $targetName = SchemaReference::lastSegment($propSchema->ref);
             } elseif ($propSchema->type === 'array' && $propSchema->items?->ref !== null) {
-                $targetName = $this->extractRefName($propSchema->items->ref);
+                $targetName = SchemaReference::lastSegment($propSchema->items->ref);
             }
 
             if ($targetName !== null && ($this->state[$targetName] ?? self::UNVISITED) === self::IN_PROGRESS) {
@@ -280,24 +347,28 @@ class SchemaResolver
      */
     private function hoistInlineObjects(string $schemaName, Schema $schema): void
     {
-        foreach ($schema->properties as $propName => $propSchema) {
+        $propertyNames = array_keys($schema->properties);
+        sort($propertyNames, SORT_STRING);
+        foreach ($propertyNames as $propName) {
+            $propSchema = $schema->properties[$propName];
             if ($propSchema->ref !== null) {
                 continue;
             }
 
             if ($propSchema->type === 'object' || !empty($propSchema->properties)) {
                 // Hoist to a named schema
-                $hoistedName = $this->naming->inlineSchemaName($schemaName, $propName);
+                $candidateName = $this->naming->inlineSchemaName($schemaName, (string) $propName);
+                $hoistedName = $this->allocateHoistedName($candidateName, $schemaName . '/' . $propName);
+                $this->inlineNames[$hoistedName] = $candidateName;
 
-                if (!isset($this->schemas[$hoistedName])) {
-                    $this->schemas[$hoistedName] = $propSchema;
-                    // Recurse to hoist nested inlines
-                    $this->hoistInlineObjects($hoistedName, $propSchema);
-                }
+                $this->schemas[$hoistedName] = $propSchema;
+                // Recurse to hoist nested inlines
+                $this->hoistInlineObjects($hoistedName, $propSchema);
 
                 // Replace the inline schema with a $ref
                 $refSchema = new Schema();
-                $refSchema->ref = '#/components/schemas/' . $hoistedName;
+                $refSchema->ref = SchemaReference::COMPONENT_SCHEMA_PREFIX . $hoistedName;
+                $refSchema->extensions = $propSchema->extensions;
                 $schema->properties[$propName] = $refSchema;
             } elseif ($propSchema->type === 'array'
                 && $propSchema->items !== null
@@ -305,26 +376,37 @@ class SchemaResolver
                 && ($propSchema->items->type === 'object' || !empty($propSchema->items->properties))
             ) {
                 // Inline object inside array items → hoist
-                $hoistedName = $this->naming->inlineSchemaName($schemaName, $propName);
+                $candidateName = $this->naming->inlineSchemaName($schemaName, (string) $propName);
+                $hoistedName = $this->allocateHoistedName($candidateName, $schemaName . '/' . $propName . '/items');
+                $this->inlineNames[$hoistedName] = $candidateName;
 
-                if (!isset($this->schemas[$hoistedName])) {
-                    $this->schemas[$hoistedName] = $propSchema->items;
-                    $this->hoistInlineObjects($hoistedName, $propSchema->items);
-                }
+                $this->schemas[$hoistedName] = $propSchema->items;
+                $this->hoistInlineObjects($hoistedName, $propSchema->items);
 
                 $refSchema = new Schema();
-                $refSchema->ref = '#/components/schemas/' . $hoistedName;
+                $refSchema->ref = SchemaReference::COMPONENT_SCHEMA_PREFIX . $hoistedName;
                 $propSchema->items = $refSchema;
             }
         }
+    }
+
+    private function allocateHoistedName(string $candidate, string $source): string
+    {
+        if (!isset($this->schemas[$candidate])) {
+            return $candidate;
+        }
+
+        return $this->naming->makeUniqueNames(
+            [$source => $candidate],
+            true,
+            [$source => [$candidate . 'Inline', ...$this->naming->readableAlternatives($source, $candidate, true)]],
+            [],
+            array_keys($this->schemas),
+        )[$source];
     }
 
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
-    private function extractRefName(string $ref): string
-    {
-        return (string) (array_reverse(explode('/', $ref))[0] ?? '');
-    }
 }

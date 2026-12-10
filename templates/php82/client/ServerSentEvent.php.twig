@@ -1,0 +1,44 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+final readonly class ServerSentEvent
+{
+    public function __construct(
+        public string $event,
+        public string $data,
+        public ?string $id = null,
+        public ?int $retry = null,
+    ) {}
+
+    public function decodeDataAs(string $modelClass): object
+    {
+        if (!is_callable([$modelClass, 'fromResponseArray'])) {
+            throw new \InvalidArgumentException(sprintf(
+                'SSE model class "%s" must provide fromResponseArray().',
+                $modelClass,
+            ));
+        }
+
+        $shape = json_decode($this->data, false, 512, JSON_THROW_ON_ERROR);
+        if (!$shape instanceof \stdClass) {
+            throw new \UnexpectedValueException('Server-sent event data must be a JSON object.');
+        }
+
+        $payload = json_decode($this->data, true, 512, JSON_THROW_ON_ERROR);
+        $model = $modelClass::fromResponseArray($payload, $shape);
+        if (!$model instanceof $modelClass) {
+            throw new \UnexpectedValueException(sprintf(
+                'SSE model class "%s" did not hydrate to an instance of that class.',
+                $modelClass,
+            ));
+        }
+
+        return $model;
+    }
+}

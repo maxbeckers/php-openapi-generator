@@ -36,4 +36,24 @@ enum OrderStatus: string
     {
         return $this->value;
     }
+
+    public function toRequestArray(): string
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseArray(): string
+    {
+        return $this->toArray();
+    }
+
+    public function toRequestJsonValue(): string
+    {
+        return $this->toArray();
+    }
+
+    public function toResponseJsonValue(): string
+    {
+        return $this->toArray();
+    }
 }

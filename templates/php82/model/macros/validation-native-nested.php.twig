@@ -1,0 +1,33 @@
+{% if prop.constraints.schema.ref is not null and not prop.type.isEnum %}
+{% if isNullableType %}
+{{ indent }}if ($this->{{ prop.identity.phpName }} !== null) {
+{{ indent }}    foreach ($this->{{ prop.identity.phpName }}->validate() as $nestedError) {
+{{ indent }}        $errors[] = '{{ prop.identity.phpName }}.' . $nestedError;
+{{ indent }}    }
+{{ indent }}}
+{% else %}
+{{ indent }}foreach ($this->{{ prop.identity.phpName }}->validate() as $nestedError) {
+{{ indent }}    $errors[] = '{{ prop.identity.phpName }}.' . $nestedError;
+{{ indent }}}
+{% endif %}
+{% elseif isArrayType and prop.constraints.schema.items is not null and prop.constraints.schema.items.ref is not null and not prop.type.isArrayItemEnum %}
+{% if isNullableType %}
+{{ indent }}if ($this->{{ prop.identity.phpName }} !== null) {
+{% set nestedIndent = indent ~ '    ' %}
+{% else %}
+{% set nestedIndent = indent %}
+{% endif %}
+{{ nestedIndent }}foreach ($this->{{ prop.identity.phpName }} as $index => $item) {
+{% if prop.type.isArrayItemNullable %}
+{{ nestedIndent }}    if ($item === null) {
+{{ nestedIndent }}        continue;
+{{ nestedIndent }}    }
+{% endif %}
+{{ nestedIndent }}    foreach ($item->validate() as $nestedError) {
+{{ nestedIndent }}        $errors[] = '{{ prop.identity.phpName }}.' . $index . '.' . $nestedError;
+{{ nestedIndent }}    }
+{{ nestedIndent }}}
+{% if isNullableType %}
+{{ indent }}}
+{% endif %}
+{% endif %}

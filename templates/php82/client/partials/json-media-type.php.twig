@@ -1,0 +1,13 @@
+{% if config.typedErrorResponses %}
+    private function isJsonContentType(string $contentType): bool
+    {
+        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+
+        return $mediaType === 'application/json'
+{% if config.jsonResponseMediaTypes is not empty %}
+            || in_array($mediaType, {{ config.jsonResponseMediaTypes|map(type => type|lower)|php_export|raw }}, true)
+{% endif %}
+            || (str_contains($mediaType, '/') && str_ends_with($mediaType, '+json'));
+    }
+
+{% endif %}

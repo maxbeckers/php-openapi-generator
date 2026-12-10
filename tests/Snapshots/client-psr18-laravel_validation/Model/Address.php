@@ -14,6 +14,9 @@ namespace Generated\Model;
 
 readonly class Address
 {
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
     public function __construct(
         public string $street,
         public string $city,
@@ -22,18 +25,38 @@ readonly class Address
          */
         public ?string $oldZip = null,
         public ?string $postalCode = null,
-    ) {}
+        public array $additionalProperties = [],
+    ) {
+        foreach (array_keys($this->additionalProperties) as $key) {
+            if (in_array($key, ['street', 'city', 'oldZip', 'postalCode'], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
 
     /**
      * @param array<array-key, mixed> $data
      */
     public static function fromArray(array $data): Address
     {
+        if (!array_key_exists('street', $data)) {
+            throw new \InvalidArgumentException('Missing required property street.');
+        }
+        if ($data['street'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for street.');
+        }
+        if (!array_key_exists('city', $data)) {
+            throw new \InvalidArgumentException('Missing required property city.');
+        }
+        if ($data['city'] === null) {
+            throw new \InvalidArgumentException('Null is not allowed for city.');
+        }
         $instance = new Address(
-            street: $data['street'] ?? '',
-            city: $data['city'] ?? '',
+            street: $data['street'],
+            city: $data['city'],
             oldZip: $data['oldZip'] ?? null,
             postalCode: $data['postalCode'] ?? null,
+            additionalProperties: array_diff_key($data, array_fill_keys(['street', 'city', 'oldZip', 'postalCode'], true)),
         );
 
         return $instance;
@@ -50,7 +73,7 @@ readonly class Address
     /**
      * @param array<array-key, mixed> $data
      */
-    public static function fromResponseArray(array $data): Address
+    public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Address
     {
         return Address::fromArray($data);
     }
@@ -60,7 +83,7 @@ readonly class Address
      */
     public function toArray(): array
     {
-        $data = [];
+        $data = $this->additionalProperties;
         $data['street'] = $this->street;
         $data['city'] = $this->city;
         if ($this->oldZip !== null) {
@@ -79,6 +102,18 @@ readonly class Address
     public function toRequestArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalArrayValue($this->street, $data['street'], true);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalArrayValue($this->city, $data['city'], true);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalArrayValue($this->oldZip, $data['oldZip'], true);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalArrayValue($this->postalCode, $data['postalCode'], true);
+        }
 
         return $data;
     }
@@ -89,14 +124,105 @@ readonly class Address
     public function toResponseArray(): array
     {
         $data = $this->toArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalArrayValue($this->street, $data['street'], false);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalArrayValue($this->city, $data['city'], false);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalArrayValue($this->oldZip, $data['oldZip'], false);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalArrayValue($this->postalCode, $data['postalCode'], false);
+        }
 
         return $data;
+    }
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+    public function toRequestJsonValue(): mixed
+    {
+        $data = $this->toRequestArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalJsonValue($this->street, $data['street'], true);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalJsonValue($this->city, $data['city'], true);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalJsonValue($this->oldZip, $data['oldZip'], true);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalJsonValue($this->postalCode, $data['postalCode'], true);
+        }
+
+        return (object) $data;
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+        $data = $this->toResponseArray();
+        if (array_key_exists('street', $data)) {
+            $data['street'] = self::directionalJsonValue($this->street, $data['street'], false);
+        }
+        if (array_key_exists('city', $data)) {
+            $data['city'] = self::directionalJsonValue($this->city, $data['city'], false);
+        }
+        if (array_key_exists('oldZip', $data)) {
+            $data['oldZip'] = self::directionalJsonValue($this->oldZip, $data['oldZip'], false);
+        }
+        if (array_key_exists('postalCode', $data)) {
+            $data['postalCode'] = self::directionalJsonValue($this->postalCode, $data['postalCode'], false);
+        }
+
+        return (object) $data;
+    }
+
+    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestJsonValue')) {
+                return $value->toRequestJsonValue();
+            }
+            if (!$request && method_exists($value, 'toResponseJsonValue')) {
+                return $value->toResponseJsonValue();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
     }
 
     /**
      * Returns Laravel validation rules for this model.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function rules(): array
     {
@@ -113,7 +239,7 @@ readonly class Address
     /**
      * Returns Laravel validation rules for incoming request payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function requestRules(): array
     {
@@ -130,7 +256,7 @@ readonly class Address
     /**
      * Returns Laravel validation rules for outgoing response payloads.
      *
-     * @return array<string, string|array<string>>
+     * @return array<string, string|array<string|\Closure>>
      */
     public static function responseRules(): array
     {

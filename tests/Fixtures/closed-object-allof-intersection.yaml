@@ -1,0 +1,34 @@
+openapi: 3.1.0
+info:
+  title: Closed object allOf intersection
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    MessageFields:
+      type: object
+      properties:
+        id:
+          type: string
+        role:
+          type: string
+        content:
+          type: string
+      required: [role, content]
+      additionalProperties: false
+      not:
+        required: [id]
+        properties:
+          id:
+            enum: [root]
+    AssistantMessage:
+      allOf:
+        - $ref: '#/components/schemas/MessageFields'
+        - type: object
+          properties:
+            role:
+              type: string
+              enum: [assistant]
+            content:
+              type: string
+              enum: [response]

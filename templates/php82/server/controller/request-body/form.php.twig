@@ -1,0 +1,5 @@
+{% if op.request.requestBodyIsModel() %}
+        $body = $this->parseUrlEncodedRequestBody($request, {{ op.request.formFields|php_export|raw }}, static fn(array $data): {{ bodyClass }} => {{ bodyClass }}::fromRequestArray($data){% if not op.request.required %}, false{% endif %});
+{% else %}
+        $body = $this->parseUrlEncodedRequestBody($request, {{ op.request.formFields|php_export|raw }}, static fn(array $data): array => $data{% if not op.request.required %}, false{% endif %});
+{% endif %}

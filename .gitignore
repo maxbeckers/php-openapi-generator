@@ -1,6 +1,8 @@
 /vendor
 /tests/Framework/*/vendor/
 .phpunit.result.cache
+/.php-cs-fixer.cache
+/.idea
 
 /var
 

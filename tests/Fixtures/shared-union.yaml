@@ -1,0 +1,100 @@
+openapi: 3.1.0
+info:
+  title: Shared union branches
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Common:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [common]
+        name:
+          type: string
+          default: default-name
+      required: [kind]
+    Alpha:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [alpha]
+      required: [kind]
+    Beta:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [beta]
+      required: [kind]
+    AnyExtra:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [common]
+        extra:
+          type: string
+      required: [kind, extra]
+    LeftChoice:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/Common'
+        - $ref: '#/components/schemas/Alpha'
+    RightChoice:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/Common'
+        - $ref: '#/components/schemas/Beta'
+    AnyChoice:
+      type: object
+      anyOf:
+        - $ref: '#/components/schemas/Common'
+        - $ref: '#/components/schemas/AnyExtra'
+    AmbiguousChoice:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/Common'
+        - $ref: '#/components/schemas/AnyExtra'
+    InlineChoice:
+      type: object
+      oneOf:
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum: [inline]
+            value:
+              type: string
+          required: [kind, value]
+          additionalProperties: false
+        - $ref: '#/components/schemas/Alpha'
+    InlineAnyChoice:
+      type: object
+      anyOf:
+        - $ref: '#/components/schemas/Common'
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum: [common]
+          required: [kind]
+    WrappedAnyChoice:
+      type: object
+      allOf:
+        - anyOf:
+            - $ref: '#/components/schemas/Common'
+            - $ref: '#/components/schemas/Beta'
+    ExtendedAnyChoice:
+      type: object
+      allOf:
+        - anyOf:
+            - $ref: '#/components/schemas/Common'
+            - $ref: '#/components/schemas/Beta'
+        - type: object
+          properties:
+            stream_id:
+              type: string
+          required: [stream_id]

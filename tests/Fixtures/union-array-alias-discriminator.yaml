@@ -1,0 +1,109 @@
+openapi: 3.1.0
+info:
+  title: Union compatibility
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    EvalItemContent:
+      oneOf:
+        - $ref: '#/components/schemas/EvalItemContentItem'
+        - $ref: '#/components/schemas/EvalItemContentArray'
+    EvalItemContentArray:
+      type: array
+      items:
+        $ref: '#/components/schemas/EvalItemContentItem'
+    EvalItemContentItem:
+      oneOf:
+        - type: string
+        - $ref: '#/components/schemas/InputText'
+    InputText:
+      type: object
+      properties:
+        text:
+          type: string
+        requestOnly:
+          type: string
+          writeOnly: true
+        responseOnly:
+          type: string
+          readOnly: true
+        state:
+          type: string
+          default: ready
+      required:
+        - text
+
+    InputItem:
+      type: object
+      properties:
+        type:
+          type: string
+      required:
+        - type
+      discriminator:
+        propertyName: type
+        mapping:
+          message: '#/components/schemas/Message'
+      oneOf:
+        - $ref: '#/components/schemas/Message'
+    Message:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+            - message
+      required:
+        - type
+      discriminator:
+        propertyName: role
+        mapping:
+          assistant: '#/components/schemas/MessageAssistant'
+          user: '#/components/schemas/MessageUser'
+      anyOf:
+        - $ref: '#/components/schemas/MessageAssistant'
+        - $ref: '#/components/schemas/MessageUser'
+    MessageFields:
+      type: object
+      properties:
+        id:
+          type: string
+        role:
+          type: string
+        content:
+          type: array
+          items:
+            type: string
+        state:
+          type: string
+          default: ready
+      required:
+        - role
+        - content
+    MessageAssistant:
+      allOf:
+        - $ref: '#/components/schemas/MessageFields'
+        - type: object
+          properties:
+            role:
+              type: string
+              enum:
+                - assistant
+            assistantField:
+              type: string
+          required:
+            - assistantField
+    MessageUser:
+      allOf:
+        - $ref: '#/components/schemas/MessageFields'
+        - type: object
+          properties:
+            role:
+              type: string
+              enum:
+                - user
+            userField:
+              type: string
+          required:
+            - userField

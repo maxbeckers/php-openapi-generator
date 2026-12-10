@@ -1,0 +1,66 @@
+{% if hasFrameworkActions and hasRequestBodies %}
+    /**
+     * Decodes the JSON request body and hydrates it with the given factory.
+     *
+     * @template T of object
+     *
+     * @param \Closure(array<array-key, mixed>): T $factory
+     *
+     * @throws \Symfony\Component\HttpKernel\Exception\BadRequestHttpException when the body is missing, malformed or cannot be hydrated
+     *
+     * @return ($required is true ? T : T|null)
+     */
+    protected function parseJsonRequestBody({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, \Closure $factory, bool $required = true): ?object
+    {
+        $content = $request->getContent();
+        if (trim($content) === '') {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        try {
+            $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is not valid JSON.', $exception);
+        }
+
+        if (!is_array($data)) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object or array.');
+        }
+
+        try {
+            return $factory($data);
+        } catch (\InvalidArgumentException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body: ' . $exception->getMessage(), $exception);
+        } catch (\TypeError|\ValueError $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body.', $exception);
+        }
+    }
+
+{% endif %}
+{% if hasFrameworkActions and hasRawRequestBodies %}
+    /**
+     * Decodes a JSON request body whose schema is not hydrated into a DTO.
+     */
+    protected function parseJsonRequestBodyValue({{ config.frameworkTarget.value == 'symfony' ? 'Request' : '\\Illuminate\\Http\\Request' }} $request, bool $required = true): mixed
+    {
+        $content = $request->getContent();
+        if (trim($content) === '') {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        try {
+            return json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is not valid JSON.', $exception);
+        }
+    }
+
+{% endif %}

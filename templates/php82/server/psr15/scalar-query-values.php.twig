@@ -1,0 +1,26 @@
+    /**
+     * @return list<string>
+     */
+    private function queryValues(ServerRequestInterface $request, string $name): array
+    {
+        if ($request->getUri()->getQuery() === '') {
+            $raw = $request->getQueryParams()[$name] ?? null;
+            $values = is_array($raw) ? $raw : [$raw];
+
+            return array_values(array_map('strval', array_filter($values, 'is_scalar')));
+        }
+        $values = [];
+        foreach (explode('&', $request->getUri()->getQuery()) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $key = urldecode($key);
+            if ($key === $name || $key === $name . '[]') {
+                $values[] = urldecode($value);
+            }
+        }
+
+        return $values;
+    }
+

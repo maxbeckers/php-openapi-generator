@@ -1,10 +1,6 @@
 # Client Quickstart
 
-This is the fastest path from OpenAPI file to a typed PHP API client.
-
-## Goal
-
-Generate DTOs and API client classes, then call your API through generated methods instead of hand-written request code.
+Generate typed clients and DTOs from an OpenAPI specification.
 
 ## 1) Minimal config
 
@@ -44,11 +40,5 @@ vendor/bin/openapi-gen
 - Inject generated `*ApiClient` in your services.
 - Call typed client methods per operation.
 - Work with generated model DTOs for request/response payloads.
-
-## Adapter notes
-
-- `HttpClientAdapter::SymfonyHttpClient`: good default for Symfony projects
-- `HttpClientAdapter::Guzzle`: fits existing Guzzle middleware stacks
-- `HttpClientAdapter::Psr18`: portable, framework-neutral option
 
 See also: [Client Generation](./client-generation.md) and [HTTP Client Adapters](./http-client-adapters.md).

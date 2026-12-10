@@ -1,0 +1,20 @@
+openapi: 3.1.0
+info:
+  title: Raw response with headers
+  version: 1.0.0
+paths:
+  /realtime/calls:
+    post:
+      operationId: createCall
+      tags: [Raw]
+      responses:
+        '201':
+          description: SDP answer
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/sdp:
+              schema:
+                type: string

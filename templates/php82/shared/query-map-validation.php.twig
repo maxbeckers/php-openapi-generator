@@ -1,0 +1,24 @@
+    /**
+     * @param {{ '%-155s'|format('array<array-key, mixed>') }} $values
+     * @param array{minProperties: int|null, maxProperties: int|null, minKeyLength: int|null, maxKeyLength: int|null, minValueLength: int|null, maxValueLength: int|null} $bounds
+     */
+    private function validateQueryMap(array $values, string $name, array $bounds): void
+    {
+        $count = count($values);
+        if (($bounds['minProperties'] !== null && $count < $bounds['minProperties'])
+            || ($bounds['maxProperties'] !== null && $count > $bounds['maxProperties'])
+        ) {
+            throw new {{ queryMapException }}(sprintf('Invalid number of entries for query parameter "%s".', $name));
+        }
+        foreach ($values as $key => $value) {
+            $keyLength = mb_strlen((string) $key, 'UTF-8');
+            if (!is_string($value) || preg_match('//u', (string) $key) !== 1 || preg_match('//u', $value) !== 1
+                || ($bounds['minKeyLength'] !== null && $keyLength < $bounds['minKeyLength'])
+                || ($bounds['maxKeyLength'] !== null && $keyLength > $bounds['maxKeyLength'])
+                || ($bounds['minValueLength'] !== null && mb_strlen($value, 'UTF-8') < $bounds['minValueLength'])
+                || ($bounds['maxValueLength'] !== null && mb_strlen($value, 'UTF-8') > $bounds['maxValueLength'])
+            ) {
+                throw new {{ queryMapException }}(sprintf('Invalid entry for query parameter "%s".', $name));
+            }
+        }
+    }

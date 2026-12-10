@@ -1,0 +1,40 @@
+openapi: 3.1.0
+info:
+  title: Mapped discriminator with inherited branches
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Event:
+      oneOf:
+        - $ref: '#/components/schemas/Created'
+        - $ref: '#/components/schemas/Deleted'
+      discriminator:
+        propertyName: kind
+        mapping:
+          created: '#/components/schemas/Created'
+          deleted: '#/components/schemas/Deleted'
+    Base:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+    Created:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          required: [kind]
+          properties:
+            kind:
+              type: string
+              const: created
+    Deleted:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          required: [kind]
+          properties:
+            kind:
+              type: string
+              const: deleted

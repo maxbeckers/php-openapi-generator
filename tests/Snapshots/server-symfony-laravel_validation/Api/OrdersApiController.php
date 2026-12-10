@@ -21,6 +21,28 @@ use Symfony\Component\Routing\Attribute\Route;
 abstract class OrdersApiController implements OrdersApiInterface
 {
     /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
+    }
+
+    /**
      * Decodes the JSON request body and hydrates it with the given factory.
      *
      * @template T of object
@@ -64,12 +86,16 @@ abstract class OrdersApiController implements OrdersApiInterface
     #[Route('/orders', methods: ['POST'])]
     public function createOrderAction(Request $request): JsonResponse
     {
+        if (str_starts_with(ltrim($request->getContent()), '[')) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
+        }
         $body = $this->parseJsonRequestBody($request, static fn(array $data): CreateOrderRequest => CreateOrderRequest::fromRequestArray($data));
         $result = $this->createOrder(
             body: $body,
         );
+        $jsonContentTypes = [201 => 'application/json'];
 
-        return new JsonResponse($result->toResponseArray(), 201);
+        return new JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));
     }
 
     /**

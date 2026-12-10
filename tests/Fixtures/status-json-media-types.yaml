@@ -1,0 +1,54 @@
+openapi: 3.1.0
+info:
+  title: Status-specific JSON media types
+  version: 1.0.0
+paths:
+  /records:
+    get:
+      operationId: getRecord
+      tags: [Records]
+      responses:
+        '200':
+          description: Existing record
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Existing'}
+        '201':
+          description: Created record
+          content:
+            application/vnd.example.created+json:
+              schema: {$ref: '#/components/schemas/Created'}
+        '202':
+          description: Pending record
+          content:
+            text/vnd.example.pending+json:
+              schema: {$ref: '#/components/schemas/Pending'}
+        '203':
+          description: Queued record
+          content:
+            application/vnd.example.queued:
+              schema: {$ref: '#/components/schemas/Queued'}
+        '204':
+          description: No record
+components:
+  schemas:
+    Existing:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    Created:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    Pending:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    Queued:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}

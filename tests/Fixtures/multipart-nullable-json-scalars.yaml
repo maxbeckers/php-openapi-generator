@@ -1,0 +1,93 @@
+openapi: 3.1.0
+info:
+  title: Nullable JSON multipart scalars
+  version: 1.0.0
+paths:
+  /values:
+    post:
+      operationId: sendValues
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Values'
+            encoding:
+              text: {contentType: application/json}
+              count: {contentType: application/json}
+              amount: {contentType: application/json}
+              enabled: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+  /both:
+    post:
+      operationId: sendEither
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Values'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Values'
+            encoding:
+              text: {contentType: application/json}
+              count: {contentType: application/json}
+              amount: {contentType: application/json}
+              enabled: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+  /required:
+    post:
+      operationId: sendRequired
+      tags: [Values]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RequiredValues'
+            encoding:
+              text: {contentType: application/json}
+              count: {contentType: application/json}
+              amount: {contentType: application/json}
+              enabled: {contentType: application/json}
+      responses:
+        '204':
+          description: Request received
+components:
+  schemas:
+    Values:
+      type: object
+      additionalProperties: false
+      required: [marker]
+      properties:
+        marker:
+          type: string
+        text:
+          type: [string, "null"]
+          default: fallback
+        count:
+          type: [integer, "null"]
+        amount:
+          type: [number, "null"]
+        enabled:
+          type: [boolean, "null"]
+    RequiredValues:
+      type: object
+      additionalProperties: false
+      required: [text, count, amount, enabled]
+      properties:
+        text:
+          type: [string, "null"]
+        count:
+          type: [integer, "null"]
+        amount:
+          type: [number, "null"]
+        enabled:
+          type: [boolean, "null"]

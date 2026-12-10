@@ -1,0 +1,41 @@
+openapi: 3.1.0
+info:
+  title: Multipart single-or-array file upload
+  version: 1.0.0
+paths:
+  /skills:
+    post:
+      operationId: createSkill
+      tags: [Skills]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateSkillBody'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSkillBody'
+      responses:
+        '204':
+          description: Uploaded
+components:
+  schemas:
+    CreateSkillBody:
+      type: object
+      required: [files]
+      properties:
+        files:
+          description: Files to upload as a directory or a single archive.
+          oneOf:
+            - type: array
+              maxItems: 500
+              description: Directory upload.
+              items:
+                type: string
+                format: binary
+            - type: string
+              format: binary
+              description: Archive upload.
+        label:
+          type: string

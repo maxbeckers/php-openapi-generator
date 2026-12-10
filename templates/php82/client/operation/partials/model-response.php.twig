@@ -1,0 +1,17 @@
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
+            throw new \UnexpectedValueException('Expected a JSON object response for {{ op.identity.operationId }}.');
+        }
+{% if op.response.returnTypes|length > 1 %}
+        $result = match ($statusCode) {
+{% for code, type in op.response.typedSuccessCodes() %}
+            {{ code }} => {{ type }}::fromResponseArray($data, $jsonShape),
+{% endfor %}
+            default => throw new \UnexpectedValueException(sprintf(
+                'Unexpected HTTP status %d for operation "%s".',
+                $statusCode,
+                '{{ op.identity.operationId }}',
+            )),
+        };
+{% else %}
+        $result = {{ op.response.shortReturnItemType() }}::fromResponseArray($data, $jsonShape);
+{% endif %}

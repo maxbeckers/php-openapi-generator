@@ -1,0 +1,42 @@
+openapi: 3.0.3
+info:
+  title: Array request body
+  version: 1.0.0
+paths:
+  /records:
+    post:
+      operationId: createRecord
+      tags: [Records]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+      responses:
+        '204':
+          description: Created
+  /no-schema:
+    post:
+      operationId: createWithoutSchema
+      tags: [Records]
+      requestBody:
+        content:
+          application/json: {}
+      responses:
+        '204':
+          description: Created
+  /unconstrained:
+    post:
+      operationId: createUnconstrained
+      tags: [Records]
+      parameters:
+        - in: query
+          name: filter
+          schema: {}
+      requestBody:
+        content:
+          application/json:
+            schema: {}
+      responses:
+        '204':
+          description: Created

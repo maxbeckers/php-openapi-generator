@@ -1,0 +1,115 @@
+    /**
+     * @param array<string, mixed>                $schema
+     * @param array<string, array<string, mixed>> $references
+     *
+     * @return list<string>
+     */
+    private static function validateSchemaValue(
+        mixed $value,
+        array $schema,
+        array $references,
+        string $direction,
+        string $path,
+        int $depth = 0,
+        mixed $jsonShape = null,
+    ): array {
+        if ($depth > 128) {
+            return [$path . ' exceeds the schema evaluation depth limit.'];
+        }
+{% if hasRawArrayUnionBranch %}
+        $originalValue = $value;
+        $isObjectValue = is_object($value) || is_object($jsonShape);
+{% endif %}
+        $jsonShapeValues = self::serializeValidationValue($jsonShape);
+        $value = self::serializeValidationValue($value);
+
+        $errors = [];
+        if (isset($schema['$ref']) && isset($references[$schema['$ref']])) {
+            $errors = [...$errors, ...self::validateSchemaValue({{ hasRawArrayUnionBranch ? '$originalValue' : '$value' }}, $references[$schema['$ref']], $references, $direction, $path, $depth + 1, $jsonShape)];
+        }
+        if (isset($schema['type'])) {
+            $types = is_array($schema['type']) ? $schema['type'] : [$schema['type']];
+            $matchesType = false;
+            foreach ($types as $type) {
+                $matchesType = $matchesType || match ($type) {
+                    'null' => $value === null,
+                    'boolean' => is_bool($value),
+                    'integer' => is_int($value) || (is_float($value) && floor($value) === $value),
+                    'number' => is_int($value) || is_float($value),
+                    'string' => is_string($value),
+                    'array' => {% if hasRawArrayUnionBranch %}!$isObjectValue && {% endif %}is_array($value) && array_is_list($value),
+                    'object' => is_array($value) && ({% if hasRawArrayUnionBranch %}$isObjectValue || !array_is_list($value){% else %}!array_is_list($value) || $value === []{% endif %}),
+                    default => false,
+                };
+            }
+            if (!$matchesType) {
+                return [...$errors, $path . ' does not match its declared schema type.'];
+            }
+        }
+        if (array_key_exists('const', $schema) && !self::validationValuesEqual($value, $schema['const'])) {
+            $errors[] = $path . ' does not match its const value.';
+        }
+        if (isset($schema['enum']) && !self::validationContainsValue($schema['enum'], $value)) {
+            $errors[] = $path . ' is not one of its allowed values.';
+        }
+
+        if (is_string($value)) {
+            $length = mb_strlen($value);
+            if (isset($schema['minLength']) && $length < $schema['minLength']) {
+                $errors[] = $path . ' is shorter than its minimum length.';
+            }
+            if (isset($schema['maxLength']) && $length > $schema['maxLength']) {
+                $errors[] = $path . ' exceeds its maximum length.';
+            }
+            foreach ($schema['patterns'] ?? (isset($schema['pattern']) ? [$schema['pattern']] : []) as $pattern) {
+                if (preg_match('~' . str_replace('~', '\\~', $pattern) . '~u', $value) !== 1) {
+                    $errors[] = $path . ' does not match its pattern.';
+                }
+            }
+            if (isset($schema['format']) && !self::validationMatchesFormat($value, $schema['format'])) {
+                $errors[] = $path . ' does not match its declared format.';
+            }
+        }
+        if (is_int($value) || is_float($value)) {
+            if (isset($schema['minimum']) && (($schema['exclusiveMinimum'] ?? false) ? $value <= $schema['minimum'] : $value < $schema['minimum'])) {
+                $errors[] = $path . ' is below its minimum.';
+            }
+            if (isset($schema['maximum']) && (($schema['exclusiveMaximum'] ?? false) ? $value >= $schema['maximum'] : $value > $schema['maximum'])) {
+                $errors[] = $path . ' exceeds its maximum.';
+            }
+            if (isset($schema['multipleOf']) && abs(($value / $schema['multipleOf']) - round($value / $schema['multipleOf'])) > 1e-10) {
+                $errors[] = $path . ' is not a multiple of its declared value.';
+            }
+        }
+{% include 'model/partials/validate-schema-array.php.twig' %}
+{% include 'model/partials/validate-schema-object.php.twig' %}
+        foreach ($schema['allOf'] ?? [] as $member) {
+            $errors = [...$errors, ...self::validateSchemaValue({{ hasRawArrayUnionBranch ? '$originalValue' : '$value' }}, $member, $references, $direction, $path, $depth + 1, $jsonShape)];
+        }
+        foreach (['oneOf' => 1, 'anyOf' => 0] as $keyword => $requiredMatches) {
+            if (!isset($schema[$keyword])) {
+                continue;
+            }
+            $matches = 0;
+            foreach ($schema[$keyword] as $member) {
+                if (self::validateSchemaValue({{ hasRawArrayUnionBranch ? '$originalValue' : '$value' }}, $member, $references, $direction, $path, $depth + 1, $jsonShape) === []) {
+                    ++$matches;
+                }
+            }
+            if (($keyword === 'oneOf' && $matches !== 1) || ($keyword === 'anyOf' && $matches === 0)) {
+                $errors[] = $path . ' must match ' . ($keyword === 'oneOf' ? 'exactly one' : 'at least one') . ' schema in ' . $keyword . '.';
+            }
+        }
+        if (isset($schema['not']) && self::validateSchemaValue({{ hasRawArrayUnionBranch ? '$originalValue' : '$value' }}, $schema['not'], $references, $direction, $path, $depth + 1, $jsonShape) === []) {
+            $errors[] = $path . ' matches a schema it must not match.';
+        }
+        if (isset($schema['if'])) {
+            $conditionMatches = self::validateSchemaValue({{ hasRawArrayUnionBranch ? '$originalValue' : '$value' }}, $schema['if'], $references, $direction, $path, $depth + 1, $jsonShape) === [];
+            $conditional = $conditionMatches ? ($schema['then'] ?? null) : ($schema['else'] ?? null);
+            if (is_array($conditional)) {
+                $errors = [...$errors, ...self::validateSchemaValue({{ hasRawArrayUnionBranch ? '$originalValue' : '$value' }}, $conditional, $references, $direction, $path, $depth + 1, $jsonShape)];
+            }
+        }
+
+        return $errors;
+    }

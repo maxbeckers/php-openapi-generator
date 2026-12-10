@@ -1,0 +1,13 @@
+{% import 'shared/generation-meta-macros.php.twig' as generation %}
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+{{ generation.renderFileHeader(generationMeta, '') }}
+
+final class OperationSecurityMetadata
+{
+    public const OPERATIONS = {{ operations|php_export_array }};
+}

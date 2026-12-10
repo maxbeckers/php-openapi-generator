@@ -1,0 +1,39 @@
+    private function decodeErrorPayload(string $contentType, string $body): mixed
+    {
+        if ($body === '') {
+            return null;
+        }
+        if ($contentType !== '' && !$this->isJsonContentType($contentType)) {
+            return $body;
+        }
+
+        try {
+            return json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /** @param array<array-key, array<array-key, string>> $headers */
+    private function createApiException(int $statusCode, string $operationId, string $responseBody, mixed $payload, array $headers): ApiException
+    {
+        $message = sprintf('API operation "%s" failed with HTTP status %d.', $operationId, $statusCode);
+{% set groupErrorClasses = {} %}
+{% for op in group.operations %}
+{% for code, exceptionClass in op.response.errorExceptionClasses() %}
+{% set groupErrorClasses = groupErrorClasses|merge({('s' ~ code): {code: code, name: exceptionClass}}) %}
+{% endfor %}
+{% endfor %}
+{% if groupErrorClasses is empty %}
+
+        return new ApiException($message, $statusCode, $operationId, $responseBody, $payload, headers: $headers);
+{% else %}
+
+        return match ($statusCode) {
+{% for entry in groupErrorClasses|sort((a, b) => a.code <=> b.code) %}
+            {{ entry.code }} => new {{ entry.name }}($message, $statusCode, $operationId, $responseBody, $payload, headers: $headers),
+{% endfor %}
+            default => new ApiException($message, $statusCode, $operationId, $responseBody, $payload, headers: $headers),
+        };
+{% endif %}
+    }

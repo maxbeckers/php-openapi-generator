@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Property presence coverage
+  version: "1.0.0"
+paths:
+  /payload:
+    patch:
+      operationId: patchPayload
+      tags: [presence]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchPayload"
+      responses:
+        "204":
+          description: Payload accepted
+components:
+  schemas:
+    PatchPayload:
+      type: object
+      required: [requiredValue, requiredNullable]
+      properties:
+        requiredValue:
+          type: string
+          default: required-fallback
+        requiredNullable:
+          type: [string, "null"]
+        optionalValue:
+          type: string
+          minLength: 2
+        optionalNullable:
+          type: [string, "null"]
+        optionalDefault:
+          type: string
+          default: server
+        optionalNullDefault:
+          type: [string, "null"]
+          default: null
+        optionalNullableWithDefault:
+          type: [string, "null"]
+          default: fallback
+        optionalBoolean:
+          type: boolean
+          default: false
+        optionalDate:
+          type: string
+          format: date
+          default: "2026-01-02"
+        optionalState:
+          $ref: "#/components/schemas/DefaultState"
+        optionalStateOverride:
+          $ref: "#/components/schemas/DefaultState"
+          default: sent
+        optionalDefaultArray:
+          type: array
+          items:
+            type: string
+          default: [one, two]
+        optionalChild:
+          $ref: "#/components/schemas/Child"
+          default:
+            label: example
+        optionalArray:
+          type: array
+          items:
+            type: string
+    DefaultState:
+      type: string
+      enum: [queued, sent]
+      default: queued
+    Child:
+      type: object
+      required: [label]
+      properties:
+        label:
+          type: string
+        childDefault:
+          type: string
+          default: inner
+    OptionalOnly:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          default: false
+        note:
+          type: string

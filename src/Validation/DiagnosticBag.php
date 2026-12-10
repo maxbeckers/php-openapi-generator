@@ -29,11 +29,22 @@ final class DiagnosticBag
     public function hasErrors(): bool
     {
         foreach ($this->diagnostics as $diagnostic) {
-            if ($diagnostic->severity === 'error') {
+            if ($diagnostic->severity === Diagnostic::ERROR) {
                 return true;
             }
+
         }
 
         return false;
+    }
+
+    /** @param callable(Diagnostic): Diagnostic $mapper */
+    public function map(callable $mapper): void
+    {
+        $diagnostics = $this->diagnostics;
+        $this->diagnostics = [];
+        foreach ($diagnostics as $diagnostic) {
+            $this->add($mapper($diagnostic));
+        }
     }
 }

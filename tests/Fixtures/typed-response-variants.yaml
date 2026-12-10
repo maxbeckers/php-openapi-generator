@@ -1,0 +1,56 @@
+openapi: 3.0.3
+info:
+  title: Typed response variants
+  version: 1.0.0
+components:
+  schemas:
+    Widget:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    ApiError:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+paths:
+  /widgets/{id}:
+    get:
+      operationId: fetchWidget
+      tags:
+        - Widgets
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Existing widget
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+        '201':
+          description: Newly created representation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+        '204':
+          description: No content
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'

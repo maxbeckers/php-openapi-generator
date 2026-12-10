@@ -1,0 +1,39 @@
+        foreach ($files as $name => $options) {
+            if (!is_string($name) || !isset($metadata[$name]) || !$metadata[$name]['binary']
+                || !array_key_exists($name, $fields) || $fields[$name] === null
+            ) {
+                throw new \InvalidArgumentException(sprintf('Multipart file metadata refers to an absent or unknown file field "%s".', $name));
+            }
+            if (($metadata[$name]['binaryObjectChoice'] ?? false) && !is_string($fields[$name])) {
+                throw new \InvalidArgumentException(sprintf('Multipart file metadata refers to the object alternative for "%s".', $name));
+            }
+            $isArray = ($metadata[$name]['array'] ?? false)
+                || (($metadata[$name]['binaryChoice'] ?? false) && is_array($fields[$name]));
+            if (($metadata[$name]['repeatedBinaryChoice'] ?? false) && $fields[$name] === []) {
+                throw new \InvalidArgumentException(sprintf('Multipart file field "%s" must be a non-empty list.', $name));
+            }
+            if ($isArray && (!is_array($fields[$name]) || !array_is_list($fields[$name])
+                || !is_array($options) || !array_is_list($options) || count($options) !== count($fields[$name]))) {
+                throw new \InvalidArgumentException(sprintf('Multipart file metadata for "%s" must match the file list.', $name));
+            }
+            foreach ($isArray ? $options : [$options] as $fileOptions) {
+                if (!is_array($fileOptions) || array_diff(array_keys($fileOptions), ['filename', 'contentType']) !== []) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart file metadata for "%s".', $name));
+                }
+                if (array_key_exists('filename', $fileOptions)
+                    && (!is_string($fileOptions['filename']) || $fileOptions['filename'] === '' || preg_match('/[\x00-\x1F\x7F]/', $fileOptions['filename']) === 1)
+                ) {
+                    throw new \InvalidArgumentException(sprintf('Invalid multipart filename for "%s".', $name));
+                }
+                if (array_key_exists('contentType', $fileOptions)) {
+                    $contentType = $fileOptions['contentType'];
+                    if (!is_string($contentType)
+                        || preg_match('/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/', $contentType) !== 1
+                        || preg_match('/[\x00-\x1F\x7F]/', $contentType) === 1
+                        || ($metadata[$name]['contentType'] !== null && strcasecmp($metadata[$name]['contentType'], $contentType) !== 0)
+                    ) {
+                        throw new \InvalidArgumentException(sprintf('Invalid multipart content type for "%s".', $name));
+                    }
+                }
+            }
+        }

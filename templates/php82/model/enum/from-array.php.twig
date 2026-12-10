@@ -1,0 +1,78 @@
+    public static function fromArray(mixed $value): {{ config.enumUnknownDefault.value == 'throw' and not schema.identity.schema.nullable ? schema.identity.className : '?' ~ schema.identity.className }}
+    {
+{% if schema.identity.schema.nullable %}
+        if ($value === null) {
+            return null;
+        }
+{% endif %}
+{% if isBooleanEnum %}
+        if (!is_bool($value)) {
+{% if config.enumUnknownDefault.value == 'throw' %}
+            throw new \ValueError('Invalid value for {{ schema.identity.className }}.');
+{% elseif config.enumUnknownDefault.value == 'raw' %}
+            return {{ schema.identity.className }}::cases()[0];
+{% else %}
+            return null;
+{% endif %}
+        }
+
+        return match ($value) {
+{% for case in enumCases %}
+            {{ case.value ? 'true' : 'false' }} => self::{{ case.caseName }},
+{% endfor %}
+{% if enumCases|length < 2 %}
+{% if config.enumUnknownDefault.value == 'throw' %}
+            default => throw new \ValueError('Invalid value for {{ schema.identity.className }}.'),
+{% elseif config.enumUnknownDefault.value == 'raw' %}
+            default => {{ schema.identity.className }}::cases()[0],
+{% else %}
+            default => null,
+{% endif %}
+{% endif %}
+        };
+{% elseif isIntEnum %}
+        if (!is_int($value) && !is_string($value)) {
+{% if config.enumUnknownDefault.value == 'throw' %}
+            throw new \ValueError('Invalid value for {{ schema.identity.className }}.');
+{% elseif config.enumUnknownDefault.value == 'raw' %}
+            return {{ schema.identity.className }}::cases()[0];
+{% else %}
+            return null;
+{% endif %}
+        }
+        if (is_string($value) && !is_numeric($value)) {
+{% if config.enumUnknownDefault.value == 'throw' %}
+            throw new \ValueError('Invalid value for {{ schema.identity.className }}.');
+{% elseif config.enumUnknownDefault.value == 'raw' %}
+            return {{ schema.identity.className }}::cases()[0];
+{% else %}
+            return null;
+{% endif %}
+        }
+        $value = (int) $value;
+{% else %}
+        if (!is_scalar($value)) {
+{% if config.enumUnknownDefault.value == 'throw' %}
+            throw new \ValueError('Invalid value for {{ schema.identity.className }}.');
+{% elseif config.enumUnknownDefault.value == 'raw' %}
+            return {{ schema.identity.className }}::cases()[0];
+{% else %}
+            return null;
+{% endif %}
+        }
+        $value = (string) $value;
+{% endif %}
+{% if not isBooleanEnum and config.enumUnknownDefault.value == 'throw' %}
+        return {{ schema.identity.className }}::from($value);
+{% elseif not isBooleanEnum and config.enumUnknownDefault.value == 'raw' %}
+        $case = {{ schema.identity.className }}::tryFrom($value);
+        if ($case === null) {
+            return {{ schema.identity.className }}::cases()[0];
+        }
+
+        return $case;
+{% elseif not isBooleanEnum %}
+
+        return {{ schema.identity.className }}::tryFrom($value);
+{% endif %}
+    }

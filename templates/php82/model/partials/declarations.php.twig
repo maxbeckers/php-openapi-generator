@@ -1,0 +1,144 @@
+{%- import 'model/macros/validation.php.twig' as validation -%}
+{% if schema.structure.isUnionWrapper %}
+    /**
+     * @param mixed       $data
+     * @param list<mixed> $matches
+     */
+    public function __construct(
+        public {% if config.phpReadonly %}readonly {% endif %}mixed $data,
+        public {% if config.phpReadonly %}readonly {% endif %}array $matches,
+        public {% if config.phpReadonly %}readonly {% endif %}mixed $responseJsonValue = null,
+    ) {}
+{% else %}
+{% if config.generateConstructor %}
+{% if isAdditionalPropertiesMap %}
+    /**
+     * @param array<array-key, mixed> $additionalProperties
+     */
+    public function __construct(public array $additionalProperties = []) {}
+{% else %}
+{% set arrayProperties = orderedConstructorProperties|filter(prop => prop.type.phpType ends with '[]' or prop.type.phpType in ['array', '?array'] or 'array' in prop.type.phpType|split('|')) %}
+{% if (config.generatePhpDoc and arrayProperties is not empty) or preservesAdditionalProperties %}
+{% set arrayDocTypes = [] %}
+{% set maxArrayDocTypeLength = preservesAdditionalProperties ? 'array<array-key, mixed>'|length : 0 %}
+{% for prop in arrayProperties %}
+{% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+{% if prop.type.phpType ends with '[]' %}
+{% set elementType = prop.type.phpType|slice(0, prop.type.phpType|length - 2) %}
+{% set docType = 'list<' ~ (elementType starts with '?' ? elementType|slice(1) : elementType) ~ (prop.type.isArrayItemNullable ? '|null' : '') ~ '>' ~ (elementType starts with '?' or prop.type.nullable ? '|null' : '') ~ (isSentinelOptional ? '|UnsetValue' : '') %}
+{% elseif prop.type.phpType in ['array', '?array'] %}
+{% set docType = 'array<array-key, mixed>' ~ (prop.type.phpType == '?array' ? '|null' : '') ~ (isSentinelOptional ? '|UnsetValue' : '') %}
+{% else %}
+{% set docType = prop.type.phpType|split('|')|map(type => type == 'array' ? 'array<array-key, mixed>' : type)|join('|') ~ (isSentinelOptional ? '|UnsetValue' : (not prop.constraints.required and '|null' not in prop.type.phpType ? '|null' : '')) %}
+{% endif %}
+{% set arrayDocTypes = arrayDocTypes|merge([docType]) %}
+{% if docType|length > maxArrayDocTypeLength %}{% set maxArrayDocTypeLength = docType|length %}{% endif %}
+{% endfor %}
+    /**
+{% for prop in arrayProperties %}
+     * @param {{ ('%-' ~ maxArrayDocTypeLength ~ 's')|format(arrayDocTypes[loop.index0]) }} ${{ prop.identity.phpName }}
+{% endfor %}
+{% if preservesAdditionalProperties %}
+     * @param {{ ('%-' ~ maxArrayDocTypeLength ~ 's')|format('array<array-key, mixed>') }} ${{ extraName }}
+{% endif %}
+     */
+{% endif %}
+    public function __construct(
+{% for prop in orderedConstructorProperties %}
+{% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+{% set validationAttributes = validation.renderValidationAttributes(config, prop, '        ')|trim("\n\r") %}
+{% if validationAttributes != '' %}
+{{ validationAttributes }}
+{% endif %}
+{% for attr in prop.plugin.extraAttributes %}
+        {{ attr }}
+{% endfor %}
+{% if prop.constraints.schema.deprecated %}
+        /**
+         * @deprecated
+         */
+{% elseif prop.documentation.description is not null and config.generatePhpDoc %}
+        /**
+         * {{ prop.documentation.description|php_doc|raw }}
+         */
+{% endif %}
+{% if isSentinelOptional %}
+{% set declType = prop.type.phpType %}
+{% set isNullablePhpArray = declType starts with '?' %}
+{% if isNullablePhpArray %}{% set declType = declType|slice(1) %}{% endif %}
+{% if declType ends with '[]' %}{% set declType = 'array' ~ (isNullablePhpArray or prop.type.nullable ? '|null' : '') %}{% elseif isNullablePhpArray %}{% set declType = declType ~ '|null' %}{% endif %}
+{% if prop.type.nullable and '|null' not in declType and declType != 'mixed' %}{% set declType = declType ~ '|null' %}{% endif %}
+{% if declType != 'mixed' %}{% set declType = declType ~ '|UnsetValue' %}{% endif %}
+{% elseif prop.type.phpType starts with '?' and prop.type.phpType|slice(1) ends with '[]' %}{% set declType = '?array' %}{% elseif prop.type.phpType ends with '[]' %}{% set declType = 'array' %}{% elseif prop.constraints.isCircular and not (prop.type.phpType starts with '?') %}{% set declType = '?' ~ prop.type.phpType %}{% else %}{% set declType = prop.type.phpType %}{% endif %}
+{% set inheritedParam = schema.structure.parentClass is not null and schema.structure.parentConstructorProperties|filter(p => p.identity.phpName == prop.identity.phpName)|length > 0 %}
+        {% if not inheritedParam %}public {% endif %}{{ declType }} ${{ prop.identity.phpName }}{% if isSentinelOptional %} = UnsetValue::Value{% elseif config.propertyPresenceMode.value == 'sentinel' and prop.constraints.required %}{% elseif prop.constraints.isCircular and declType starts with '?' %} = null{% elseif prop.constraints.isCircular and declType == 'array' %} = []{% elseif not prop.constraints.required and prop.type.nullable and not prop.defaults.hasDefault %} = null{% elseif prop.defaults.hasDefault and prop.defaults.objectDefaultType is not null %} = new {{ prop.defaults.objectDefaultType }}(){% elseif prop.defaults.hasDefault and prop.defaults.enumDefaultType is not null and prop.defaults.enumDefaultCase is not null %} = {{ prop.defaults.enumDefaultType }}::{{ prop.defaults.enumDefaultCase }}{% elseif prop.defaults.hasDefault %} = {% if prop.defaults.default is null %}null{% elseif prop.type.isUnionWrapper %}new {{ prop.type.phpType }}({{ prop.defaults.default|php_export }}, []){% else %}{{ prop.defaults.default|php_export }}{% endif %}{% elseif not prop.constraints.required %} = null{% endif %},
+{% endfor %}
+{% if preservesAdditionalProperties %}
+        public array ${{ extraName }} = [],
+{% endif %}
+{% if schema.structure.parentClass is not null %}
+    ) {
+        parent::__construct(
+{% for prop in schema.structure.parentConstructorProperties %}
+            {{ prop.identity.phpName }}: ${{ prop.identity.phpName }},
+{% endfor %}
+        );
+    }
+{% else %}
+{% if preservesAdditionalProperties %}
+    ) {
+        foreach (array_keys($this->{{ extraName }}) as $key) {
+            if (in_array($key, [{% for prop in schema.structure.properties %}{{ prop.identity.wireName|php_export }}{% if not loop.last %}, {% endif %}{% endfor %}], true)) {
+                throw new \InvalidArgumentException('Additional property conflicts with declared property ' . $key . '.');
+            }
+        }
+    }
+{% else %}
+    ) {}
+{% endif %}
+{% endif %}
+{% endif %}
+{% else %}
+{% if isAdditionalPropertiesMap %}
+    /** @var array<array-key, mixed> */
+    public array $additionalProperties = [];
+{% endif %}
+{% for prop in schema.structure.properties %}
+{% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+{% if isSentinelOptional %}
+{% set declType = prop.type.phpType %}
+{% set isNullablePhpArray = declType starts with '?' %}
+{% if isNullablePhpArray %}{% set declType = declType|slice(1) %}{% endif %}
+{% if declType ends with '[]' %}{% set declType = 'array' ~ (isNullablePhpArray or prop.type.nullable ? '|null' : '') %}{% elseif isNullablePhpArray %}{% set declType = declType ~ '|null' %}{% endif %}
+{% if prop.type.nullable and '|null' not in declType and declType != 'mixed' %}{% set declType = declType ~ '|null' %}{% endif %}
+{% if declType != 'mixed' %}{% set declType = declType ~ '|UnsetValue' %}{% endif %}
+{% elseif prop.type.phpType starts with '?' and prop.type.phpType|slice(1) ends with '[]' %}{% set declType = '?array' %}{% elseif prop.type.phpType ends with '[]' %}{% set declType = 'array' %}{% elseif prop.constraints.isCircular and not (prop.type.phpType starts with '?') %}{% set declType = '?' ~ prop.type.phpType %}{% else %}{% set declType = prop.type.phpType %}{% endif %}
+{% set validationAttributes = validation.renderValidationAttributes(config, prop, '    ')|trim("\n\r") %}
+{% if validationAttributes != '' %}
+{{ validationAttributes }}
+{% endif %}
+{% for attr in prop.plugin.extraAttributes %}
+    {{ attr }}
+{% endfor %}
+{% if prop.constraints.schema.deprecated %}
+    /**
+     * @deprecated
+     */
+{% elseif prop.documentation.description is not null and config.generatePhpDoc %}
+    /**
+     * {{ prop.documentation.description|php_doc|raw }}
+     */
+{% endif %}
+{% if config.generatePhpDoc and (prop.type.phpType ends with '[]' or prop.type.phpType in ['array', '?array']) %}
+{% set isSentinelOptional = config.propertyPresenceMode.value == 'sentinel' and not prop.constraints.required %}
+{% if prop.type.phpType ends with '[]' %}
+{% set elementType = prop.type.phpType|slice(0, prop.type.phpType|length - 2) %}
+    /** @var list<{{ elementType starts with '?' ? elementType|slice(1) : elementType }}{% if prop.type.isArrayItemNullable %}|null{% endif %}>{% if elementType starts with '?' or prop.type.nullable %}|null{% endif %}{% if isSentinelOptional %}|UnsetValue{% endif %} */
+{% else %}
+    /** @var array<array-key, mixed>{% if prop.type.phpType == '?array' %}|null{% endif %}{% if isSentinelOptional %}|UnsetValue{% endif %} */
+{% endif %}
+{% endif %}
+    public {{ declType }} ${{ prop.identity.phpName }}{% if isSentinelOptional %} = UnsetValue::Value{% elseif prop.constraints.isCircular and declType starts with '?' %} = null{% elseif prop.constraints.isCircular and declType == 'array' %} = []{% elseif not prop.constraints.required and prop.type.nullable and not prop.defaults.hasDefault %} = null{% elseif prop.defaults.hasDefault %} = {% if prop.type.isUnionWrapper %}new {{ prop.type.phpType }}({{ prop.defaults.default|php_export }}, []){% else %}{{ prop.defaults.default|php_export }}{% endif %}{% elseif not prop.constraints.required %} = null{% endif %};
+{% endfor %}
+{% endif %}
+{% endif %}

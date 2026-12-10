@@ -1,0 +1,28 @@
+{% if needsSymfonyValidator %}
+    private readonly ValidatorInterface $validator;
+
+{% endif %}
+    public function __construct(
+        private readonly {% if config.httpClient.value == 'guzzle' or config.httpClient.value == 'psr18' %}ClientInterface{% else %}HttpClientInterface{% endif %} $httpClient,
+        private readonly string $baseUrl,
+{% if config.httpClient.value == 'psr18' %}
+        private readonly RequestFactoryInterface $requestFactory,
+{% if hasRequestBodies %}
+        private readonly StreamFactoryInterface $streamFactory,
+{% endif %}
+{% endif %}
+{% if needsSymfonyValidator %}
+        ?ValidatorInterface $validator = null,
+{% endif %}
+{% if group.securitySchemes is not empty %}
+        private readonly ?ApiCredentials $credentials = null,
+{% endif %}
+{% if needsSymfonyValidator %}
+    ) {
+        $this->validator = $validator ?? Validation::createValidatorBuilder()
+            ->enableAttributeMapping()
+            ->getValidator();
+    }
+{% else %}
+    ) {}
+{% endif %}

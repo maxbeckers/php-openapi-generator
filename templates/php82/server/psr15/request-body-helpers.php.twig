@@ -1,0 +1,40 @@
+{% if hasRawBodies or hasMultipartBodies or hasFormBodies %}
+    /** @param string|list<string> $expected */
+    private function assertContentType(ServerRequestInterface $request, string|array $expected): void
+    {
+        $actual = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
+        $expectedTypes = is_array($expected) ? $expected : [$expected];
+        $expectedTypes = array_map(static fn(string $type): string => strtolower(trim(explode(';', $type, 2)[0])), $expectedTypes);
+        if (!in_array($actual, $expectedTypes, true)) {
+            throw new \InvalidArgumentException(sprintf(
+                'Expected Content-Type one of "%s", got "%s".',
+                implode(', ', $expectedTypes),
+                $actual === '' ? '(missing)' : $actual,
+            ));
+        }
+    }
+
+{% endif %}
+{% if hasParams or hasRequestBodies %}
+    private function errorResponse(int $status, string $message): ResponseInterface
+    {
+        return $this->jsonResponse(['error' => $message], $status);
+    }
+
+{% endif %}
+{% if hasEnumBodies %}
+    /**
+     * @template T of \UnitEnum
+     * @param  T|null $value
+     * @return T
+     */
+    private function requireEnumValue(?\UnitEnum $value): \UnitEnum
+    {
+        if ($value === null) {
+            throw new \InvalidArgumentException('Invalid request body enum value.');
+        }
+
+        return $value;
+    }
+
+{% endif %}

@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: GitHub JSON error alternatives
+  version: 1.0.0
+paths:
+  /health:
+    get:
+      operationId: checkHealth
+      tags: [Resources]
+      responses:
+        '204':
+          description: Healthy
+        '400':
+          description: Equivalent error representations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicError'
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/BasicError'
+  /resource:
+    get:
+      operationId: getResource
+      tags: [Resources]
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '4XX':
+          description: Other errors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicError'
+        default:
+          description: Other errors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicError'
+  /reversed:
+    get:
+      operationId: getReversed
+      tags: [Resources]
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Bad request
+          content:
+            application/scim+json:
+              schema:
+                $ref: '#/components/schemas/ScimError'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicError'
+components:
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BasicError'
+        application/scim+json:
+          schema:
+            $ref: '#/components/schemas/ScimError'
+  schemas:
+    BasicError:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    ScimError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string

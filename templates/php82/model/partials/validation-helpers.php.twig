@@ -1,0 +1,62 @@
+    private static function validationValuesEqual(mixed $left, mixed $right): bool
+    {
+        if (is_int($left) && is_int($right)) {
+            return $left === $right;
+        }
+        if (is_float($left) && is_float($right)) {
+            return $left === $right;
+        }
+        if ((is_int($left) && is_float($right)) || (is_float($left) && is_int($right))) {
+            $integer = is_int($left) ? $left : $right;
+            $number = is_float($left) ? $left : $right;
+
+            return $number >= PHP_INT_MIN && $number < PHP_INT_MAX
+                && floor($number) === $number && (int) $number === $integer;
+        }
+        if (is_array($left) && is_array($right)) {
+            if (array_is_list($left) !== array_is_list($right) || count($left) !== count($right)) {
+                return false;
+            }
+            if (!array_is_list($left)) {
+                ksort($left);
+                ksort($right);
+            }
+            foreach ($left as $key => $value) {
+                if (!array_key_exists($key, $right) || !self::validationValuesEqual($value, $right[$key])) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $left === $right;
+    }
+
+    /**
+     * @param list<mixed> $values
+     */
+    private static function validationContainsValue(array $values, mixed $value): bool
+    {
+        foreach ($values as $candidate) {
+            if (self::validationValuesEqual($candidate, $value)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function validationMatchesFormat(string $value, string $format): bool
+    {
+        return match ($format) {
+            'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
+            'uri', 'url' => filter_var($value, FILTER_VALIDATE_URL) !== false,
+            'uuid' => preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $value) === 1,
+            'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1
+                && ($date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value)) !== false
+                && $date->format('Y-m-d') === $value,
+            'date-time', 'date-time-only' => \DateTimeImmutable::createFromFormat(\DateTimeInterface::ATOM, $value) !== false,
+            default => true,
+        };
+    }

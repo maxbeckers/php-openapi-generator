@@ -1,0 +1,68 @@
+{% import 'model/macros/hydration.php.twig' as model %}{% set fromArrayDataDocType = isAdditionalPropertiesMap ? 'array<array-key, mixed>|\\stdClass' : unionValueDocType %}    /**
+     * @param {{ fromArrayDataDocType }} $data
+{% if schema.structure.isUnionWrapper %}
+     * @param {{ ('%-' ~ (fromArrayDataDocType|length) ~ 's')|format('mixed') }} $jsonShape
+{% endif %}
+     */
+    public static function fromArray({% if isAdditionalPropertiesMap %}array|\stdClass{% else %}{{ unionValuePhpType }}{% endif %} $data{% if schema.structure.isUnionWrapper %}, mixed $jsonShape = null{% endif %}): {{ schema.identity.className }}
+    {
+{% if isAdditionalPropertiesMap %}
+        $data = (array) $data;
+
+{% endif %}
+{% if schema.structure.isUnionWrapper %}
+{% include 'model/partials/from-array-union-wrapper.php.twig' %}
+{% elseif (schema.identity.schema.oneOf is not empty or schema.identity.schema.anyOf is not empty) and schema.identity.schema.discriminator is null and not (schema.identity.schema.requiredPropertyUnion and config.validationStrategy.name == 'NativeMethod' and config.propertyPresenceMode.value == 'sentinel') %}
+{% include 'model/partials/from-array-union.php.twig' %}
+{% else %}
+{% if isAdditionalPropertiesMap %}
+{% if config.generateConstructor %}
+        return new {{ schema.identity.className }}($data);
+{% else %}
+        $instance = new {{ schema.identity.className }}();
+        $instance->additionalProperties = $data;
+
+        return $instance;
+{% endif %}
+{% else %}
+{% if schema.structure.closedObjectProperties is not null %}
+        foreach (array_keys($data) as $key) {
+{% if schema.structure.closedObjectProperties is not empty %}
+            if (!in_array($key, [{% for propertyName in schema.structure.closedObjectProperties %}{{ propertyName|php_export }}{% if not loop.last %}, {% endif %}{% endfor %}], true)) {
+                throw new \InvalidArgumentException('Unexpected property ' . $key . '.');
+            }
+{% else %}
+            throw new \InvalidArgumentException('Unexpected property ' . $key . '.');
+{% endif %}
+        }
+{% endif %}
+{% if preservesAdditionalProperties %}
+{% for prop in schema.structure.properties %}
+{% if prop.plugin.extraCode is not null %}
+        {{ prop.plugin.extraCode }}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% include 'model/partials/from-array-properties.php.twig' %}
+{% if preservesAdditionalProperties %}
+            {{ extraName }}: array_diff_key($data, array_fill_keys([{% for prop in schema.structure.properties %}{{ prop.identity.wireName|php_export }}{% if not loop.last %}, {% endif %}{% endfor %}], true)),
+{% endif %}
+        );
+
+{% if schema.structure.discriminatorCases is not empty and schema.identity.schema.discriminator is not null %}
+        if (!isset($data['{{ schema.identity.schema.discriminator.propertyName }}'])) {
+            return $instance;
+        }
+
+        return match ($data['{{ schema.identity.schema.discriminator.propertyName }}']) {
+{% for discValue, discClass in schema.structure.discriminatorCases %}
+            '{{ discValue }}' => {{ discClass }}::fromArray($data),
+{% endfor %}
+            default => $instance,
+        };
+{% else %}
+        return $instance;
+{% endif %}
+{% endif %}
+{% endif %}
+    }

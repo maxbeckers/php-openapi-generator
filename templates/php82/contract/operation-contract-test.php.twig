@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Offline OpenAPI contract scaffold.
+ *
+ * This verifies generated contract metadata only. Connect these cases to your
+ * application or client to exercise HTTP behavior; no network calls are made.
+ * The generated validation helper supports NativeMethod only. Configure the
+ * Symfony or Laravel validator in project-owned tests when using those strategies.
+ */
+final class {{ className }} extends TestCase
+{
+    public const VALIDATION_STRATEGY = '{{ validationStrategy }}';
+
+    /** @var list<array<string, mixed>> */
+    private const CONTRACTS = {{ contracts|php_export }};
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function operationContracts(): iterable
+    {
+        foreach (self::CONTRACTS as $contract) {
+            yield $contract['operationId'] => [$contract];
+        }
+    }
+
+    /** @param array<string, mixed> $contract */
+    #[DataProvider('operationContracts')]
+    public function testContractDocumentsRequestsAndResponses(array $contract): void
+    {
+        self::assertNotEmpty($contract['operationId']);
+        self::assertContains($contract['method'], ['GET', 'PUT', 'POST', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH', 'TRACE']);
+        self::assertStringStartsWith('/', $contract['path']);
+        self::assertNotEmpty($contract['responses'], 'Every operation must document at least one response.');
+
+        foreach ($contract['parameters'] as $parameter) {
+            self::assertNotEmpty($parameter['name']);
+            self::assertContains($parameter['in'], ['path', 'query', 'header', 'cookie']);
+            self::assertNotEmpty($parameter['type']);
+        }
+
+        if ($contract['requestBody'] !== null) {
+            self::assertIsBool($contract['requestBody']['required']);
+            self::assertNotEmpty($contract['requestBody']['contentTypes']);
+        }
+
+        foreach ($contract['responses'] as $response) {
+            if ($response['category'] === 'success') {
+                self::assertMatchesRegularExpression('/^2[0-9]{2}$/', $response['status']);
+            } elseif ($response['category'] === 'error') {
+                self::assertMatchesRegularExpression('/^[45][0-9]{2}$/', $response['status']);
+            } elseif ($response['category'] === 'informational') {
+                self::assertMatchesRegularExpression('/^1[0-9]{2}$/', $response['status']);
+            } elseif ($response['category'] === 'redirect') {
+                self::assertMatchesRegularExpression('/^3[0-9]{2}$/', $response['status']);
+            } elseif ($response['category'] === 'range') {
+                self::assertMatchesRegularExpression('/^[1-5]XX$/i', $response['status']);
+            } elseif ($response['category'] === 'default') {
+                self::assertSame('default', $response['status']);
+            } else {
+                self::fail('Unsupported response status key: ' . $response['status']);
+            }
+        }
+    }
+
+    /**
+     * Call from project-owned cases after hydrating a request or response example.
+     */
+    protected function assertNativeModelIsValid(object $model): void
+    {
+        if (self::VALIDATION_STRATEGY !== 'NativeMethod' || !method_exists($model, 'validate')) {
+            self::markTestIncomplete(
+                'Native schema validation is unavailable. Configure Symfony/Laravel validation in a project-owned test, or enable NativeMethod.',
+            );
+        }
+
+        self::assertSame([], $model->validate());
+    }
+
+    /**
+     * @param list<string>|null $expectedErrors
+     */
+    protected function assertNativeModelIsInvalid(object $model, ?array $expectedErrors = null): void
+    {
+        if (self::VALIDATION_STRATEGY !== 'NativeMethod' || !method_exists($model, 'validate')) {
+            self::markTestIncomplete(
+                'Native schema validation is unavailable. Configure Symfony/Laravel validation in a project-owned test, or enable NativeMethod.',
+            );
+        }
+
+        $errors = $model->validate();
+        self::assertNotEmpty($errors, 'Expected the generated model to reject the invalid contract example.');
+        if ($expectedErrors !== null) {
+            foreach ($expectedErrors as $expectedError) {
+                self::assertContains($expectedError, $errors);
+            }
+        }
+    }
+}

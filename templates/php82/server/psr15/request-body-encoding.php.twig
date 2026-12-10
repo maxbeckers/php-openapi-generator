@@ -1,0 +1,70 @@
+{% if op.request.encoding == 'raw-multipart' %}
+{% set multipartClass = op.request.multipartRequestModelType()|php_fqcn %}
+            $contentType = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
+            $this->assertContentType($request, ['application/sdp', 'multipart/form-data']);
+            if ($contentType === 'multipart/form-data') {
+                $data = $this->multipartBody($request, {{ op.request.formFields|php_export_inline|raw }}, true, true);
+                if ($data === null) {
+                    throw new \InvalidArgumentException('Request body is required.');
+                }
+                $body = {{ multipartClass }}::fromRequestArray($data);
+            } else {
+                $body = (string) $request->getBody();
+            }
+{% elseif op.request.encoding in ['json-multipart', 'json-multipart-distinct'] %}
+            $contentType = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'), 2)[0]));
+{% if not op.request.required %}
+            if ($contentType === '' && (string) $request->getBody() === '' && $request->getParsedBody() === null && $request->getUploadedFiles() === []) {
+                $data = null;
+            } else {
+{% endif %}
+{{ op.request.required ? '' : '    ' }}            $this->assertContentType($request, ['application/json', 'multipart/form-data']);
+{{ op.request.required ? '' : '    ' }}            if ($contentType === 'application/json' && trim((string) $request->getBody()) !== '' && !str_starts_with(ltrim((string) $request->getBody()), '{')) {
+{{ op.request.required ? '' : '    ' }}                throw new \InvalidArgumentException('Request body must be a JSON object.');
+{{ op.request.required ? '' : '    ' }}            }
+{{ op.request.required ? '' : '    ' }}            $data = $contentType === 'multipart/form-data'
+{{ op.request.required ? '' : '    ' }}                ? $this->multipartBody($request, {{ op.request.formFields|php_export_inline|raw }}, {{ op.request.required ? 'true' : 'false' }}, true)
+{{ op.request.required ? '' : '    ' }}                : $this->jsonBody($request, {{ op.request.required ? 'true' : 'false' }});
+{% if not op.request.required %}            }
+{% endif %}
+{% if op.request.encoding == 'json-multipart-distinct' %}
+{% set multipartClass = op.request.multipartRequestModelType()|php_fqcn %}
+{% set jsonClass = op.request.jsonRequestModelType()|php_fqcn %}
+            if ($data === null) {
+{% if op.request.required %}
+                throw new \InvalidArgumentException('Request body must not be null.');
+{% else %}
+                $body = null;
+{% endif %}
+            } elseif (!is_array($data)) {
+                throw new \InvalidArgumentException('Request body must be an object.');
+            } elseif ($contentType === 'multipart/form-data') {
+{% if not op.request.multipartAllowsAdditionalProperties %}
+                if (array_diff_key($data, array_fill_keys({{ op.request.formFields|keys|php_export_inline|raw }}, true)) !== []) {
+                    throw new \InvalidArgumentException('Unknown multipart field.');
+                }
+{% endif %}
+                $body = {{ multipartClass }}::fromRequestArray($data);
+            } else {
+{% if not op.request.jsonAllowsAdditionalProperties %}
+                if (array_diff_key($data, array_fill_keys({{ op.request.jsonFields|php_export_inline|raw }}, true)) !== []) {
+                    throw new \InvalidArgumentException('Unknown JSON field.');
+                }
+{% endif %}
+                $body = {{ jsonClass }}::fromRequestArray($data);
+            }
+{% endif %}
+{% elseif op.request.encoding == 'multipart' %}
+            $data = $this->multipartBody($request, {{ op.request.formFields|php_export_inline|raw }}, {{ op.request.required ? 'true' : 'false' }});
+{% elseif op.request.encoding == 'form' %}
+            $data = $this->urlEncodedBody($request, {{ op.request.formFields|php_export|raw }}, {{ op.request.required ? 'true' : 'false' }});
+{% elseif op.request.encoding == 'raw' %}
+            $data = $this->rawBody($request, {% if op.request.contentTypes|length > 1 %}[{% for type in op.request.contentTypes %}{{ type|php_export|raw }}{% if not loop.last %}, {% endif %}{% endfor %}]{% else %}{{ op.request.contentType|php_export|raw }}{% endif %}, {{ op.request.required ? 'true' : 'false' }});
+{% if op.request.required %}
+            if ($data === null) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+{% endif %}
+{% else %}
+            $data = $this->jsonBody($request, {{ op.request.required ? 'true' : 'false' }});
+{% endif %}

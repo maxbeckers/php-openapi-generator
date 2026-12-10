@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info:
+  title: Error response alternatives
+  version: 1.0.0
+paths:
+  /health:
+    get:
+      operationId: checkHealth
+      tags: [Live]
+      responses:
+        '204':
+          description: Healthy
+  /live/sessions:
+    post:
+      operationId: createSession
+      tags: [Live]
+      responses:
+        '204':
+          description: Created
+        '400':
+          description: Invalid request
+          content:
+            text/plain:
+              schema:
+                type: string
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Forbidden
+          content:
+            text/plain:
+              schema:
+                type: string
+        '4XX':
+          description: Other client errors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RangeProblem'
+        default:
+          description: Other errors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DefaultProblem'
+components:
+  schemas:
+    Problem:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    RangeProblem:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    DefaultProblem:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string

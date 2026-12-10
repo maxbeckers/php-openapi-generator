@@ -1,0 +1,38 @@
+{% if hasJsonBodies %}
+    private function jsonBody(ServerRequestInterface $request, bool $required): mixed
+    {
+        $content = (string) $request->getBody();
+        if (trim($content) === '') {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        return json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+{% endif %}
+{% if hasRawBodies %}
+    /** @param string|list<string> $contentType */
+    private function rawBody(ServerRequestInterface $request, string|array $contentType, bool $required): ?string
+    {
+        $content = (string) $request->getBody();
+        if ($content === '') {
+            if ($required) {
+                throw new \InvalidArgumentException('Request body is required.');
+            }
+
+            return null;
+        }
+        $this->assertContentType($request, $contentType);
+
+        return $content;
+    }
+
+{% endif %}
+{% include 'server/psr15/multipart-request-body-parsing.php.twig' %}
+{% include 'server/psr15/url-encoded-body.php.twig' %}
+{% include 'server/psr15/url-encoded-value.php.twig' %}
+{% include 'server/psr15/request-body-helpers.php.twig' %}

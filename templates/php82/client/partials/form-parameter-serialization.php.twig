@@ -1,0 +1,28 @@
+{% if hasQueryParameters or hasFormEncodedRequestBodies or group.operations|filter(op => op.parameters.header is not empty or op.parameters.cookie is not empty)|length > 0 %}
+    private function serializeParameterValue(mixed $value): string
+    {
+        if ($value instanceof \BackedEnum) {
+            $value = $value->value;
+        } elseif (is_object($value) && method_exists($value, 'toArray')) {
+            $value = $value->toArray();
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format(\DateTimeInterface::ATOM);
+        }
+
+        if (!is_scalar($value)) {
+            throw new \InvalidArgumentException(sprintf(
+                'HTTP parameter values must be scalar; %s given.',
+                get_debug_type($value),
+            ));
+        }
+
+        return (string) $value;
+    }
+
+{% endif %}

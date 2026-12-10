@@ -1,0 +1,38 @@
+{% if op.response.returnType == 'void' %}
+
+        return $this->responseFactory->createResponse({{ op.response.successCodes[0] ?? 204 }});
+{% else %}
+{% if op.response.returnsNullable %}
+        if ($result === null) {
+            return $this->responseFactory->createResponse({{ op.response.emptySuccessCodes()[0] ?? op.response.primarySuccessCode() }});
+        }
+{% endif %}
+{% if nativeResponse or symfonyResponse %}
+        $this->validate{{ nativeResponse ? 'Native' : 'Symfony' }}ResponsePayload($result);
+{% endif %}
+        $status = {{ op.response.primarySuccessCode() }};
+{% if op.response.returnTypes|length > 1 and not op.response.returnsArray %}
+{% for code, type in op.response.successResponses %}
+{% if type is not null and '\\' in type and '|' not in type and not (type ends with '[]') and code matches '/^[0-9]+$/' and code != op.response.primarySuccessCode() %}
+        if ($result instanceof {{ type|php_fqcn }}) {
+            $status = {{ code }};
+        }
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if op.response.serverRawSuccessContentType(config.typedResponses) is not null %}
+        $response = $this->responseFactory->createResponse($status)->withHeader('Content-Type', {{ op.response.serverRawSuccessContentType(config.typedResponses)|php_export|raw }});
+        $response->getBody()->write($result);
+
+        return $response;
+{% else %}
+{% if op.response.serverJsonSuccessContentTypes() is not empty %}
+        $jsonContentTypes = {{ op.response.serverJsonSuccessContentTypes()|php_export_inline|raw }};
+
+        return $this->jsonResponse($result, $status, self::jsonContentTypeHeaders($jsonContentTypes, $status));
+{% else %}
+        return $this->jsonResponse($result, $status);
+{% endif %}
+{% endif %}
+{% endif %}

@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: Enum reference default
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    CacheTtl:
+      type: string
+      enum: [30m, 12h]
+    CacheOptions:
+      type: object
+      properties:
+        ttl:
+          $ref: '#/components/schemas/CacheTtl'
+          default: 30m
+        overrides:
+          $ref: '#/components/schemas/CacheOverrides'
+          default: {}
+    CacheOverrides:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+    ExperimentalConfig:
+      type: object
+      properties:
+        time_awareness:
+          type: boolean
+          default: false
+      additionalProperties: false
+    AgentConfig:
+      type: object
+      properties:
+        experimental:
+          $ref: '#/components/schemas/ExperimentalConfig'
+          default:
+            time_awareness: false

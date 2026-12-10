@@ -1,0 +1,52 @@
+    protected function castParameterValue(string $value, string $name, string $type): mixed
+    {
+        if (str_contains($type, '|')) {
+            foreach (explode('|', $type) as $memberType) {
+                $candidate = match ($memberType) {
+                    'string' => $value,
+                    'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE),
+                    'float' => filter_var($value, FILTER_VALIDATE_FLOAT, FILTER_NULL_ON_FAILURE),
+                    'bool' => filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+                    default => null,
+                };
+                if ($candidate !== null) {
+                    return $candidate;
+                }
+            }
+
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid value for parameter "%s".', $name));
+        }
+
+        $result = match ($type) {
+            'string' => $value,
+            'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE),
+            'float' => filter_var($value, FILTER_VALIDATE_FLOAT, FILTER_NULL_ON_FAILURE),
+            'bool' => filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+            'date' => \DateTimeImmutable::createFromFormat('!Y-m-d', $value) ?: null,
+            'date-time' => \DateTimeImmutable::createFromFormat(\DateTimeInterface::RFC3339, $value)
+                ?: \DateTimeImmutable::createFromFormat(\DateTimeInterface::RFC3339_EXTENDED, $value)
+                ?: null,
+            default => null,
+        };
+
+        if ($result === null && method_exists($type, 'fromParameter')) {
+            $result = $type::fromParameter($value);
+        }
+
+        if ($result === null && is_subclass_of($type, \BackedEnum::class)) {
+            foreach ($type::cases() as $case) {
+                if ((string) $case->value === $value) {
+                    $result = $case;
+
+                    break;
+                }
+            }
+        }
+
+        if ($result === null) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException(sprintf('Invalid value for parameter "%s".', $name));
+        }
+
+        return $result;
+    }
+

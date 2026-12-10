@@ -1,0 +1,85 @@
+            [$name, $value, $style, $explode, $allowReserved] = $parameter;
+            $mapBounds = $parameter[5] ?? null;
+            $objectFields = $parameter[6] ?? null;
+            $nullableDeepObject = $parameter[7] ?? false;
+{% if group.operations|filter(op => op.parameters.query|filter(p => p.constraints.nullableDeepObject)|length > 0)|length > 0 %}
+            if ($value === UnsetValue::Value) {
+                continue;
+            }
+{% endif %}
+            if ($value === null) {
+                if ($nullableDeepObject) {
+                    $pairs[] = rawurlencode($name) . '=null';
+                }
+
+                continue;
+            }
+
+            $encodedName = rawurlencode($name);
+            if ($objectFields !== null && is_object($value) && method_exists($value, 'toArray')) {
+                $value = $value->toArray();
+            }
+            if ($style === 'deepObject' && is_object($value) && method_exists($value, 'toArray')) {
+                $value = $value->toArray();
+            }
+            if ($style === 'deepObject' && !is_array($value)) {
+                throw new \InvalidArgumentException('A deepObject query parameter must be an object or associative array.');
+            }
+            if ($style === 'form' && $explode && is_array($value) && $objectFields !== null) {
+                foreach ($value as $fieldName => $item) {
+                    if (!in_array((string) $fieldName, $objectFields, true)) {
+                        throw new \InvalidArgumentException(sprintf(
+                            'Unknown field "%s" in exploded object query parameter "%s".',
+                            (string) $fieldName,
+                            $name,
+                        ));
+                    }
+                    if ($item === null) {
+                        continue;
+                    }
+                    $pairs[] = rawurlencode((string) $fieldName) . '='
+                        . $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved);
+                }
+
+                continue;
+            }
+            if (!is_array($value)) {
+                $pairs[] = $encodedName . '=' . $this->encodeQueryValue($this->serializeParameterValue($value), $allowReserved);
+
+                continue;
+            }
+
+            if ($style === 'deepObject') {
+                if ($mapBounds !== null) {
+                    $this->validateQueryMap($value, $name, $mapBounds);
+                }
+                foreach ($value as $key => $item) {
+                    $pairs[] = $encodedName . ($mapBounds !== null ? '%5B' : '[') . rawurlencode((string) $key) . ($mapBounds !== null ? '%5D' : ']') . '='
+                        . $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved);
+                }
+
+                continue;
+            }
+
+            $items = array_map(
+                fn(mixed $item): string => $this->encodeQueryValue($this->serializeParameterValue($item), $allowReserved),
+                array_values($value),
+            );
+            if ($style === 'form' && $explode) {
+                foreach ($items as $item) {
+                    $pairs[] = $encodedName . '=' . $item;
+                }
+
+                continue;
+            }
+
+            if ($items === []) {
+                continue;
+            }
+
+            $delimiter = match ($style) {
+                'spaceDelimited' => '%20',
+                'pipeDelimited' => '%7C',
+                default => ',',
+            };
+            $pairs[] = $encodedName . '=' . implode($delimiter, $items);

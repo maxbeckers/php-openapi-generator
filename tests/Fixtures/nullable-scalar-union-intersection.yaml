@@ -1,0 +1,27 @@
+openapi: 3.1.0
+info:
+  title: Nullable Scalar Union Intersection
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    NumericPayload:
+      type: object
+      properties:
+        value:
+          allOf:
+            - anyOf:
+                - type: integer
+                  minimum: 0
+                  maximum: 20
+                - type: 'null'
+            - type: integer
+              minimum: 0
+              maximum: 20
+        nullableChoice:
+          allOf:
+            - anyOf:
+                - type: integer
+                  enum: [5]
+                - type: 'null'
+            - type: [integer, 'null']

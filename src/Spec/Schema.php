@@ -6,8 +6,14 @@ namespace MaxBeckers\OpenApiGenerator\Spec;
 
 class Schema
 {
+    public const REFERENCE_ANNOTATIONS = [
+        'title', 'description', 'default', 'example', 'examples', 'deprecated', 'readOnly', 'writeOnly', '$comment',
+    ];
+
     // Core type
     public ?string $type = null;
+    /** @var list<string> Members of the OpenAPI type keyword, including null when explicitly declared. */
+    public array $types = [];
     public ?string $format = null;
     public ?string $ref = null;        // resolved from $ref
     public ?string $description = null;
@@ -27,6 +33,10 @@ class Schema
     /** @var string[] */
     public array $required = [];
     public Schema|bool|null $additionalProperties = null;
+    public ?Schema $propertyNames = null;
+    public bool $openScalarObject = false;
+    public ?int $minProperties = null;
+    public ?int $maxProperties = null;
 
     // Array
     public ?Schema $items = null;
@@ -38,6 +48,8 @@ class Schema
     public ?int $minLength = null;
     public ?int $maxLength = null;
     public ?string $pattern = null;
+    /** @var list<string> Conjunctive patterns accumulated from schema intersections. */
+    public array $patterns = [];
 
     // Numeric constraints
     public int|float|null $minimum = null;
@@ -57,11 +69,20 @@ class Schema
     public array $oneOf = [];
     /** @var Schema[] */
     public array $anyOf = [];
+    public bool $requiredPropertyUnion = false;
     public ?Schema $not = null;
+    public ?Schema $if = null;
+    public ?Schema $then = null;
+    public ?Schema $else = null;
 
     // Discriminator
     public ?Discriminator $discriminator = null;
 
     /** @var array<string, mixed> */
     public array $extensions = [];
+
+    public function hasType(string $type): bool
+    {
+        return in_array($type, $this->types !== [] ? $this->types : ($this->type !== null ? [$this->type] : []), true);
+    }
 }

@@ -1,0 +1,21 @@
+openapi: 3.1.0
+info:
+  title: GitHub raw Markdown
+  version: 1.0.0
+paths:
+  /markdown/raw:
+    post:
+      operationId: renderRaw
+      tags: [Markdown]
+      requestBody:
+        required: false
+        content:
+          text/plain:
+            schema:
+              type: string
+          text/x-markdown:
+            schema:
+              type: string
+      responses:
+        '204':
+          description: Rendered

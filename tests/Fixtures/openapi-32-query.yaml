@@ -1,0 +1,42 @@
+openapi: 3.2.0
+info:
+  title: QUERY example
+  version: 1.0.0
+tags:
+  - name: Catalog
+    kind: nav
+  - name: Widgets
+    parent: Catalog
+    kind: nav
+paths:
+  /search:
+    query:
+      operationId: search
+      tags: [Widgets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchInput'
+      responses:
+        '200':
+          description: Search result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResult'
+components:
+  schemas:
+    SearchInput:
+      type: object
+      required: [term]
+      properties:
+        term:
+          type: string
+    SearchResult:
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string

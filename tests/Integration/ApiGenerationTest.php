@@ -13,6 +13,9 @@ use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 
 /**
  * Integration tests for server-side and client-side code generation.
@@ -115,6 +118,41 @@ class ApiGenerationTest extends TestCase
             $path = $this->outputDir . '/Api/' . $file;
             $output = shell_exec(PHP_BINARY . ' -l ' . escapeshellarg($path) . ' 2>&1');
             self::assertStringContainsString('No syntax errors', (string) $output, "Syntax error in $file");
+        }
+    }
+
+    public function testResponseRepresentationsGeneratedFilesAreValidPhp(): void
+    {
+        $configs = [];
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            $configs[] = $this->makeClientConfig($adapter);
+        }
+        foreach (FrameworkTarget::cases() as $framework) {
+            $config = $this->makeServerConfig($framework);
+            $config->typedResponses = true;
+            $configs[] = $config;
+        }
+        foreach (['openai-inline-audio-text-success.yaml', 'custom-json-media-alternatives.yaml', 'structured-json-response.yaml', 'status-json-media-types.yaml', 'status-string-media-alternatives.yaml', 'status-model-string-responses.yaml'] as $fixture) {
+            foreach ($configs as $index => $config) {
+                if ($fixture === 'status-string-media-alternatives.yaml' && $config->generationTarget === GenerationTarget::Server && !$config->typedResponses) {
+                    continue;
+                }
+                $config->specFile = $fixture;
+                $config->jsonResponseMediaTypes = ['application/vnd.example.object', 'application/vnd.example.queued'];
+                $config->validationStrategy = ValidationStrategy::NativeMethod;
+                $config->outputDir = $this->outputDir . DIRECTORY_SEPARATOR . $fixture . DIRECTORY_SEPARATOR . $index;
+                $this->service->generate($config, self::FIXTURES_DIR);
+                $files = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator($config->outputDir, FilesystemIterator::SKIP_DOTS),
+                );
+                foreach ($files as $file) {
+                    if (!$file->isFile() || $file->getExtension() !== 'php') {
+                        continue;
+                    }
+                    $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($file->getPathname()) . ' 2>&1');
+                    self::assertStringContainsString('No syntax errors', (string) $output, $file->getPathname());
+                }
+            }
         }
     }
 
@@ -434,7 +472,10 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('AccountsApiController.php');
 
         self::assertStringContainsString('Account::fromRequestArray($data)', $content);
-        self::assertStringContainsString('return new JsonResponse($result->toResponseArray(), 201);', $content);
+        self::assertStringContainsString(
+            'return new JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));',
+            $content,
+        );
     }
 
     public function testLaravelControllerUsesDirectionalDtoMethodsForReadWriteFlags(): void
@@ -446,7 +487,10 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('AccountsApiController.php');
 
         self::assertStringContainsString('Account::fromRequestArray($data)', $content);
-        self::assertStringContainsString('return new \\Illuminate\\Http\\JsonResponse($result->toResponseArray(), 201);', $content);
+        self::assertStringContainsString(
+            'return new \\Illuminate\\Http\\JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));',
+            $content,
+        );
     }
 
     // =========================================================================
@@ -558,7 +602,7 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('OrdersApiClient.php');
 
-        self::assertStringContainsString("'json' => \$body->toRequestArray()", $content);
+        self::assertStringContainsString("'json' => \$body->toRequestJsonValue()", $content);
     }
 
     public function testSymfonyClientDeserializesResponse(): void
@@ -568,7 +612,7 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('OrdersApiClient.php');
 
-        self::assertStringContainsString('Order::fromResponseArray($data)', $content);
+        self::assertStringContainsString('Order::fromResponseArray($data, $jsonShape)', $content);
     }
 
     public function testSymfonyClientDeserializesArrayItems(): void
@@ -578,7 +622,8 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('CatalogApiClient.php');
 
-        self::assertStringContainsString('foreach ($data as $item)', $content);
+        self::assertStringContainsString('foreach ($data as $index => $item)', $content);
+        self::assertStringContainsString('$jsonShape[$index] instanceof \stdClass', $content);
         self::assertStringContainsString('CatalogItem::fromResponseArray(', $content);
     }
 
@@ -628,7 +673,7 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('OrdersApiClient.php');
 
-        self::assertStringContainsString('$result = Order::fromResponseArray($data);', $content);
+        self::assertStringContainsString('$result = Order::fromResponseArray($data, $jsonShape);', $content);
         self::assertStringContainsString('$this->validateNativeResponsePayload($result);', $content);
         self::assertStringContainsString('return $result;', $content);
     }
@@ -673,8 +718,8 @@ class ApiGenerationTest extends TestCase
 
         $content = $this->readApi('AccountsApiClient.php');
 
-        self::assertStringContainsString("'json' => \$body->toRequestArray()", $content);
-        self::assertStringContainsString('Account::fromResponseArray($data)', $content);
+        self::assertStringContainsString("'json' => \$body->toRequestJsonValue()", $content);
+        self::assertStringContainsString('Account::fromResponseArray($data, $jsonShape)', $content);
     }
 
     // =========================================================================
@@ -700,7 +745,7 @@ class ApiGenerationTest extends TestCase
         $content = $this->readApi('OrdersApiClient.php');
 
         self::assertStringContainsString('RequestOptions::JSON', $content);
-        self::assertStringContainsString('$body->toRequestArray()', $content);
+        self::assertStringContainsString('$body->toRequestJsonValue()', $content);
     }
 
     public function testGuzzleClientDecodesJsonResponse(): void
@@ -794,7 +839,7 @@ class ApiGenerationTest extends TestCase
 
         self::assertStringContainsString("'Content-Type', 'application/json'", $content);
         self::assertStringContainsString('$this->streamFactory->createStream(', $content);
-        self::assertStringContainsString('json_encode($body->toRequestArray(), JSON_THROW_ON_ERROR)', $content);
+        self::assertStringContainsString('json_encode($body->toRequestJsonValue(), JSON_THROW_ON_ERROR)', $content);
     }
 
     public function testPsr18ClientFilesAreValidPhp(): void
@@ -884,9 +929,9 @@ class ApiGenerationTest extends TestCase
         if (!is_dir($dir)) {
             return;
         }
-        $files = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
+        $files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
         );
         foreach ($files as $file) {
             $file->isDir() ? rmdir($file->getRealPath()) : unlink($file->getRealPath());

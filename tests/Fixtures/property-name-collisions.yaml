@@ -12,3 +12,7 @@ components:
           type: string
         record_id:
           type: string
+        class:
+          type: string
+        class_:
+          type: string

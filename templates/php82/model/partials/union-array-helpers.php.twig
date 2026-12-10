@@ -1,0 +1,59 @@
+{% if schema.structure.isUnionWrapper %}
+
+    /**
+     * @param list<mixed> $matches
+     */
+    private static function unionArrayValue(mixed $value, bool $request, array $matches): mixed
+    {
+        foreach ($matches as $match) {
+            if (is_object($match) && !$match instanceof \stdClass) {
+                $method = $request ? 'toRequestArray' : 'toResponseArray';
+                if (is_callable([$match, $method])) {
+                    $serialized = $match->$method();
+                    if (is_array($value) && is_array($serialized)) {
+                        $ordered = [];
+                        foreach ($value as $key => $_) {
+                            if (array_key_exists($key, $serialized)) {
+                                $ordered[$key] = $serialized[$key];
+                            }
+                        }
+                        foreach ($serialized as $key => $item) {
+                            if (!array_key_exists($key, $ordered)) {
+                                $ordered[$key] = $item;
+                            }
+                        }
+
+                        return $ordered;
+                    }
+
+                    return $serialized;
+                }
+            }
+        }
+
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        $arrayMatch = null;
+        foreach ($matches as $match) {
+            if (is_array($match) && array_is_list($match) && array_is_list($value)
+                && count($match) === count($value)
+            ) {
+                $arrayMatch = $match;
+                break;
+            }
+        }
+
+        $result = [];
+        foreach ($value as $key => $item) {
+            $result[$key] = self::unionArrayValue(
+                $item,
+                $request,
+                $arrayMatch !== null && array_key_exists($key, $arrayMatch) ? [$arrayMatch[$key]] : [],
+            );
+        }
+
+        return $result;
+    }
+{% endif %}

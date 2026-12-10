@@ -1,0 +1,20 @@
+{% if hasMultipleRequestMediaTypes %}
+    /** @param list<string> $allowed */
+    private function resolveRequestMediaType(string $requested, array $allowed): string
+    {
+        $requestedMediaType = strtolower(trim(explode(';', $requested, 2)[0]));
+        foreach ($allowed as $contentType) {
+            $declaredMediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+            if ($requestedMediaType === $declaredMediaType) {
+                return $contentType;
+            }
+        }
+
+        throw new \InvalidArgumentException(sprintf(
+            'Unsupported request media type "%s". Expected one of: %s.',
+            $requested,
+            implode(', ', $allowed),
+        ));
+    }
+
+{% endif %}

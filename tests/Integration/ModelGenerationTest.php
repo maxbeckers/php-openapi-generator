@@ -10,6 +10,9 @@ use MaxBeckers\OpenApiGenerator\FileWriter\FileWriter;
 use MaxBeckers\OpenApiGenerator\Loader\OpenApiLoader;
 use MaxBeckers\OpenApiGenerator\Service\OpenApiService;
 use PHPUnit\Framework\TestCase;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 
 class ModelGenerationTest extends TestCase
 {
@@ -115,7 +118,7 @@ class ModelGenerationTest extends TestCase
 
         self::assertStringContainsString('public static function fromRequestArray(array $data): Account', $content);
         self::assertStringContainsString("unset(\$data['id']);", $content);
-        self::assertStringContainsString('public static function fromResponseArray(array $data): Account', $content);
+        self::assertStringContainsString('public static function fromResponseArray(array $data, mixed $responseJsonValue = null): Account', $content);
         self::assertStringContainsString("unset(\$data['password']);", $content);
         self::assertStringContainsString('public function toRequestArray(): array', $content);
         self::assertStringContainsString('public function toResponseArray(): array', $content);
@@ -260,9 +263,7 @@ PHP;
         self::assertStringContainsString('#[Assert\\Range(min: 1, max: 9, groups: ', $content);
         self::assertStringContainsString('#[Assert\\DivisibleBy(value: 2, groups: ', $content);
         self::assertStringContainsString('#[Assert\\Count(min: 1, max: 3, groups: ', $content);
-        self::assertStringContainsString('#[Assert\\Choice(choices: array (', $content);
-        self::assertStringContainsString("0 => 'active'", $content);
-        self::assertStringContainsString("1 => 'archived'", $content);
+        self::assertStringContainsString("#[Assert\\Choice(choices: ['active', 'archived'], groups: ", $content);
     }
 
     public function testNativeValidationMethodsCoverAllValidationTypes(): void
@@ -413,9 +414,9 @@ PHP;
         if (!is_dir($dir)) {
             return;
         }
-        $files = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
+        $files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
         );
         foreach ($files as $file) {
             $file->isDir() ? rmdir($file->getRealPath()) : unlink($file->getRealPath());
