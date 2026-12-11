@@ -64,17 +64,18 @@ final class GeneratedCodeQualityTest extends TestCase
             }
 
             $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixer)
-                . ' fix --dry-run --config='
+                . ' fix --dry-run --allow-unsupported-php-version=yes --config='
                 . escapeshellarg($temporaryQualityDir . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php');
             exec($command . ' 2>&1', $output, $exitCode);
             self::assertNotSame(0, $exitCode, 'A missing generated directory must not pass a default check.');
+            self::assertStringContainsString('Finder', implode("\n", $output));
 
             foreach ($methods as $rule => $body) {
                 if (file_put_contents($path, "<?php\n\ndeclare(strict_types=1);\n\nclass Model\n{\n" . $body . "}\n") === false) {
                     throw new RuntimeException('Unable to write the temporary model file.');
                 }
                 $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixer)
-                    . ' fix --dry-run --verbose --path-mode=override --config='
+                    . ' fix --dry-run --verbose --allow-unsupported-php-version=yes --path-mode=override --config='
                     . escapeshellarg($temporaryQualityDir . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php')
                     . ' ' . escapeshellarg($path);
                 $output = [];
