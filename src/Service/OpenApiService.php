@@ -96,6 +96,15 @@ readonly class OpenApiService
         return [$diagnostics, $this->fileWriter->check(FilePath::resolve($config->outputDir, $configDir), $files)];
     }
 
+    /**
+     * Remove owned, unmodified generated files in the configured output directory.
+     */
+    public function clean(GeneratorConfig $config, string $configDir): void
+    {
+        $outputDir = FilePath::resolve($config->outputDir, $configDir);
+        $this->fileWriter->clean($outputDir);
+    }
+
     /** @return array<string, string> */
     private function prepare(GeneratorConfig $config, string $configDir, DiagnosticBag $diagnostics): array
     {
@@ -492,16 +501,6 @@ readonly class OpenApiService
         $symbols[$key] = $name;
     }
 
-    /**
-     * Remove owned, unmodified generated files in the configured output directory.
-     */
-    public function clean(GeneratorConfig $config, string $configDir): void
-    {
-        $outputDir = FilePath::resolve($config->outputDir, $configDir);
-        $this->fileWriter->clean($outputDir);
-    }
-
-
     private function findTemplatesDir(): string
     {
         $candidates = [
@@ -518,5 +517,4 @@ readonly class OpenApiService
 
         throw new RuntimeException('Could not locate the templates/ directory.');
     }
-
 }

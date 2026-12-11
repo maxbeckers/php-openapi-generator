@@ -96,6 +96,26 @@ class OrphanSchema
         return $data;
     }
 
+    public function toRequestJsonValue(): mixed
+    {
+        $data = $this->toRequestArray();
+        if (array_key_exists('value', $data)) {
+            $data['value'] = self::directionalJsonValue($this->value, $data['value'], true);
+        }
+
+        return (object) $data;
+    }
+
+    public function toResponseJsonValue(): mixed
+    {
+        $data = $this->toResponseArray();
+        if (array_key_exists('value', $data)) {
+            $data['value'] = self::directionalJsonValue($this->value, $data['value'], false);
+        }
+
+        return (object) $data;
+    }
+
     private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
     {
         if (is_object($value)) {
@@ -115,25 +135,6 @@ class OrphanSchema
         }
 
         return $serialized;
-    }
-    public function toRequestJsonValue(): mixed
-    {
-        $data = $this->toRequestArray();
-        if (array_key_exists('value', $data)) {
-            $data['value'] = self::directionalJsonValue($this->value, $data['value'], true);
-        }
-
-        return (object) $data;
-    }
-
-    public function toResponseJsonValue(): mixed
-    {
-        $data = $this->toResponseArray();
-        if (array_key_exists('value', $data)) {
-            $data['value'] = self::directionalJsonValue($this->value, $data['value'], false);
-        }
-
-        return (object) $data;
     }
 
     private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed

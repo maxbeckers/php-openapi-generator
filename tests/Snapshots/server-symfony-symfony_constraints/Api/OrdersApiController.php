@@ -22,6 +22,87 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 abstract class OrdersApiController implements OrdersApiInterface
 {
+    private readonly ValidatorInterface $validator;
+
+    public function __construct(?ValidatorInterface $validator = null)
+    {
+        $this->validator = $validator ?? Validation::createValidatorBuilder()
+            ->enableAttributeMapping()
+            ->getValidator();
+    }
+
+    #[Route('/orders', methods: ['POST'])]
+    public function createOrderAction(Request $request): JsonResponse
+    {
+        if (str_starts_with(ltrim($request->getContent()), '[')) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
+        }
+        $body = $this->parseJsonRequestBody($request, static fn(array $data): CreateOrderRequest => CreateOrderRequest::fromRequestArray($data));
+
+        try {
+            $this->validateSymfonyRequestPayload($body);
+        } catch (\InvalidArgumentException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException($exception->getMessage(), $exception);
+        }
+
+        $result = $this->createOrder(
+            body: $body,
+        );
+        $this->validateSymfonyResponsePayload($result);
+        $jsonContentTypes = [201 => 'application/json'];
+
+        return new JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));
+    }
+
+    /**
+     * Create an order
+     */
+    public function createOrder(CreateOrderRequest $body): Order
+    {
+        throw new \BadMethodCallException('Override createOrder() or createOrderAction() to implement this operation.');
+    }
+
+    /**
+     * Decodes the JSON request body and hydrates it with the given factory.
+     *
+     * @template T of object
+     *
+     * @param \Closure(array<array-key, mixed>): T $factory
+     *
+     * @throws \Symfony\Component\HttpKernel\Exception\BadRequestHttpException when the body is missing, malformed or cannot be hydrated
+     *
+     * @return ($required is true ? T : T|null)
+     */
+    protected function parseJsonRequestBody(Request $request, \Closure $factory, bool $required = true): ?object
+    {
+        $content = $request->getContent();
+        if (trim($content) === '') {
+            if ($required) {
+                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
+            }
+
+            return null;
+        }
+
+        try {
+            $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is not valid JSON.', $exception);
+        }
+
+        if (!is_array($data)) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object or array.');
+        }
+
+        try {
+            return $factory($data);
+        } catch (\InvalidArgumentException $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body: ' . $exception->getMessage(), $exception);
+        } catch (\TypeError|\ValueError $exception) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body.', $exception);
+        }
+    }
+
     /**
      * @param array<int, string> $contentTypes
      */
@@ -42,15 +123,6 @@ abstract class OrdersApiController implements OrdersApiInterface
         return $contentType !== null
             ? ['Content-Type' => $contentType]
             : [];
-    }
-
-    private readonly ValidatorInterface $validator;
-
-    public function __construct(?ValidatorInterface $validator = null)
-    {
-        $this->validator = $validator ?? Validation::createValidatorBuilder()
-            ->enableAttributeMapping()
-            ->getValidator();
     }
 
     /**
@@ -119,77 +191,5 @@ abstract class OrdersApiController implements OrdersApiInterface
         foreach ($value as $item) {
             $this->validateSymfonyResponsePayload($item, $visited);
         }
-    }
-
-    /**
-     * Decodes the JSON request body and hydrates it with the given factory.
-     *
-     * @template T of object
-     *
-     * @param \Closure(array<array-key, mixed>): T $factory
-     *
-     * @throws \Symfony\Component\HttpKernel\Exception\BadRequestHttpException when the body is missing, malformed or cannot be hydrated
-     *
-     * @return ($required is true ? T : T|null)
-     */
-    protected function parseJsonRequestBody(Request $request, \Closure $factory, bool $required = true): ?object
-    {
-        $content = $request->getContent();
-        if (trim($content) === '') {
-            if ($required) {
-                throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is required.');
-            }
-
-            return null;
-        }
-
-        try {
-            $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException $exception) {
-            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body is not valid JSON.', $exception);
-        }
-
-        if (!is_array($data)) {
-            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object or array.');
-        }
-
-        try {
-            return $factory($data);
-        } catch (\InvalidArgumentException $exception) {
-            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body: ' . $exception->getMessage(), $exception);
-        } catch (\TypeError|\ValueError $exception) {
-            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Invalid request body.', $exception);
-        }
-    }
-
-    #[Route('/orders', methods: ['POST'])]
-    public function createOrderAction(Request $request): JsonResponse
-    {
-        if (str_starts_with(ltrim($request->getContent()), '[')) {
-            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
-        }
-        $body = $this->parseJsonRequestBody($request, static fn(array $data): CreateOrderRequest => CreateOrderRequest::fromRequestArray($data));
-
-        try {
-            $this->validateSymfonyRequestPayload($body);
-        } catch (\InvalidArgumentException $exception) {
-            throw new \Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException($exception->getMessage(), $exception);
-        }
-
-        $result = $this->createOrder(
-            body: $body,
-        );
-        $this->validateSymfonyResponsePayload($result);
-        $jsonContentTypes = [201 => 'application/json'];
-
-        return new JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));
-    }
-
-    /**
-     * Create an order
-     */
-    public function createOrder(CreateOrderRequest $body): Order
-    {
-        throw new \BadMethodCallException('Override createOrder() or createOrderAction() to implement this operation.');
     }
 }

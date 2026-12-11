@@ -3,6 +3,7 @@
     or schema.structure.isUnionWrapper
     or ((schema.identity.schema.oneOf is not empty or schema.identity.schema.anyOf is not empty) and schema.identity.schema.discriminator is null)
 ) %}
+
 {% if config.validationStrategy.name == 'NativeMethod' %}
     /**
      * @return list<string>
@@ -59,9 +60,7 @@
         return is_object($value) && method_exists($value, 'toArray') ? $value->toArray() : $value;
     }
 
-{% include 'model/partials/validate-schema-value.php.twig' -%}
-{% include 'model/partials/validation-helpers.php.twig' %}
+{% include 'model/partials/validate-schema-value.php.twig' %}
 
-    private const VALIDATION_SCHEMA = {{ schema.validation.schema|php_export_array }};
-    private const VALIDATION_SCHEMAS = {{ schema.validation.schemas|php_export_array }};
+{% include 'model/partials/validation-helpers.php.twig' -%}
 {% endif %}

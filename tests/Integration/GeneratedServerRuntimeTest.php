@@ -127,6 +127,51 @@ final class GeneratedServerRuntimeTest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{FrameworkTarget, string, array<string, string>, string}>
+     */
+    public static function invalidRequests(): iterable
+    {
+        foreach (self::frameworks() as $name => [$framework]) {
+            yield $name . ' invalid int' => [$framework, '/widgets/w1?limit=five', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "limit".'];
+            yield $name . ' invalid bool' => [$framework, '/widgets/w1?includeArchived=maybe', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "includeArchived".'];
+            yield $name . ' invalid enum' => [$framework, '/widgets/w1?status=deleted', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "status".'];
+            yield $name . ' invalid date' => [$framework, '/widgets/w1?since=02.01.2026', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "since".'];
+            yield $name . ' invalid list item' => [$framework, '/widgets/w1?ids=1,x', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "ids".'];
+            yield $name . ' missing header' => [$framework, '/widgets/w1', [], 'Missing required parameter "X-Request-ID".'];
+        }
+    }
+
+    public static function nullableMultipartEnumFixtures(): iterable
+    {
+        yield 'explicit JSON' => ['multipart-nullable-json-enum.yaml', false];
+        yield 'assumed JSON' => ['multipart-assumed-json-enum.yaml', true];
+    }
+
+    /**
+     * @return iterable<string, array{FrameworkTarget, string, string}>
+     */
+    public static function malformedBodies(): iterable
+    {
+        foreach (self::frameworks() as $name => [$framework]) {
+            yield $name . ' missing body' => [$framework, '', 'Request body is required.'];
+            yield $name . ' invalid json' => [$framework, '{"name":', 'Request body is not valid JSON.'];
+            yield $name . ' scalar json' => [$framework, '"Gizmo"', 'Request body must be a JSON object or array.'];
+            yield $name . ' wrong property type' => [$framework, '{"name":5}', 'Invalid request body.'];
+        }
+    }
+
+    /**
+     * @return iterable<string, array{FrameworkTarget, ValidationStrategy}>
+     */
+    public static function requestValidationStrategies(): iterable
+    {
+        foreach (self::frameworks() as $name => [$framework]) {
+            yield $name . ' native' => [$framework, ValidationStrategy::NativeMethod];
+            yield $name . ' symfony constraints' => [$framework, ValidationStrategy::SymfonyConstraints];
+        }
+    }
+
     #[DataProvider('frameworks')]
     public function testPathOnlyControllerDeclaresItsResponseAndQueryMapHelpers(FrameworkTarget $framework): void
     {
@@ -595,21 +640,6 @@ final class GeneratedServerRuntimeTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{FrameworkTarget, string, array<string, string>, string}>
-     */
-    public static function invalidRequests(): iterable
-    {
-        foreach (self::frameworks() as $name => [$framework]) {
-            yield $name . ' invalid int' => [$framework, '/widgets/w1?limit=five', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "limit".'];
-            yield $name . ' invalid bool' => [$framework, '/widgets/w1?includeArchived=maybe', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "includeArchived".'];
-            yield $name . ' invalid enum' => [$framework, '/widgets/w1?status=deleted', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "status".'];
-            yield $name . ' invalid date' => [$framework, '/widgets/w1?since=02.01.2026', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "since".'];
-            yield $name . ' invalid list item' => [$framework, '/widgets/w1?ids=1,x', ['HTTP_X_REQUEST_ID' => 'r'], 'Invalid value for parameter "ids".'];
-            yield $name . ' missing header' => [$framework, '/widgets/w1', [], 'Missing required parameter "X-Request-ID".'];
-        }
-    }
-
-    /**
      * @param array<string, string> $server
      */
     #[DataProvider('invalidRequests')]
@@ -850,12 +880,6 @@ final class GeneratedServerRuntimeTest extends TestCase
         } finally {
             unlink($file);
         }
-    }
-
-    public static function nullableMultipartEnumFixtures(): iterable
-    {
-        yield 'explicit JSON' => ['multipart-nullable-json-enum.yaml', false];
-        yield 'assumed JSON' => ['multipart-assumed-json-enum.yaml', true];
     }
 
     #[DataProvider('frameworks')]
@@ -3240,19 +3264,6 @@ final class GeneratedServerRuntimeTest extends TestCase
         self::assertSame('Gizmo', $controller->calls['touchWidget'][1]->name);
     }
 
-    /**
-     * @return iterable<string, array{FrameworkTarget, string, string}>
-     */
-    public static function malformedBodies(): iterable
-    {
-        foreach (self::frameworks() as $name => [$framework]) {
-            yield $name . ' missing body' => [$framework, '', 'Request body is required.'];
-            yield $name . ' invalid json' => [$framework, '{"name":', 'Request body is not valid JSON.'];
-            yield $name . ' scalar json' => [$framework, '"Gizmo"', 'Request body must be a JSON object or array.'];
-            yield $name . ' wrong property type' => [$framework, '{"name":5}', 'Invalid request body.'];
-        }
-    }
-
     #[DataProvider('malformedBodies')]
     public function testMalformedRequestBodiesAreRejectedAsBadRequests(FrameworkTarget $framework, string $content, string $message): void
     {
@@ -3267,17 +3278,6 @@ final class GeneratedServerRuntimeTest extends TestCase
         }
 
         self::assertArrayNotHasKey('createWidget', $controller->calls);
-    }
-
-    /**
-     * @return iterable<string, array{FrameworkTarget, ValidationStrategy}>
-     */
-    public static function requestValidationStrategies(): iterable
-    {
-        foreach (self::frameworks() as $name => [$framework]) {
-            yield $name . ' native' => [$framework, ValidationStrategy::NativeMethod];
-            yield $name . ' symfony constraints' => [$framework, ValidationStrategy::SymfonyConstraints];
-        }
     }
 
     #[DataProvider('frameworks')]

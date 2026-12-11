@@ -29,6 +29,19 @@ final class OperationSecurityMetadataTest extends TestCase
         $this->removeGeneratedCodeOutput();
     }
 
+    /** @return iterable<string, array{GenerationTarget, FrameworkTarget, HttpClientAdapter, bool}> */
+    public static function targets(): iterable
+    {
+        foreach (FrameworkTarget::cases() as $framework) {
+            yield 'server-' . $framework->value => [GenerationTarget::Server, $framework, HttpClientAdapter::SymfonyHttpClient, false];
+        }
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            foreach ([true, false] as $security) {
+                yield 'client-' . $adapter->value . '-' . (int) $security => [GenerationTarget::Client, FrameworkTarget::None, $adapter, $security];
+            }
+        }
+    }
+
     #[DataProvider('targets')]
     public function testEffectiveRequirementsForAllTargets(
         GenerationTarget $target,
@@ -70,19 +83,6 @@ final class OperationSecurityMetadataTest extends TestCase
             ],
         ], $class::OPERATIONS);
         $this->assertAllGeneratedFilesLint($output);
-    }
-
-    /** @return iterable<string, array{GenerationTarget, FrameworkTarget, HttpClientAdapter, bool}> */
-    public static function targets(): iterable
-    {
-        foreach (FrameworkTarget::cases() as $framework) {
-            yield 'server-' . $framework->value => [GenerationTarget::Server, $framework, HttpClientAdapter::SymfonyHttpClient, false];
-        }
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            foreach ([true, false] as $security) {
-                yield 'client-' . $adapter->value . '-' . (int) $security => [GenerationTarget::Client, FrameworkTarget::None, $adapter, $security];
-            }
-        }
     }
 
     public function testFilteringAppliesToPathsAndWebhooks(): void

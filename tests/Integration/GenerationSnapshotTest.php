@@ -34,6 +34,57 @@ final class GenerationSnapshotTest extends TestCase
         $this->removeGeneratedCodeOutput();
     }
 
+    /**
+     * @return iterable<string, array{string, GeneratorConfig}>
+     */
+    public static function generationCases(): iterable
+    {
+        foreach ([
+            'models-default' => [true, true],
+            'models-mutable' => [false, true],
+            'models-no-constructor' => [true, false],
+        ] as $case => [$readonly, $constructor]) {
+            $config = self::baseConfig();
+            $config->apiNamespace = '';
+            $config->apiOutputDir = '';
+            $config->phpReadonly = $readonly;
+            $config->generateConstructor = $constructor;
+            if (!$constructor) {
+                $config->disableBuiltinPlugins = true;
+            }
+            yield $case => [$case, $config];
+        }
+
+        foreach (FrameworkTarget::cases() as $framework) {
+            foreach (ValidationStrategy::cases() as $validation) {
+                if ($framework === FrameworkTarget::Psr15 && $validation === ValidationStrategy::LaravelValidation) {
+                    continue;
+                }
+                $case = 'server-' . $framework->value . '-' . $validation->value;
+                $config = self::baseConfig();
+                $config->generationTarget = GenerationTarget::Server;
+                $config->frameworkTarget = $framework;
+                $config->validationStrategy = $validation;
+                $config->validateServerRequest = $validation !== ValidationStrategy::None;
+                $config->validateServerResponse = $validation !== ValidationStrategy::None;
+                yield $case => [$case, $config];
+            }
+        }
+
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            foreach (ValidationStrategy::cases() as $validation) {
+                $case = 'client-' . $adapter->value . '-' . $validation->value;
+                $config = self::baseConfig();
+                $config->generationTarget = GenerationTarget::Client;
+                $config->httpClient = $adapter;
+                $config->validationStrategy = $validation;
+                $config->validateClientRequest = $validation !== ValidationStrategy::None;
+                $config->validateClientResponse = $validation !== ValidationStrategy::None;
+                yield $case => [$case, $config];
+            }
+        }
+    }
+
     #[DataProvider('generationCases')]
     public function testGenerationMatchesSnapshot(string $case, GeneratorConfig $config): void
     {
@@ -124,57 +175,6 @@ final class GenerationSnapshotTest extends TestCase
         $model = file_get_contents($outputDir . DIRECTORY_SEPARATOR . 'Model' . DIRECTORY_SEPARATOR . 'Address.php');
         self::assertNotFalse($model);
         self::assertStringNotContainsString('readonly class Address', $model);
-    }
-
-    /**
-     * @return iterable<string, array{string, GeneratorConfig}>
-     */
-    public static function generationCases(): iterable
-    {
-        foreach ([
-            'models-default' => [true, true],
-            'models-mutable' => [false, true],
-            'models-no-constructor' => [true, false],
-        ] as $case => [$readonly, $constructor]) {
-            $config = self::baseConfig();
-            $config->apiNamespace = '';
-            $config->apiOutputDir = '';
-            $config->phpReadonly = $readonly;
-            $config->generateConstructor = $constructor;
-            if (!$constructor) {
-                $config->disableBuiltinPlugins = true;
-            }
-            yield $case => [$case, $config];
-        }
-
-        foreach (FrameworkTarget::cases() as $framework) {
-            foreach (ValidationStrategy::cases() as $validation) {
-                if ($framework === FrameworkTarget::Psr15 && $validation === ValidationStrategy::LaravelValidation) {
-                    continue;
-                }
-                $case = 'server-' . $framework->value . '-' . $validation->value;
-                $config = self::baseConfig();
-                $config->generationTarget = GenerationTarget::Server;
-                $config->frameworkTarget = $framework;
-                $config->validationStrategy = $validation;
-                $config->validateServerRequest = $validation !== ValidationStrategy::None;
-                $config->validateServerResponse = $validation !== ValidationStrategy::None;
-                yield $case => [$case, $config];
-            }
-        }
-
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            foreach (ValidationStrategy::cases() as $validation) {
-                $case = 'client-' . $adapter->value . '-' . $validation->value;
-                $config = self::baseConfig();
-                $config->generationTarget = GenerationTarget::Client;
-                $config->httpClient = $adapter;
-                $config->validationStrategy = $validation;
-                $config->validateClientRequest = $validation !== ValidationStrategy::None;
-                $config->validateClientResponse = $validation !== ValidationStrategy::None;
-                yield $case => [$case, $config];
-            }
-        }
     }
 
     private static function baseConfig(): GeneratorConfig

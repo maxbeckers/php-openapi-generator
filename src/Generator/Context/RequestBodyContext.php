@@ -44,18 +44,15 @@ readonly class RequestBodyContext
         return false;
     }
 
-
     public function multipartRequestModelType(): string
     {
         return explode('|', $this->type ?? '')[0];
     }
 
-
     public function jsonRequestModelType(): string
     {
         return explode('|', $this->type ?? '')[1] ?? '';
     }
-
 
     /**
      * PHP type for an operation body parameter, using short class names.
@@ -84,7 +81,6 @@ readonly class RequestBodyContext
         return str_contains($type, '|') ? $type . '|null' : '?' . $type;
     }
 
-
     public function requestBodyIsModel(): bool
     {
         return $this->type !== null
@@ -92,7 +88,6 @@ readonly class RequestBodyContext
             && !str_contains($this->type, '|')
             && !str_ends_with($this->type, '[]');
     }
-
 
     public function requestBodyDocType(): ?string
     {
@@ -118,7 +113,6 @@ readonly class RequestBodyContext
         return implode('|', $types);
     }
 
-
     public function requestBodyWireExpression(bool $nullable = false, bool $json = false): string
     {
         $method = $json ? 'toRequestJsonValue()' : 'toRequestArray()';
@@ -134,5 +128,4 @@ readonly class RequestBodyContext
 
         return '$body';
     }
-
 }

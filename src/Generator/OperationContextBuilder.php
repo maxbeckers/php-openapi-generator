@@ -194,5 +194,4 @@ readonly class OperationContextBuilder
 
         return implode('\\', $parts) . '\\Api';
     }
-
 }

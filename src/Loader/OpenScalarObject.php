@@ -35,5 +35,4 @@ final class OpenScalarObject
 
         return count($schema[OpenApi::REQUIRED]) === count($schema[OpenApi::PROPERTIES]);
     }
-
 }

@@ -19,6 +19,58 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 final class CatalogApiClient implements CatalogApiClientInterface
 {
+    private readonly ValidatorInterface $validator;
+
+    public function __construct(
+        private readonly HttpClientInterface $httpClient,
+        private readonly string $baseUrl,
+        ?ValidatorInterface $validator = null,
+    ) {
+        $this->validator = $validator ?? Validation::createValidatorBuilder()
+            ->enableAttributeMapping()
+            ->getValidator();
+    }
+
+    /**
+     * List catalog items
+     * @return list<\Generated\Model\CatalogItem>
+     */
+    public function listCatalogItems(): array
+    {
+        $url = rtrim($this->baseUrl, '/') . '/catalog/items';
+        $headers = [];
+        $headers['Accept'] = 'application/json';
+        $response = $this->httpClient->request(
+            'GET',
+            $url,
+            [
+                'headers' => $headers,
+            ],
+        );
+        $statusCode = $response->getStatusCode();
+        $this->assertSuccessfulStatus($statusCode, 'listCatalogItems');
+        $defaultEncoding = match (true) {
+            $statusCode === 200 => 'json',
+            default => null,
+        };
+        $responseBody = $response->getContent(false);
+        $data = $this->decodeResponseBody($response->getHeaders(false)['content-type'][0] ?? '', $responseBody, 'listCatalogItems', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !array_is_list($data) || !is_array($jsonShape)) {
+            throw new \UnexpectedValueException('Expected a JSON array response for listCatalogItems.');
+        }
+        $result = [];
+        foreach ($data as $index => $item) {
+            if (!is_array($item) || !$jsonShape[$index] instanceof \stdClass) {
+                throw new \UnexpectedValueException('Expected each listCatalogItems response item to be a JSON object.');
+            }
+            $result[] = CatalogItem::fromResponseArray($item, $jsonShape[$index]);
+        }
+        $this->validateSymfonyResponsePayload($result);
+
+        return $result;
+    }
+
     private function assertSuccessfulStatus(int $statusCode, string $operationId): void
     {
         if ($statusCode < 200 || $statusCode >= 300) {
@@ -115,18 +167,6 @@ final class CatalogApiClient implements CatalogApiClientInterface
         }
     }
 
-    private readonly ValidatorInterface $validator;
-
-    public function __construct(
-        private readonly HttpClientInterface $httpClient,
-        private readonly string $baseUrl,
-        ?ValidatorInterface $validator = null,
-    ) {
-        $this->validator = $validator ?? Validation::createValidatorBuilder()
-            ->enableAttributeMapping()
-            ->getValidator();
-    }
-
     /**
      * @param \SplObjectStorage<object, mixed>|null $visited
      */
@@ -159,45 +199,5 @@ final class CatalogApiClient implements CatalogApiClientInterface
         foreach ($value as $item) {
             $this->validateSymfonyResponsePayload($item, $visited);
         }
-    }
-
-    /**
-     * List catalog items
-     * @return list<\Generated\Model\CatalogItem>
-     */
-    public function listCatalogItems(): array
-    {
-        $url = rtrim($this->baseUrl, '/') . '/catalog/items';
-        $headers = [];
-        $headers['Accept'] = 'application/json';
-        $response = $this->httpClient->request(
-            'GET',
-            $url,
-            [
-                'headers' => $headers,
-            ],
-        );
-        $statusCode = $response->getStatusCode();
-        $this->assertSuccessfulStatus($statusCode, 'listCatalogItems');
-        $defaultEncoding = match (true) {
-            $statusCode === 200 => 'json',
-            default => null,
-        };
-        $responseBody = $response->getContent(false);
-        $data = $this->decodeResponseBody($response->getHeaders(false)['content-type'][0] ?? '', $responseBody, 'listCatalogItems', $defaultEncoding, ['application/json']);
-        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($data) || !array_is_list($data) || !is_array($jsonShape)) {
-            throw new \UnexpectedValueException('Expected a JSON array response for listCatalogItems.');
-        }
-        $result = [];
-        foreach ($data as $index => $item) {
-            if (!is_array($item) || !$jsonShape[$index] instanceof \stdClass) {
-                throw new \UnexpectedValueException('Expected each listCatalogItems response item to be a JSON object.');
-            }
-            $result[] = CatalogItem::fromResponseArray($item, $jsonShape[$index]);
-        }
-        $this->validateSymfonyResponsePayload($result);
-
-        return $result;
     }
 }

@@ -45,33 +45,6 @@ final class ResponseRepresentationRules
         return $this->isStringSuccessAlternative($operation->responses[$status], !$multipleBodyStatuses);
     }
 
-    private function isStringSuccessAlternative(Response $response, bool $requireJsonAndRaw): bool
-    {
-        $content = $response->content;
-        if ($content === [] || ($requireJsonAndRaw && count($content) < 2)) {
-            return false;
-        }
-
-        $seen = [];
-        $hasJson = false;
-        $hasRaw = false;
-        foreach ($content as $mediaType => $media) {
-            $normalized = $this->normalize($mediaType);
-            $kind = $this->kind($mediaType);
-            if (str_contains($normalized, '*') || isset($seen[$normalized])
-                || !in_array($kind, ['json', 'text', 'binary'], true)
-                || !$this->isPlainString($media->schema, $kind === 'json')
-            ) {
-                return false;
-            }
-            $seen[$normalized] = true;
-            $hasJson = $hasJson || $kind === 'json';
-            $hasRaw = $hasRaw || $kind !== 'json';
-        }
-
-        return !$requireJsonAndRaw || ($hasJson && $hasRaw);
-    }
-
     public function hasSingleBodySuccess(Operation $operation, string $status): bool
     {
         if (preg_match('/^2[0-9]{2}$/', $status) !== 1 || !isset($operation->responses[$status])) {
@@ -87,21 +60,6 @@ final class ResponseRepresentationRules
         }
 
         return true;
-    }
-
-    private function isPlainString(?Schema $schema, bool $json): bool
-    {
-        return $schema !== null && $this->isUnconstrainedRawString($schema)
-            && in_array($schema->types, [[], ['string']], true)
-            && (!$json || $schema->format === null)
-            && $schema->pattern === null
-            && $schema->properties === [] && $schema->required === []
-            && $schema->additionalProperties === null && $schema->propertyNames === null
-            && $schema->minProperties === null && $schema->maxProperties === null
-            && $schema->items === null && $schema->minItems === null && $schema->maxItems === null
-            && !$schema->uniqueItems && $schema->minimum === null && $schema->maximum === null
-            && !$schema->exclusiveMinimum && !$schema->exclusiveMaximum && $schema->multipleOf === null
-            && $schema->discriminator === null && !$schema->openScalarObject && !$schema->requiredPropertyUnion;
     }
 
     public function supportsUntypedJsonErrorAlternatives(Response $response): bool
@@ -357,43 +315,6 @@ final class ResponseRepresentationRules
         return true;
     }
 
-    private function supportsServerSentEventBinaryAlternatives(Operation $operation, string $status): bool
-    {
-        if (preg_match('/^2[0-9]{2}$/', $status) !== 1
-            || !$this->hasSingleBodySuccess($operation, $status)
-        ) {
-            return false;
-        }
-
-        $response = $operation->responses[$status] ?? null;
-        if ($response === null || count($response->content) < 2) {
-            return false;
-        }
-
-        $streamCount = 0;
-        $binaryCount = 0;
-        $seen = [];
-        foreach ($response->content as $mediaType => $media) {
-            $normalized = $this->normalize($mediaType);
-            if (str_contains($normalized, '*') || isset($seen[$normalized]) || $media->schema === null) {
-                return false;
-            }
-            $seen[$normalized] = true;
-
-            if ($normalized === 'text/event-stream') {
-                ++$streamCount;
-                continue;
-            }
-
-            if ($this->kind($mediaType) !== 'binary' || !$this->isPlainString($media->schema, false)) {
-                return false;
-            }
-            ++$binaryCount;
-        }
-
-        return $streamCount === 1 && $binaryCount > 0;
-    }
-
     public function supportsServerSentEventJsonAlternative(
         Operation $operation,
         string $status,
@@ -429,84 +350,6 @@ final class ResponseRepresentationRules
         return $streamCount === 1
             && count($jsonResponse->content) === 1
             && $this->supportsSingleServerJsonObjectModel($jsonResponse, $components);
-    }
-
-    private function supportsSingleServerJsonObjectModel(Response $response, Components $components): bool
-    {
-        if (count($response->content) !== 1) {
-            return false;
-        }
-
-        $type = (string) array_key_first($response->content);
-        $reference = $response->content[$type]->schema;
-        if (str_contains($type, '*') || $this->kind($type) !== 'json'
-            || $reference === null || !$this->isBareComponentReference($reference) || $reference->ref === null
-        ) {
-            return false;
-        }
-
-        $name = SchemaReference::componentName($reference->ref);
-        $schema = $components->schemas[$name] ?? null;
-
-        return $schema !== null && $this->isGeneratedObjectModel($schema, $components, [$name => true]);
-    }
-
-    /**
-     * @param array<string, true> $activeReferences
-     */
-    private function isGeneratedObjectModel(Schema $schema, Components $components, array $activeReferences): bool
-    {
-        if ($schema->nullable || in_array('null', $schema->types, true)
-            || !in_array($schema->types, [[], [OpenApi::TYPE_OBJECT]], true)
-            || ($schema->type !== null && $schema->type !== OpenApi::TYPE_OBJECT)
-            || $schema->enum !== null || $schema->hasConst || $schema->oneOf !== [] || $schema->anyOf !== []
-        ) {
-            return false;
-        }
-
-        if ($schema->ref !== null) {
-            $reference = $schema->ref;
-            if (!$this->isBareComponentReference($schema)) {
-                return false;
-            }
-
-            $name = SchemaReference::componentName($reference);
-            if (isset($activeReferences[$name]) || !isset($components->schemas[$name])) {
-                return false;
-            }
-
-            $activeReferences[$name] = true;
-
-            return $this->isGeneratedObjectModel($components->schemas[$name], $components, $activeReferences);
-        }
-
-        if ($schema->allOf !== []) {
-            foreach ($schema->allOf as $member) {
-                if (!$this->isGeneratedObjectModel($member, $components, $activeReferences)) {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return $schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== [];
-    }
-
-    private function isBareComponentReference(Schema $reference): bool
-    {
-        return $reference->ref !== null && SchemaReference::isComponentSchema($reference->ref)
-            && $reference->type === null && $reference->types === [] && $reference->format === null
-            && !$reference->nullable && $reference->enum === null && !$reference->hasConst
-            && $reference->properties === [] && $reference->required === []
-            && $reference->additionalProperties === null && $reference->propertyNames === null
-            && $reference->minProperties === null && $reference->maxProperties === null
-            && $reference->minItems === null && $reference->maxItems === null && $reference->items === null
-            && $reference->minLength === null && $reference->maxLength === null && $reference->pattern === null
-            && $reference->patterns === [] && $reference->minimum === null && $reference->maximum === null
-            && !$reference->exclusiveMinimum && !$reference->exclusiveMaximum && $reference->multipleOf === null
-            && $reference->allOf === [] && $reference->oneOf === [] && $reference->anyOf === []
-            && $reference->not === null && $reference->if === null && $reference->then === null && $reference->else === null;
     }
 
     public function supportsRawSuccessAlternatives(Response $response): bool
@@ -546,32 +389,6 @@ final class ResponseRepresentationRules
             && !$schema->exclusiveMinimum && !$schema->exclusiveMaximum && $schema->multipleOf === null
             && $schema->allOf === [] && $schema->oneOf === [] && $schema->anyOf === []
             && $schema->not === null && $schema->if === null && $schema->then === null && $schema->else === null;
-    }
-
-    private function isSupportedClientModelResponse(Schema $schema, Components $components): bool
-    {
-        if ($this->isPlainModelReference($schema, $components)
-            || $this->isPlainObjectUnionReference($schema, $components)
-            || $this->isInlineObjectReferenceUnion($schema, $components)
-        ) {
-            return true;
-        }
-
-        return $schema->type === OpenApi::TYPE_ARRAY && in_array($schema->types, [[], [OpenApi::TYPE_ARRAY]], true)
-            && $schema->ref === null && $schema->items !== null
-            && $this->isPlainModelReference($schema->items, $components)
-            && $schema->format === null && !$schema->nullable
-            && $schema->enum === null && !$schema->hasConst
-            && $schema->properties === [] && $schema->required === []
-            && $schema->additionalProperties === null && $schema->propertyNames === null
-            && $schema->minProperties === null && $schema->maxProperties === null
-            && $schema->minItems === null && $schema->maxItems === null
-            && $schema->minLength === null && $schema->maxLength === null && $schema->pattern === null
-            && $schema->patterns === [] && $schema->minimum === null && $schema->maximum === null
-            && !$schema->exclusiveMinimum && !$schema->exclusiveMaximum && $schema->multipleOf === null
-            && !$schema->uniqueItems && $schema->allOf === [] && $schema->oneOf === []
-            && $schema->anyOf === [] && $schema->not === null && $schema->if === null
-            && $schema->then === null && $schema->else === null;
     }
 
     public function isInlineObjectReferenceUnion(Schema $schema, Components $components): bool
@@ -694,6 +511,340 @@ final class ResponseRepresentationRules
         return $arrayBranches === 1 && $objectBranches > 0;
     }
 
+    public function supportsErrorAlternatives(Response $response): bool
+    {
+        if (count($response->content) !== 2) {
+            return false;
+        }
+        $json = 0;
+        $raw = 0;
+        foreach ($response->content as $type => $media) {
+            if (str_contains($type, '*') || $media->schema === null) {
+                return false;
+            }
+            $kind = $this->kind($type);
+            if ($kind === 'json') {
+                ++$json;
+            } elseif (in_array($kind, ['text', 'binary'], true)
+                && $media->schema->ref === null && $media->schema->type === OpenApi::TYPE_STRING
+                && in_array($media->schema->format, [null, 'binary'], true)
+                && !$media->schema->nullable && !in_array('null', $media->schema->types, true)
+                && $media->schema->enum === null && !$media->schema->hasConst
+                && $media->schema->minLength === null && $media->schema->maxLength === null
+                && $media->schema->patterns === [] && $media->schema->allOf === []
+                && $media->schema->oneOf === [] && $media->schema->anyOf === []
+                && $media->schema->not === null && $media->schema->if === null
+                && $media->schema->then === null && $media->schema->else === null
+            ) {
+                ++$raw;
+            } else {
+                return false;
+            }
+        }
+
+        return $json === 1 && $raw === 1;
+    }
+
+    public function supportsServerErrorAlternatives(Response $response, Components $components): bool
+    {
+        if (!$this->supportsErrorAlternatives($response)) {
+            return false;
+        }
+        foreach ($response->content as $type => $media) {
+            if ($this->kind($type) === 'json') {
+                $schema = $media->schema;
+                if ($schema === null || !$this->isPlainModelReference($schema, $components)) {
+                    return false;
+                }
+                $ref = $schema->ref;
+                if ($ref === null) {
+                    return false;
+                }
+                $name = SchemaReference::componentName($ref);
+                $model = $components->schemas[$name];
+                if ($model->nullable || in_array('null', $model->types, true)) {
+                    return false;
+                }
+            }
+            if ($this->kind($type) !== 'json' && !$this->isPlainString($media->schema, false)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public function normalize(string $mediaType): string
+    {
+        return strtolower(trim(explode(';', $mediaType, 2)[0]));
+    }
+
+    public function kind(string $mediaType): string
+    {
+        $normalized = $this->normalize($mediaType);
+        if ($normalized === 'application/json'
+            || in_array($normalized, $this->jsonMediaTypes, true)
+            || (str_contains($normalized, '/') && str_ends_with($normalized, '+json'))
+        ) {
+            return 'json';
+        }
+
+        if ($normalized === 'text/event-stream') {
+            return 'stream';
+        }
+
+        return str_starts_with($normalized, 'text/') ? 'text' : 'binary';
+    }
+
+    public function isInferredObjectJson(string $mediaType): bool
+    {
+        $normalized = $this->normalize($mediaType);
+
+        return preg_match('/^application\/vnd\.[a-z0-9!#$&^_.+-]+\.object$/', $normalized) === 1;
+    }
+
+    public function singleRawErrorContentType(Response $response): ?string
+    {
+        if (count($response->content) !== 1) {
+            return null;
+        }
+        $type = (string) array_key_first($response->content);
+        $schema = $response->content[$type]->schema;
+        if (str_contains($type, '*') || !in_array($this->kind($type), ['text', 'binary'], true)
+            || !$this->isUnconstrainedRawString($schema)
+        ) {
+            return null;
+        }
+
+        return $type;
+    }
+
+    public function isRawWildcard(string $type, ?Schema $schema): bool
+    {
+        return preg_match('/^(?:\*\/\*|[a-z0-9!#$&^_.+-]+\/\*)$/', $this->normalize($type)) === 1
+            && $schema !== null && $schema->format === 'binary' && $this->isPlainString($schema, false);
+    }
+
+    public function serverRawSuccessContentType(Operation $operation, bool $typedResponses): ?string
+    {
+        $contentType = null;
+        foreach ($operation->responses as $status => $response) {
+            $status = (string) $status;
+            if (!ctype_digit($status) || (int) $status < 200 || (int) $status >= 300) {
+                continue;
+            }
+            if (!$typedResponses && $response->headers !== []) {
+                return null;
+            }
+            if ($response->content === []) {
+                continue;
+            }
+            if (in_array((int) $status, [204, 205], true) || $contentType !== null || count($response->content) !== 1) {
+                return null;
+            }
+            $type = (string) array_key_first($response->content);
+            $schema = $response->content[$type]->schema;
+            if ((str_contains($type, '*') && !($typedResponses && $this->isRawWildcard($type, $schema)))
+                || !in_array($this->kind($type), ['text', 'binary'], true)
+                || $schema === null || $schema->ref !== null || $schema->type !== 'string'
+                || $schema->nullable || in_array('null', $schema->types, true)
+                || !in_array($schema->format, [null, 'binary'], true)
+                || $schema->enum !== null || $schema->hasConst
+                || $schema->minLength !== null || $schema->maxLength !== null || $schema->patterns !== []
+                || $schema->allOf !== [] || $schema->oneOf !== [] || $schema->anyOf !== []
+                || $schema->not !== null || $schema->if !== null || $schema->then !== null || $schema->else !== null
+            ) {
+                return null;
+            }
+            $contentType = $type;
+        }
+
+        return $contentType;
+    }
+
+    private function isStringSuccessAlternative(Response $response, bool $requireJsonAndRaw): bool
+    {
+        $content = $response->content;
+        if ($content === [] || ($requireJsonAndRaw && count($content) < 2)) {
+            return false;
+        }
+
+        $seen = [];
+        $hasJson = false;
+        $hasRaw = false;
+        foreach ($content as $mediaType => $media) {
+            $normalized = $this->normalize($mediaType);
+            $kind = $this->kind($mediaType);
+            if (str_contains($normalized, '*') || isset($seen[$normalized])
+                || !in_array($kind, ['json', 'text', 'binary'], true)
+                || !$this->isPlainString($media->schema, $kind === 'json')
+            ) {
+                return false;
+            }
+            $seen[$normalized] = true;
+            $hasJson = $hasJson || $kind === 'json';
+            $hasRaw = $hasRaw || $kind !== 'json';
+        }
+
+        return !$requireJsonAndRaw || ($hasJson && $hasRaw);
+    }
+
+    private function isPlainString(?Schema $schema, bool $json): bool
+    {
+        return $schema !== null && $this->isUnconstrainedRawString($schema)
+            && in_array($schema->types, [[], ['string']], true)
+            && (!$json || $schema->format === null)
+            && $schema->pattern === null
+            && $schema->properties === [] && $schema->required === []
+            && $schema->additionalProperties === null && $schema->propertyNames === null
+            && $schema->minProperties === null && $schema->maxProperties === null
+            && $schema->items === null && $schema->minItems === null && $schema->maxItems === null
+            && !$schema->uniqueItems && $schema->minimum === null && $schema->maximum === null
+            && !$schema->exclusiveMinimum && !$schema->exclusiveMaximum && $schema->multipleOf === null
+            && $schema->discriminator === null && !$schema->openScalarObject && !$schema->requiredPropertyUnion;
+    }
+
+    private function supportsServerSentEventBinaryAlternatives(Operation $operation, string $status): bool
+    {
+        if (preg_match('/^2[0-9]{2}$/', $status) !== 1
+            || !$this->hasSingleBodySuccess($operation, $status)
+        ) {
+            return false;
+        }
+
+        $response = $operation->responses[$status] ?? null;
+        if ($response === null || count($response->content) < 2) {
+            return false;
+        }
+
+        $streamCount = 0;
+        $binaryCount = 0;
+        $seen = [];
+        foreach ($response->content as $mediaType => $media) {
+            $normalized = $this->normalize($mediaType);
+            if (str_contains($normalized, '*') || isset($seen[$normalized]) || $media->schema === null) {
+                return false;
+            }
+            $seen[$normalized] = true;
+
+            if ($normalized === 'text/event-stream') {
+                ++$streamCount;
+                continue;
+            }
+
+            if ($this->kind($mediaType) !== 'binary' || !$this->isPlainString($media->schema, false)) {
+                return false;
+            }
+            ++$binaryCount;
+        }
+
+        return $streamCount === 1 && $binaryCount > 0;
+    }
+
+    private function supportsSingleServerJsonObjectModel(Response $response, Components $components): bool
+    {
+        if (count($response->content) !== 1) {
+            return false;
+        }
+
+        $type = (string) array_key_first($response->content);
+        $reference = $response->content[$type]->schema;
+        if (str_contains($type, '*') || $this->kind($type) !== 'json'
+            || $reference === null || !$this->isBareComponentReference($reference) || $reference->ref === null
+        ) {
+            return false;
+        }
+
+        $name = SchemaReference::componentName($reference->ref);
+        $schema = $components->schemas[$name] ?? null;
+
+        return $schema !== null && $this->isGeneratedObjectModel($schema, $components, [$name => true]);
+    }
+
+    /**
+     * @param array<string, true> $activeReferences
+     */
+    private function isGeneratedObjectModel(Schema $schema, Components $components, array $activeReferences): bool
+    {
+        if ($schema->nullable || in_array('null', $schema->types, true)
+            || !in_array($schema->types, [[], [OpenApi::TYPE_OBJECT]], true)
+            || ($schema->type !== null && $schema->type !== OpenApi::TYPE_OBJECT)
+            || $schema->enum !== null || $schema->hasConst || $schema->oneOf !== [] || $schema->anyOf !== []
+        ) {
+            return false;
+        }
+
+        if ($schema->ref !== null) {
+            $reference = $schema->ref;
+            if (!$this->isBareComponentReference($schema)) {
+                return false;
+            }
+
+            $name = SchemaReference::componentName($reference);
+            if (isset($activeReferences[$name]) || !isset($components->schemas[$name])) {
+                return false;
+            }
+
+            $activeReferences[$name] = true;
+
+            return $this->isGeneratedObjectModel($components->schemas[$name], $components, $activeReferences);
+        }
+
+        if ($schema->allOf !== []) {
+            foreach ($schema->allOf as $member) {
+                if (!$this->isGeneratedObjectModel($member, $components, $activeReferences)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== [];
+    }
+
+    private function isBareComponentReference(Schema $reference): bool
+    {
+        return $reference->ref !== null && SchemaReference::isComponentSchema($reference->ref)
+            && $reference->type === null && $reference->types === [] && $reference->format === null
+            && !$reference->nullable && $reference->enum === null && !$reference->hasConst
+            && $reference->properties === [] && $reference->required === []
+            && $reference->additionalProperties === null && $reference->propertyNames === null
+            && $reference->minProperties === null && $reference->maxProperties === null
+            && $reference->minItems === null && $reference->maxItems === null && $reference->items === null
+            && $reference->minLength === null && $reference->maxLength === null && $reference->pattern === null
+            && $reference->patterns === [] && $reference->minimum === null && $reference->maximum === null
+            && !$reference->exclusiveMinimum && !$reference->exclusiveMaximum && $reference->multipleOf === null
+            && $reference->allOf === [] && $reference->oneOf === [] && $reference->anyOf === []
+            && $reference->not === null && $reference->if === null && $reference->then === null && $reference->else === null;
+    }
+
+    private function isSupportedClientModelResponse(Schema $schema, Components $components): bool
+    {
+        if ($this->isPlainModelReference($schema, $components)
+            || $this->isPlainObjectUnionReference($schema, $components)
+            || $this->isInlineObjectReferenceUnion($schema, $components)
+        ) {
+            return true;
+        }
+
+        return $schema->type === OpenApi::TYPE_ARRAY && in_array($schema->types, [[], [OpenApi::TYPE_ARRAY]], true)
+            && $schema->ref === null && $schema->items !== null
+            && $this->isPlainModelReference($schema->items, $components)
+            && $schema->format === null && !$schema->nullable
+            && $schema->enum === null && !$schema->hasConst
+            && $schema->properties === [] && $schema->required === []
+            && $schema->additionalProperties === null && $schema->propertyNames === null
+            && $schema->minProperties === null && $schema->maxProperties === null
+            && $schema->minItems === null && $schema->maxItems === null
+            && $schema->minLength === null && $schema->maxLength === null && $schema->pattern === null
+            && $schema->patterns === [] && $schema->minimum === null && $schema->maximum === null
+            && !$schema->exclusiveMinimum && !$schema->exclusiveMaximum && $schema->multipleOf === null
+            && !$schema->uniqueItems && $schema->allOf === [] && $schema->oneOf === []
+            && $schema->anyOf === [] && $schema->not === null && $schema->if === null
+            && $schema->then === null && $schema->else === null;
+    }
+
     private function isPlainComponentReference(Schema $schema): bool
     {
         return $schema->ref !== null && SchemaReference::isComponentSchema($schema->ref)
@@ -780,125 +931,11 @@ final class ResponseRepresentationRules
             && ($schema->type === OpenApi::TYPE_OBJECT || $schema->properties !== []);
     }
 
-    public function supportsErrorAlternatives(Response $response): bool
-    {
-        if (count($response->content) !== 2) {
-            return false;
-        }
-        $json = 0;
-        $raw = 0;
-        foreach ($response->content as $type => $media) {
-            if (str_contains($type, '*') || $media->schema === null) {
-                return false;
-            }
-            $kind = $this->kind($type);
-            if ($kind === 'json') {
-                ++$json;
-            } elseif (in_array($kind, ['text', 'binary'], true)
-                && $media->schema->ref === null && $media->schema->type === OpenApi::TYPE_STRING
-                && in_array($media->schema->format, [null, 'binary'], true)
-                && !$media->schema->nullable && !in_array('null', $media->schema->types, true)
-                && $media->schema->enum === null && !$media->schema->hasConst
-                && $media->schema->minLength === null && $media->schema->maxLength === null
-                && $media->schema->patterns === [] && $media->schema->allOf === []
-                && $media->schema->oneOf === [] && $media->schema->anyOf === []
-                && $media->schema->not === null && $media->schema->if === null
-                && $media->schema->then === null && $media->schema->else === null
-            ) {
-                ++$raw;
-            } else {
-                return false;
-            }
-        }
-
-        return $json === 1 && $raw === 1;
-    }
-
-    public function supportsServerErrorAlternatives(Response $response, Components $components): bool
-    {
-        if (!$this->supportsErrorAlternatives($response)) {
-            return false;
-        }
-        foreach ($response->content as $type => $media) {
-            if ($this->kind($type) === 'json') {
-                $schema = $media->schema;
-                if ($schema === null || !$this->isPlainModelReference($schema, $components)) {
-                    return false;
-                }
-                $ref = $schema->ref;
-                if ($ref === null) {
-                    return false;
-                }
-                $name = SchemaReference::componentName($ref);
-                $model = $components->schemas[$name];
-                if ($model->nullable || in_array('null', $model->types, true)) {
-                    return false;
-                }
-            }
-            if ($this->kind($type) !== 'json' && !$this->isPlainString($media->schema, false)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    public function normalize(string $mediaType): string
-    {
-        return strtolower(trim(explode(';', $mediaType, 2)[0]));
-    }
-
     private function isXmlMediaType(string $mediaType): bool
     {
         $normalized = $this->normalize($mediaType);
 
         return $normalized === 'application/xml' || $normalized === 'text/xml' || str_ends_with($normalized, '+xml');
-    }
-
-    public function kind(string $mediaType): string
-    {
-        $normalized = $this->normalize($mediaType);
-        if ($normalized === 'application/json'
-            || in_array($normalized, $this->jsonMediaTypes, true)
-            || (str_contains($normalized, '/') && str_ends_with($normalized, '+json'))
-        ) {
-            return 'json';
-        }
-
-        if ($normalized === 'text/event-stream') {
-            return 'stream';
-        }
-
-        return str_starts_with($normalized, 'text/') ? 'text' : 'binary';
-    }
-
-    public function isInferredObjectJson(string $mediaType): bool
-    {
-        $normalized = $this->normalize($mediaType);
-
-        return preg_match('/^application\/vnd\.[a-z0-9!#$&^_.+-]+\.object$/', $normalized) === 1;
-    }
-
-    public function singleRawErrorContentType(Response $response): ?string
-    {
-        if (count($response->content) !== 1) {
-            return null;
-        }
-        $type = (string) array_key_first($response->content);
-        $schema = $response->content[$type]->schema;
-        if (str_contains($type, '*') || !in_array($this->kind($type), ['text', 'binary'], true)
-            || !$this->isUnconstrainedRawString($schema)
-        ) {
-            return null;
-        }
-
-        return $type;
-    }
-
-    public function isRawWildcard(string $type, ?Schema $schema): bool
-    {
-        return preg_match('/^(?:\*\/\*|[a-z0-9!#$&^_.+-]+\/\*)$/', $this->normalize($type)) === 1
-            && $schema !== null && $schema->format === 'binary' && $this->isPlainString($schema, false);
     }
 
     private function isUnconstrainedRawString(?Schema $schema): bool
@@ -910,42 +947,5 @@ final class ResponseRepresentationRules
             && $schema->minLength === null && $schema->maxLength === null && $schema->patterns === []
             && $schema->allOf === [] && $schema->oneOf === [] && $schema->anyOf === []
             && $schema->not === null && $schema->if === null && $schema->then === null && $schema->else === null;
-    }
-
-    public function serverRawSuccessContentType(Operation $operation, bool $typedResponses): ?string
-    {
-        $contentType = null;
-        foreach ($operation->responses as $status => $response) {
-            $status = (string) $status;
-            if (!ctype_digit($status) || (int) $status < 200 || (int) $status >= 300) {
-                continue;
-            }
-            if (!$typedResponses && $response->headers !== []) {
-                return null;
-            }
-            if ($response->content === []) {
-                continue;
-            }
-            if (in_array((int) $status, [204, 205], true) || $contentType !== null || count($response->content) !== 1) {
-                return null;
-            }
-            $type = (string) array_key_first($response->content);
-            $schema = $response->content[$type]->schema;
-            if ((str_contains($type, '*') && !($typedResponses && $this->isRawWildcard($type, $schema)))
-                || !in_array($this->kind($type), ['text', 'binary'], true)
-                || $schema === null || $schema->ref !== null || $schema->type !== 'string'
-                || $schema->nullable || in_array('null', $schema->types, true)
-                || !in_array($schema->format, [null, 'binary'], true)
-                || $schema->enum !== null || $schema->hasConst
-                || $schema->minLength !== null || $schema->maxLength !== null || $schema->patterns !== []
-                || $schema->allOf !== [] || $schema->oneOf !== [] || $schema->anyOf !== []
-                || $schema->not !== null || $schema->if !== null || $schema->then !== null || $schema->else !== null
-            ) {
-                return null;
-            }
-            $contentType = $type;
-        }
-
-        return $contentType;
     }
 }

@@ -91,13 +91,6 @@ final class Psr15Router implements RequestHandlerInterface
 {
     private const ROUTES = {{ routes|php_export_array }};
 
-{% if hasDirectServerSentEvents or hasWildcardRawResponses %}
-{% include 'server/response-content-type.php.twig' %}
-{% endif %}
-{% include 'server/psr15/response-status-helpers.php.twig' %}
-{% if config.typedResponses and hasErrorMediaAlternatives %}
-{% include 'server/response-alternative-helpers.php.twig' %}
-{% endif %}
 {% include 'server/psr15/constructor.php.twig' %}
 
     public function handle(ServerRequestInterface $request): ResponseInterface
@@ -131,7 +124,19 @@ final class Psr15Router implements RequestHandlerInterface
                 }
 {% endif %}
 
-{% include 'server/psr15/operations.php.twig' %}
-{% include 'server/psr15/validation-methods.php.twig' %}
-{% include 'server/psr15-helpers.php.twig' %}
+{% set operations %}{% include 'server/psr15/operations.php.twig' %}{% endset %}
+{% set contentType %}
+{% if hasDirectServerSentEvents or hasWildcardRawResponses %}
+{% include 'server/response-content-type.php.twig' %}
+{% endif %}
+{% endset %}
+{% set status %}{% include 'server/psr15/response-status-helpers.php.twig' %}{% endset %}
+{% set alternatives %}
+{% if config.typedResponses and hasErrorMediaAlternatives %}
+{% include 'server/response-alternative-helpers.php.twig' %}
+{% endif %}
+{% endset %}
+{% set validation %}{% include 'server/psr15/validation-methods.php.twig' %}{% endset %}
+{% set helpers %}{% include 'server/psr15-helpers.php.twig' %}{% endset %}
+{{ [operations, contentType, status, alternatives, validation, helpers]|map(part => part|trim("\n"))|filter(part => part != '')|join("\n\n") }}
 }

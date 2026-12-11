@@ -20,6 +20,47 @@ use Psr\Http\Message\StreamFactoryInterface;
 
 final class OrdersApiClient implements OrdersApiClientInterface
 {
+    public function __construct(
+        private readonly ClientInterface $httpClient,
+        private readonly string $baseUrl,
+        private readonly RequestFactoryInterface $requestFactory,
+        private readonly StreamFactoryInterface $streamFactory,
+    ) {}
+
+    /**
+     * Create an order
+     */
+    public function createOrder(CreateOrderRequest $body): Order
+    {
+        $this->validateNativeRequestPayload($body);
+        $url = rtrim($this->baseUrl, '/') . '/orders';
+        $headers = [];
+        $headers['Accept'] = 'application/json';
+        $request = $this->requestFactory->createRequest('POST', $url);
+        foreach ($headers as $name => $value) {
+            $request = $request->withHeader($name, $value);
+        }
+        $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestJsonValue(), JSON_THROW_ON_ERROR));
+        $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
+        $response = $this->httpClient->sendRequest($request);
+        $statusCode = $response->getStatusCode();
+        $this->assertSuccessfulStatus($statusCode, 'createOrder');
+        $defaultEncoding = match (true) {
+            $statusCode === 201 => 'json',
+            default => null,
+        };
+        $responseBody = (string) $response->getBody();
+        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
+            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
+        }
+        $result = Order::fromResponseArray($data, $jsonShape);
+        $this->validateNativeResponsePayload($result);
+
+        return $result;
+    }
+
     private function assertSuccessfulStatus(int $statusCode, string $operationId): void
     {
         if ($statusCode < 200 || $statusCode >= 300) {
@@ -116,13 +157,6 @@ final class OrdersApiClient implements OrdersApiClientInterface
         }
     }
 
-    public function __construct(
-        private readonly ClientInterface $httpClient,
-        private readonly string $baseUrl,
-        private readonly RequestFactoryInterface $requestFactory,
-        private readonly StreamFactoryInterface $streamFactory,
-    ) {}
-
     private function validateNativeRequestPayload(mixed $value): void
     {
         if (is_array($value)) {
@@ -167,39 +201,5 @@ final class OrdersApiClient implements OrdersApiClientInterface
                 $value->validateOrThrow();
             }
         }
-    }
-
-    /**
-     * Create an order
-     */
-    public function createOrder(CreateOrderRequest $body): Order
-    {
-        $this->validateNativeRequestPayload($body);
-        $url = rtrim($this->baseUrl, '/') . '/orders';
-        $headers = [];
-        $headers['Accept'] = 'application/json';
-        $request = $this->requestFactory->createRequest('POST', $url);
-        foreach ($headers as $name => $value) {
-            $request = $request->withHeader($name, $value);
-        }
-        $bodyStream = $this->streamFactory->createStream(json_encode($body->toRequestJsonValue(), JSON_THROW_ON_ERROR));
-        $request = $request->withHeader('Content-Type', 'application/json')->withBody($bodyStream);
-        $response = $this->httpClient->sendRequest($request);
-        $statusCode = $response->getStatusCode();
-        $this->assertSuccessfulStatus($statusCode, 'createOrder');
-        $defaultEncoding = match (true) {
-            $statusCode === 201 => 'json',
-            default => null,
-        };
-        $responseBody = (string) $response->getBody();
-        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
-        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
-            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
-        }
-        $result = Order::fromResponseArray($data, $jsonShape);
-        $this->validateNativeResponsePayload($result);
-
-        return $result;
     }
 }

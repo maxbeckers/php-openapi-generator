@@ -29,6 +29,16 @@ class SplitSpecGenerationTest extends TestCase
         $this->removeDirectory($this->bundledOutputDirectory);
     }
 
+    /**
+     * @return iterable<string, array{GenerationTarget}>
+     */
+    public static function generationTargets(): iterable
+    {
+        foreach (GenerationTarget::cases() as $target) {
+            yield $target->value => [$target];
+        }
+    }
+
     public function testGeneratesModelsAndApiFromSplitSpecification(): void
     {
         (new OpenApiService(new OpenApiLoader(), new FileWriter()))->generate(
@@ -47,16 +57,6 @@ class SplitSpecGenerationTest extends TestCase
         self::assertStringContainsString('function getUser(int $userId, ?bool $verbose', $api);
         self::assertStringContainsString(': User;', $api);
         self::assertStringContainsString('function updateUser(int $userId, User $body)', $api);
-    }
-
-    /**
-     * @return iterable<string, array{GenerationTarget}>
-     */
-    public static function generationTargets(): iterable
-    {
-        foreach (GenerationTarget::cases() as $target) {
-            yield $target->value => [$target];
-        }
     }
 
     #[DataProvider('generationTargets')]

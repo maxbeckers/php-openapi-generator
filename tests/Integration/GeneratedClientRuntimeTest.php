@@ -106,6 +106,136 @@ final class GeneratedClientRuntimeTest extends TestCase
         }
     }
 
+    public static function openApiVersionAdapters(): iterable
+    {
+        foreach (self::adapters() as $name => [$adapter]) {
+            yield $name . '-31' => [$adapter, ''];
+            yield $name . '-30' => [$adapter, '-30'];
+        }
+    }
+
+    public static function multipartOpenObjectAdapters(): iterable
+    {
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            foreach ([ValidationStrategy::None, ValidationStrategy::SymfonyConstraints] as $strategy) {
+                yield $adapter->value . '-' . $strategy->value => [$adapter, $strategy];
+            }
+        }
+    }
+
+    public static function composedOpenObjectAdapters(): iterable
+    {
+        foreach (self::adapters() as $name => [$adapter]) {
+            yield 'composed-' . $name => [$adapter, 'openai-files-multipart-composed.yaml'];
+        }
+    }
+
+    public static function composedOpenObjectAdapterStrategies(): iterable
+    {
+        foreach (self::multipartOpenObjectAdapters() as $name => [$adapter, $strategy]) {
+            yield 'composed-' . $name => [$adapter, $strategy, 'openai-files-multipart-composed.yaml'];
+        }
+    }
+
+    public static function nullableMultipartEnumFixtures(): iterable
+    {
+        yield 'explicit JSON' => ['multipart-nullable-json-enum.yaml', false];
+        yield 'assumed JSON' => ['multipart-assumed-json-enum.yaml', true];
+    }
+
+    /**
+     * @return iterable<string, array{HttpClientAdapter, int}>
+     */
+    public static function errorStatuses(): iterable
+    {
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            foreach ([404, 422, 500, 302] as $status) {
+                yield $adapter->value . ' ' . $status => [$adapter, $status];
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{HttpClientAdapter, string, array<string, string>, string, string}>
+     */
+    public static function malformedResponses(): iterable
+    {
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            yield $adapter->value . ' invalid json' => [
+                $adapter,
+                'getWidget',
+                self::JSON,
+                '{"id":',
+                'Invalid JSON response for operation "getWidget"',
+            ];
+            yield $adapter->value . ' wrong content type' => [
+                $adapter,
+                'getWidget',
+                ['Content-Type' => 'text/html; charset=UTF-8'],
+                '<html></html>',
+                'Expected a declared response Content-Type for operation "getWidget", got content type "text/html; charset=UTF-8".',
+            ];
+            yield $adapter->value . ' scalar instead of object' => [
+                $adapter,
+                'getWidget',
+                self::JSON,
+                '"text"',
+                'Expected a JSON object response for getWidget.',
+            ];
+            yield $adapter->value . ' object instead of list' => [
+                $adapter,
+                'listWidgets',
+                self::JSON,
+                '{"id":"w1","name":"One"}',
+                'Expected a JSON array response for listWidgets.',
+            ];
+            yield $adapter->value . ' wrong list item type' => [
+                $adapter,
+                'listWidgetNames',
+                self::JSON,
+                '["ok", 5]',
+                'Expected each listWidgetNames response item to be of type string.',
+            ];
+        }
+    }
+
+    /**
+     * @return iterable<string, array{HttpClientAdapter, ValidationStrategy}>
+     */
+    public static function validatingAdapters(): iterable
+    {
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            foreach ([ValidationStrategy::NativeMethod, ValidationStrategy::SymfonyConstraints] as $strategy) {
+                yield $adapter->value . ' ' . $strategy->value => [$adapter, $strategy];
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{HttpClientAdapter, int, string, string, string, bool}>
+     */
+    public static function typedErrorStatuses(): iterable
+    {
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            yield $adapter->value . ' documented model' => [$adapter, 404, 'getWidget', 'NotFoundException', '{"title":"Missing"}', true];
+            yield $adapter->value . ' without model' => [$adapter, 500, 'getWidget', 'InternalServerErrorException', '{"title":"Boom"}', false];
+            yield $adapter->value . ' undocumented status' => [$adapter, 418, 'getWidget', 'ApiException', '{"title":"Teapot"}', false];
+            yield $adapter->value . ' range model' => [$adapter, 409, 'getReport', 'ApiException', '{"title":"Conflict"}', true];
+            yield $adapter->value . ' default model' => [$adapter, 503, 'getReport', 'ApiException', '{"title":"Later"}', true];
+            yield $adapter->value . ' void status class' => [$adapter, 422, 'createWidget', 'UnprocessableEntityException', '', false];
+        }
+    }
+
+    /** @return iterable<string, array{HttpClientAdapter, ValidationStrategy}> */
+    public static function typedJsonErrorAdapters(): iterable
+    {
+        foreach (HttpClientAdapter::cases() as $adapter) {
+            foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod] as $strategy) {
+                yield $adapter->value . '-' . $strategy->value => [$adapter, $strategy];
+            }
+        }
+    }
+
     #[DataProvider('adaptersAndTypedResponses')]
     public function testNestedScalarArrayResponses(HttpClientAdapter $adapter, bool $typed): void
     {
@@ -149,37 +279,6 @@ final class GeneratedClientRuntimeTest extends TestCase
                     self::assertStringContainsString($method, $exception->getMessage());
                 }
             }
-        }
-    }
-
-    public static function openApiVersionAdapters(): iterable
-    {
-        foreach (self::adapters() as $name => [$adapter]) {
-            yield $name . '-31' => [$adapter, ''];
-            yield $name . '-30' => [$adapter, '-30'];
-        }
-    }
-
-    public static function multipartOpenObjectAdapters(): iterable
-    {
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            foreach ([ValidationStrategy::None, ValidationStrategy::SymfonyConstraints] as $strategy) {
-                yield $adapter->value . '-' . $strategy->value => [$adapter, $strategy];
-            }
-        }
-    }
-
-    public static function composedOpenObjectAdapters(): iterable
-    {
-        foreach (self::adapters() as $name => [$adapter]) {
-            yield 'composed-' . $name => [$adapter, 'openai-files-multipart-composed.yaml'];
-        }
-    }
-
-    public static function composedOpenObjectAdapterStrategies(): iterable
-    {
-        foreach (self::multipartOpenObjectAdapters() as $name => [$adapter, $strategy]) {
-            yield 'composed-' . $name => [$adapter, $strategy, 'openai-files-multipart-composed.yaml'];
         }
     }
 
@@ -1669,12 +1768,6 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertCount(2, $this->requests);
     }
 
-    public static function nullableMultipartEnumFixtures(): iterable
-    {
-        yield 'explicit JSON' => ['multipart-nullable-json-enum.yaml', false];
-        yield 'assumed JSON' => ['multipart-assumed-json-enum.yaml', true];
-    }
-
     #[DataProvider('nullableMultipartEnumFixtures')]
     public function testSymfonyNullableMultipartJsonEnum(string $fixture, bool $assumeJson): void
     {
@@ -2970,18 +3063,6 @@ final class GeneratedClientRuntimeTest extends TestCase
         }
     }
 
-    /**
-     * @return iterable<string, array{HttpClientAdapter, int}>
-     */
-    public static function errorStatuses(): iterable
-    {
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            foreach ([404, 422, 500, 302] as $status) {
-                yield $adapter->value . ' ' . $status => [$adapter, $status];
-            }
-        }
-    }
-
     #[DataProvider('errorStatuses')]
     public function testErrorStatusesThrowInsteadOfHydratingSuccessPayloads(HttpClientAdapter $adapter, int $status): void
     {
@@ -3007,50 +3088,6 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{HttpClientAdapter, string, array<string, string>, string, string}>
-     */
-    public static function malformedResponses(): iterable
-    {
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            yield $adapter->value . ' invalid json' => [
-                $adapter,
-                'getWidget',
-                self::JSON,
-                '{"id":',
-                'Invalid JSON response for operation "getWidget"',
-            ];
-            yield $adapter->value . ' wrong content type' => [
-                $adapter,
-                'getWidget',
-                ['Content-Type' => 'text/html; charset=UTF-8'],
-                '<html></html>',
-                'Expected a declared response Content-Type for operation "getWidget", got content type "text/html; charset=UTF-8".',
-            ];
-            yield $adapter->value . ' scalar instead of object' => [
-                $adapter,
-                'getWidget',
-                self::JSON,
-                '"text"',
-                'Expected a JSON object response for getWidget.',
-            ];
-            yield $adapter->value . ' object instead of list' => [
-                $adapter,
-                'listWidgets',
-                self::JSON,
-                '{"id":"w1","name":"One"}',
-                'Expected a JSON array response for listWidgets.',
-            ];
-            yield $adapter->value . ' wrong list item type' => [
-                $adapter,
-                'listWidgetNames',
-                self::JSON,
-                '["ok", 5]',
-                'Expected each listWidgetNames response item to be of type string.',
-            ];
-        }
-    }
-
-    /**
      * @param array<string, string> $headers
      */
     #[DataProvider('malformedResponses')]
@@ -3072,18 +3109,6 @@ final class GeneratedClientRuntimeTest extends TestCase
             'listWidgets' => $client->listWidgets(null),
             'listWidgetNames' => $client->listWidgetNames(),
         };
-    }
-
-    /**
-     * @return iterable<string, array{HttpClientAdapter, ValidationStrategy}>
-     */
-    public static function validatingAdapters(): iterable
-    {
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            foreach ([ValidationStrategy::NativeMethod, ValidationStrategy::SymfonyConstraints] as $strategy) {
-                yield $adapter->value . ' ' . $strategy->value => [$adapter, $strategy];
-            }
-        }
     }
 
     #[DataProvider('validatingAdapters')]
@@ -3224,21 +3249,6 @@ final class GeneratedClientRuntimeTest extends TestCase
         self::assertArrayNotHasKey('cookie', $this->requests[1]['headers']);
     }
 
-    /**
-     * @return iterable<string, array{HttpClientAdapter, int, string, string, string, bool}>
-     */
-    public static function typedErrorStatuses(): iterable
-    {
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            yield $adapter->value . ' documented model' => [$adapter, 404, 'getWidget', 'NotFoundException', '{"title":"Missing"}', true];
-            yield $adapter->value . ' without model' => [$adapter, 500, 'getWidget', 'InternalServerErrorException', '{"title":"Boom"}', false];
-            yield $adapter->value . ' undocumented status' => [$adapter, 418, 'getWidget', 'ApiException', '{"title":"Teapot"}', false];
-            yield $adapter->value . ' range model' => [$adapter, 409, 'getReport', 'ApiException', '{"title":"Conflict"}', true];
-            yield $adapter->value . ' default model' => [$adapter, 503, 'getReport', 'ApiException', '{"title":"Later"}', true];
-            yield $adapter->value . ' void status class' => [$adapter, 422, 'createWidget', 'UnprocessableEntityException', '', false];
-        }
-    }
-
     #[DataProvider('typedErrorStatuses')]
     public function testTypedErrorResponsesThrowStatusSpecificExceptions(
         HttpClientAdapter $adapter,
@@ -3349,16 +3359,6 @@ final class GeneratedClientRuntimeTest extends TestCase
             self::fail('Expected a runtime exception.');
         } catch (RuntimeException $exception) {
             self::assertSame(RuntimeException::class, $exception::class);
-        }
-    }
-
-    /** @return iterable<string, array{HttpClientAdapter, ValidationStrategy}> */
-    public static function typedJsonErrorAdapters(): iterable
-    {
-        foreach (HttpClientAdapter::cases() as $adapter) {
-            foreach ([ValidationStrategy::None, ValidationStrategy::NativeMethod] as $strategy) {
-                yield $adapter->value . '-' . $strategy->value => [$adapter, $strategy];
-            }
         }
     }
 
@@ -3544,6 +3544,16 @@ final class GeneratedClientRuntimeTest extends TestCase
     }
 
     /**
+     * @internal used by the PSR-18 fake client
+     */
+    public function handlePsrRequest(RequestInterface $request): ResponseInterface
+    {
+        $this->recordPsrRequest($request);
+
+        return $this->nextPsrResponse();
+    }
+
+    /**
      * @param array<string, string|list<string>> $headers
      */
     private function queueResponse(int $status, array $headers, string $body): void
@@ -3667,16 +3677,6 @@ final class GeneratedClientRuntimeTest extends TestCase
                 return $this->test->handlePsrRequest($request);
             }
         };
-    }
-
-    /**
-     * @internal used by the PSR-18 fake client
-     */
-    public function handlePsrRequest(RequestInterface $request): ResponseInterface
-    {
-        $this->recordPsrRequest($request);
-
-        return $this->nextPsrResponse();
     }
 
     private function recordPsrRequest(RequestInterface $request): void

@@ -15,6 +15,7 @@ readonly class DiscriminatorResolver
         private SchemaResolver $resolver,
     ) {
     }
+
     public function resolveParentRefName(Schema $schema): ?string
     {
         if (empty($schema->allOf)) {
@@ -212,7 +213,6 @@ readonly class DiscriminatorResolver
 
         return '';
     }
-
 
     private function generatedSchemaName(string $schemaName): string
     {

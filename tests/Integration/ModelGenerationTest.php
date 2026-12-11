@@ -16,6 +16,7 @@ use RecursiveIteratorIterator;
 
 class ModelGenerationTest extends TestCase
 {
+    private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
     private string $outputDir;
     private static OpenApiService $sharedService;
 
@@ -32,6 +33,17 @@ class ModelGenerationTest extends TestCase
     protected function tearDown(): void
     {
         $this->removeDir($this->outputDir);
+    }
+
+    /** @return array<string, array{0: string|null}> */
+    public static function targetPhpVersionProvider(): array
+    {
+        return [
+            'running PHP version' => [null],
+            'explicit PHP 8.2' => ['8.2'],
+            'explicit patch version' => ['8.4.22'],
+            'explicit PHP 8.5' => ['8.5'],
+        ];
     }
 
     /**
@@ -59,17 +71,6 @@ class ModelGenerationTest extends TestCase
         self::assertFileExists($modelDir . '/PetStatus.php');
         // Pets is an array schema → Alias kind, no file generated
         self::assertFileDoesNotExist($modelDir . '/Pets.php');
-    }
-
-    /** @return array<string, array{0: string|null}> */
-    public static function targetPhpVersionProvider(): array
-    {
-        return [
-            'running PHP version' => [null],
-            'explicit PHP 8.2' => ['8.2'],
-            'explicit patch version' => ['8.4.22'],
-            'explicit PHP 8.5' => ['8.5'],
-        ];
     }
 
     public function testGeneratedPetClassHasCorrectStructure(): void
@@ -371,6 +372,40 @@ PHP;
         self::assertStringNotContainsString("'password' =>", $this->extractMethodBody($content, 'responseRules'));
     }
 
+    public function testExtractMethodBodyStopsAtMatchingBrace(): void
+    {
+        $content = <<<'PHP'
+<?php
+class Example
+{
+    // function first() is only mentioned here.
+    public static function first(string $name): string
+    {
+        if (true) {
+            return "{$name}}";
+        }
+    }
+
+    public static function second(): string
+    {
+        return "second";
+    }
+
+    private function third(): string
+    {
+        return "third";
+    }
+}
+PHP;
+
+        $first = $this->extractMethodBody($content, 'first');
+        self::assertStringContainsString('return "{$name}}";', $first);
+        self::assertStringNotContainsString('function second', $first);
+        $second = $this->extractMethodBody($content, 'second');
+        self::assertStringContainsString('return "second";', $second);
+        self::assertStringNotContainsString('function third', $second);
+    }
+
     public function testLaravelValidationRulesCoverAllValidationTypes(): void
     {
         $config = $this->makeConfig('validation-types.yaml');
@@ -407,8 +442,6 @@ PHP;
         return $config;
     }
 
-    private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
-
     private function removeDir(string $dir): void
     {
         if (!is_dir($dir)) {
@@ -426,18 +459,33 @@ PHP;
 
     private function extractMethodBody(string $content, string $methodName): string
     {
-        $start = strpos($content, 'function ' . $methodName . '(');
-        self::assertNotFalse($start, 'Method ' . $methodName . ' not found.');
-
-        $next = strpos($content, "\n    public function ", $start + 1);
-        if ($next === false) {
-            $next = strpos($content, "\n    public static function ", $start + 1);
+        $offset = 0;
+        $functionStart = null;
+        $start = null;
+        $depth = 0;
+        foreach (token_get_all($content) as $token) {
+            $length = strlen(is_array($token) ? $token[1] : $token);
+            if ($start === null) {
+                if (is_array($token) && $token[0] === T_FUNCTION) {
+                    $functionStart = $offset;
+                } elseif ($functionStart !== null && is_array($token) && $token[0] === T_STRING) {
+                    if ($token[1] === $methodName) {
+                        $start = $functionStart;
+                    }
+                    $functionStart = null;
+                } elseif ($token === '(') {
+                    $functionStart = null;
+                }
+            } elseif ($token === '{' || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+                ++$depth;
+            } elseif ($token === '}' && --$depth === 0) {
+                return substr($content, $start, $offset + $length - $start);
+            }
+            $offset += $length;
         }
-        if ($next === false) {
-            $next = strrpos($content, "\n}");
-        }
 
-        return substr($content, $start, $next - $start);
+        self::assertNotNull($start, 'Method ' . $methodName . ' not found.');
+        self::fail('Method ' . $methodName . ' has no matching closing brace.');
     }
 
     private function runPhpScript(string $script): string

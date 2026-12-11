@@ -19,6 +19,43 @@ use GuzzleHttp\RequestOptions;
 
 final class OrdersApiClient implements OrdersApiClientInterface
 {
+    public function __construct(
+        private readonly ClientInterface $httpClient,
+        private readonly string $baseUrl,
+    ) {}
+
+    /**
+     * Create an order
+     */
+    public function createOrder(CreateOrderRequest $body): Order
+    {
+        $this->validateNativeRequestPayload($body);
+        $url = rtrim($this->baseUrl, '/') . '/orders';
+        $headers = [];
+        $headers['Accept'] = 'application/json';
+        $options = [];
+        $options[RequestOptions::JSON] = $body->toRequestJsonValue();
+        $options[RequestOptions::HEADERS] = $headers;
+        $options[RequestOptions::HTTP_ERRORS] = false;
+        $response = $this->httpClient->request('POST', $url, $options);
+        $statusCode = $response->getStatusCode();
+        $this->assertSuccessfulStatus($statusCode, 'createOrder');
+        $defaultEncoding = match (true) {
+            $statusCode === 201 => 'json',
+            default => null,
+        };
+        $responseBody = (string) $response->getBody();
+        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
+            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
+        }
+        $result = Order::fromResponseArray($data, $jsonShape);
+        $this->validateNativeResponsePayload($result);
+
+        return $result;
+    }
+
     private function assertSuccessfulStatus(int $statusCode, string $operationId): void
     {
         if ($statusCode < 200 || $statusCode >= 300) {
@@ -115,11 +152,6 @@ final class OrdersApiClient implements OrdersApiClientInterface
         }
     }
 
-    public function __construct(
-        private readonly ClientInterface $httpClient,
-        private readonly string $baseUrl,
-    ) {}
-
     private function validateNativeRequestPayload(mixed $value): void
     {
         if (is_array($value)) {
@@ -164,37 +196,5 @@ final class OrdersApiClient implements OrdersApiClientInterface
                 $value->validateOrThrow();
             }
         }
-    }
-
-    /**
-     * Create an order
-     */
-    public function createOrder(CreateOrderRequest $body): Order
-    {
-        $this->validateNativeRequestPayload($body);
-        $url = rtrim($this->baseUrl, '/') . '/orders';
-        $headers = [];
-        $headers['Accept'] = 'application/json';
-        $options = [];
-        $options[RequestOptions::JSON] = $body->toRequestJsonValue();
-        $options[RequestOptions::HEADERS] = $headers;
-        $options[RequestOptions::HTTP_ERRORS] = false;
-        $response = $this->httpClient->request('POST', $url, $options);
-        $statusCode = $response->getStatusCode();
-        $this->assertSuccessfulStatus($statusCode, 'createOrder');
-        $defaultEncoding = match (true) {
-            $statusCode === 201 => 'json',
-            default => null,
-        };
-        $responseBody = (string) $response->getBody();
-        $data = $this->decodeResponseBody($response->getHeaderLine('Content-Type'), $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
-        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
-            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
-        }
-        $result = Order::fromResponseArray($data, $jsonShape);
-        $this->validateNativeResponsePayload($result);
-
-        return $result;
     }
 }

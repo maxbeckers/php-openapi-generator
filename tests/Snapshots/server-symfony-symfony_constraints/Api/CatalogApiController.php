@@ -20,6 +20,35 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 abstract class CatalogApiController implements CatalogApiInterface
 {
+    private readonly ValidatorInterface $validator;
+
+    public function __construct(?ValidatorInterface $validator = null)
+    {
+        $this->validator = $validator ?? Validation::createValidatorBuilder()
+            ->enableAttributeMapping()
+            ->getValidator();
+    }
+
+    #[Route('/catalog/items', methods: ['GET'])]
+    public function listCatalogItemsAction(Request $request): JsonResponse
+    {
+        $result = $this->listCatalogItems(
+        );
+        $this->validateSymfonyResponsePayload($result);
+        $jsonContentTypes = [200 => 'application/json'];
+
+        return new JsonResponse(array_map(self::serializeResponseItem(...), $result), 200, self::jsonContentTypeHeaders($jsonContentTypes, 200));
+    }
+
+    /**
+     * List catalog items
+     * @return list<\Generated\Model\CatalogItem>
+     */
+    public function listCatalogItems(): array
+    {
+        throw new \BadMethodCallException('Override listCatalogItems() or listCatalogItemsAction() to implement this operation.');
+    }
+
     private static function serializeResponseItem(mixed $item): mixed
     {
         if (is_object($item) && method_exists($item, 'toResponseJsonValue')) {
@@ -57,15 +86,6 @@ abstract class CatalogApiController implements CatalogApiInterface
             : [];
     }
 
-    private readonly ValidatorInterface $validator;
-
-    public function __construct(?ValidatorInterface $validator = null)
-    {
-        $this->validator = $validator ?? Validation::createValidatorBuilder()
-            ->enableAttributeMapping()
-            ->getValidator();
-    }
-
     /**
      * @param \SplObjectStorage<object, mixed>|null $visited
      */
@@ -98,25 +118,5 @@ abstract class CatalogApiController implements CatalogApiInterface
         foreach ($value as $item) {
             $this->validateSymfonyResponsePayload($item, $visited);
         }
-    }
-
-    #[Route('/catalog/items', methods: ['GET'])]
-    public function listCatalogItemsAction(Request $request): JsonResponse
-    {
-        $result = $this->listCatalogItems(
-        );
-        $this->validateSymfonyResponsePayload($result);
-        $jsonContentTypes = [200 => 'application/json'];
-
-        return new JsonResponse(array_map(self::serializeResponseItem(...), $result), 200, self::jsonContentTypeHeaders($jsonContentTypes, 200));
-    }
-
-    /**
-     * List catalog items
-     * @return list<\Generated\Model\CatalogItem>
-     */
-    public function listCatalogItems(): array
-    {
-        throw new \BadMethodCallException('Override listCatalogItems() or listCatalogItemsAction() to implement this operation.');
     }
 }

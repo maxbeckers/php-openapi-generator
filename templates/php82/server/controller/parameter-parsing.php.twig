@@ -1,8 +1,6 @@
 {% if hasActionQueryParameters %}
 {% include 'server/controller/object-query-parameter-values.php.twig' %}
-{% endif %}
-{% if hasActionParameters %}
-{% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\Symfony\\Component\\HttpKernel\\Exception\\BadRequestHttpException'} %}
+
 {% endif %}
 {% if hasActionQueryParameters %}
     /**

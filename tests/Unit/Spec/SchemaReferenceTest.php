@@ -10,19 +10,19 @@ use PHPUnit\Framework\TestCase;
 
 final class SchemaReferenceTest extends TestCase
 {
-    public function testRecognisesComponentSchemaReferences(): void
-    {
-        self::assertTrue(SchemaReference::isComponentSchema('#/components/schemas/Pet'));
-        self::assertFalse(SchemaReference::isComponentSchema('#/components/responses/Pet'));
-        self::assertFalse(SchemaReference::isComponentSchema('other.yaml#/components/schemas/Pet'));
-    }
-
     /** @return iterable<string, array{string, string}> */
     public static function componentNames(): iterable
     {
         yield 'plain' => ['#/components/schemas/Pet', 'Pet'];
         yield 'url encoded' => ['#/components/schemas/My%20Pet', 'My Pet'];
         yield 'json pointer escapes' => ['#/components/schemas/a~1b~0c', 'a/b~c'];
+    }
+
+    public function testRecognisesComponentSchemaReferences(): void
+    {
+        self::assertTrue(SchemaReference::isComponentSchema('#/components/schemas/Pet'));
+        self::assertFalse(SchemaReference::isComponentSchema('#/components/responses/Pet'));
+        self::assertFalse(SchemaReference::isComponentSchema('other.yaml#/components/schemas/Pet'));
     }
 
     #[DataProvider('componentNames')]

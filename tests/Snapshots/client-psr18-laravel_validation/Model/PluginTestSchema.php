@@ -76,6 +76,51 @@ readonly class PluginTestSchema
     }
 
     /**
+     * Returns Laravel validation rules for this model.
+     *
+     * @return array<string, string|array<string|\Closure>>
+     */
+    public static function rules(): array
+    {
+        $rules = [
+            'name' => ['required', 'string'],
+            'password' => ['required', 'string'],
+        ];
+
+        return $rules;
+    }
+
+    /**
+     * Returns Laravel validation rules for incoming request payloads.
+     *
+     * @return array<string, string|array<string|\Closure>>
+     */
+    public static function requestRules(): array
+    {
+        $rules = [
+            'name' => ['required', 'string'],
+            'password' => ['required', 'string'],
+        ];
+
+        return $rules;
+    }
+
+    /**
+     * Returns Laravel validation rules for outgoing response payloads.
+     *
+     * @return array<string, string|array<string|\Closure>>
+     */
+    public static function responseRules(): array
+    {
+        $rules = [
+            'name' => ['required', 'string'],
+            'password' => ['required', 'string'],
+        ];
+
+        return $rules;
+    }
+
+    /**
      * @return array<array-key, mixed>
      */
     public function toArray(): array
@@ -119,26 +164,6 @@ readonly class PluginTestSchema
         return $data;
     }
 
-    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
-    {
-        if (is_object($value)) {
-            if ($request && method_exists($value, 'toRequestArray')) {
-                return $value->toRequestArray();
-            }
-            if (!$request && method_exists($value, 'toResponseArray')) {
-                return $value->toResponseArray();
-            }
-        }
-        if (is_array($value) && is_array($serialized)) {
-            foreach ($serialized as $key => $item) {
-                if (array_key_exists($key, $value)) {
-                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
-                }
-            }
-        }
-
-        return $serialized;
-    }
     public function toRequestJsonValue(): mixed
     {
         $data = $this->toRequestArray();
@@ -165,6 +190,27 @@ readonly class PluginTestSchema
         return (object) $data;
     }
 
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+
     private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
     {
         if (is_object($value)) {
@@ -184,50 +230,5 @@ readonly class PluginTestSchema
         }
 
         return $serialized;
-    }
-
-    /**
-     * Returns Laravel validation rules for this model.
-     *
-     * @return array<string, string|array<string|\Closure>>
-     */
-    public static function rules(): array
-    {
-        $rules = [
-            'name' => ['required', 'string'],
-            'password' => ['required', 'string'],
-        ];
-
-        return $rules;
-    }
-
-    /**
-     * Returns Laravel validation rules for incoming request payloads.
-     *
-     * @return array<string, string|array<string|\Closure>>
-     */
-    public static function requestRules(): array
-    {
-        $rules = [
-            'name' => ['required', 'string'],
-            'password' => ['required', 'string'],
-        ];
-
-        return $rules;
-    }
-
-    /**
-     * Returns Laravel validation rules for outgoing response payloads.
-     *
-     * @return array<string, string|array<string|\Closure>>
-     */
-    public static function responseRules(): array
-    {
-        $rules = [
-            'name' => ['required', 'string'],
-            'password' => ['required', 'string'],
-        ];
-
-        return $rules;
     }
 }

@@ -256,167 +256,6 @@ final class CorpusSupport
     }
 
     /**
-     * @param array<string, mixed> $document
-     */
-    private static function rewriteDigitalOceanReferences(array &$document): void
-    {
-        foreach ($document as $key => &$value) {
-            if ($key === '$ref' && is_string($value)) {
-                $value = self::rewriteDigitalOceanReference($value);
-            } elseif ($key === 'mapping' && is_array($value)) {
-                foreach ($value as &$reference) {
-                    if (is_string($reference)) {
-                        $reference = self::rewriteDigitalOceanReference($reference);
-                    }
-                }
-                unset($reference);
-            } elseif (is_array($value)) {
-                self::rewriteDigitalOceanReferences($value);
-            }
-        }
-        unset($value);
-    }
-
-    private static function rewriteDigitalOceanReference(string $reference): string
-    {
-        if (isset(self::DIGITALOCEAN_DISCRIMINATOR_REFERENCES[$reference])) {
-            return self::DIGITALOCEAN_DISCRIMINATOR_REFERENCES[$reference];
-        }
-
-        $fragmentPosition = strpos($reference, '#');
-        $file = $fragmentPosition === false ? $reference : substr($reference, 0, $fragmentPosition);
-        $replacement = self::DIGITALOCEAN_SOURCE_FILES[$file] ?? null;
-        if ($replacement === null) {
-            return $reference;
-        }
-
-        return $replacement . ($fragmentPosition === false ? '' : substr($reference, $fragmentPosition));
-    }
-
-    /**
-     * @param array<string, mixed> $document
-     * @param array<string, true> $visited
-     */
-    private static function stageReferencedDocuments(
-        array $document,
-        string $sourcePath,
-        string $directory,
-        array &$visited,
-    ): void {
-        foreach (self::documentReferences($document) as $reference) {
-            $file = explode('#', $reference, 2)[0];
-            if ($file === '' || preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:/', $file) === 1) {
-                continue;
-            }
-            $repositoryPath = self::resolveRepositoryPath($sourcePath, $file);
-            if (isset($visited[$repositoryPath])) {
-                continue;
-            }
-            if (count($visited) >= 100) {
-                throw new RuntimeException('DigitalOcean specification references too many sibling documents.');
-            }
-            $visited[$repositoryPath] = true;
-            $contents = self::fetchDigitalOceanDocument($repositoryPath);
-            $stagedPath = $directory . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $repositoryPath);
-            self::makeDirectory(dirname($stagedPath));
-            if (file_put_contents($stagedPath, $contents) === false) {
-                throw new RuntimeException('Unable to write staged DigitalOcean document: ' . $repositoryPath);
-            }
-            $parsed = (new DocumentParser())->parse($stagedPath);
-            self::stageReferencedDocuments($parsed, $repositoryPath, $directory, $visited);
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $document
-     *
-     * @return list<string>
-     */
-    private static function documentReferences(array $document): array
-    {
-        $references = [];
-        $walk = static function (array $node) use (&$walk, &$references): void {
-            foreach ($node as $key => $value) {
-                if ($key === '$ref' && is_string($value)) {
-                    $references[] = $value;
-                } elseif ($key === 'mapping' && is_array($value)) {
-                    foreach ($value as $reference) {
-                        if (is_string($reference)) {
-                            $references[] = $reference;
-                        }
-                    }
-                } elseif (is_array($value)) {
-                    $walk($value);
-                }
-            }
-        };
-        $walk($document);
-
-        return array_values(array_unique($references));
-    }
-
-    private static function resolveRepositoryPath(string $sourcePath, string $reference): string
-    {
-        if (str_contains($reference, '\\') || str_contains($reference, "\0") || str_starts_with($reference, '/')) {
-            throw new RuntimeException('Unsupported DigitalOcean reference path: ' . $reference);
-        }
-        $segments = dirname($sourcePath) === '.' ? [] : explode('/', dirname($sourcePath));
-        foreach (explode('/', rawurldecode($reference)) as $segment) {
-            if ($segment === '' || $segment === '.') {
-                continue;
-            }
-            if ($segment === '..') {
-                if ($segments === []) {
-                    throw new RuntimeException('DigitalOcean reference escapes the pinned repository: ' . $reference);
-                }
-                array_pop($segments);
-                continue;
-            }
-            if (preg_match('/^[A-Za-z0-9._-]+$/D', $segment) !== 1) {
-                throw new RuntimeException('Unsupported DigitalOcean reference path: ' . $reference);
-            }
-            $segments[] = $segment;
-        }
-
-        return implode('/', $segments);
-    }
-
-    private static function fetchDigitalOceanDocument(string $repositoryPath): string
-    {
-        $urlPath = implode('/', array_map('rawurlencode', explode('/', $repositoryPath)));
-        $url = 'https://raw.githubusercontent.com/digitalocean/openapi/' . self::DIGITALOCEAN_SOURCE_REVISION . '/' . $urlPath;
-        $temporaryFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-digitalocean-content-' . bin2hex(random_bytes(6)) . '.yml';
-        try {
-            self::fetch($url, $temporaryFile, 5 * 1024 * 1024);
-            $contents = self::readFile($temporaryFile);
-            if ($contents === '') {
-                throw new RuntimeException('Unable to decode DigitalOcean source file: ' . $repositoryPath);
-            }
-
-            return $contents;
-        } finally {
-            if (is_file($temporaryFile) && !unlink($temporaryFile)) {
-                throw new RuntimeException('Unable to remove temporary GitHub response: ' . $temporaryFile);
-            }
-        }
-    }
-
-    private static function removeStagedDirectoryContents(string $directory): void
-    {
-        foreach (new FilesystemIterator($directory, FilesystemIterator::SKIP_DOTS) as $entry) {
-            $path = $entry->getPathname();
-            if ($entry->isDir() && !$entry->isLink()) {
-                self::removeStagedDirectoryContents($path);
-                if (!rmdir($path)) {
-                    throw new RuntimeException('Unable to remove staged directory: ' . $path);
-                }
-            } elseif (!unlink($path)) {
-                throw new RuntimeException('Unable to remove staged file: ' . $path);
-            }
-        }
-    }
-
-    /**
      * @param array<string, mixed> $catalog
      * @param list<int> $indexes
      *
@@ -749,6 +588,167 @@ final class CorpusSupport
         }
         if ($status !== 0) {
             throw new RuntimeException($label . ' failed with exit code ' . $status . '.');
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     */
+    private static function rewriteDigitalOceanReferences(array &$document): void
+    {
+        foreach ($document as $key => &$value) {
+            if ($key === '$ref' && is_string($value)) {
+                $value = self::rewriteDigitalOceanReference($value);
+            } elseif ($key === 'mapping' && is_array($value)) {
+                foreach ($value as &$reference) {
+                    if (is_string($reference)) {
+                        $reference = self::rewriteDigitalOceanReference($reference);
+                    }
+                }
+                unset($reference);
+            } elseif (is_array($value)) {
+                self::rewriteDigitalOceanReferences($value);
+            }
+        }
+        unset($value);
+    }
+
+    private static function rewriteDigitalOceanReference(string $reference): string
+    {
+        if (isset(self::DIGITALOCEAN_DISCRIMINATOR_REFERENCES[$reference])) {
+            return self::DIGITALOCEAN_DISCRIMINATOR_REFERENCES[$reference];
+        }
+
+        $fragmentPosition = strpos($reference, '#');
+        $file = $fragmentPosition === false ? $reference : substr($reference, 0, $fragmentPosition);
+        $replacement = self::DIGITALOCEAN_SOURCE_FILES[$file] ?? null;
+        if ($replacement === null) {
+            return $reference;
+        }
+
+        return $replacement . ($fragmentPosition === false ? '' : substr($reference, $fragmentPosition));
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     * @param array<string, true> $visited
+     */
+    private static function stageReferencedDocuments(
+        array $document,
+        string $sourcePath,
+        string $directory,
+        array &$visited,
+    ): void {
+        foreach (self::documentReferences($document) as $reference) {
+            $file = explode('#', $reference, 2)[0];
+            if ($file === '' || preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:/', $file) === 1) {
+                continue;
+            }
+            $repositoryPath = self::resolveRepositoryPath($sourcePath, $file);
+            if (isset($visited[$repositoryPath])) {
+                continue;
+            }
+            if (count($visited) >= 100) {
+                throw new RuntimeException('DigitalOcean specification references too many sibling documents.');
+            }
+            $visited[$repositoryPath] = true;
+            $contents = self::fetchDigitalOceanDocument($repositoryPath);
+            $stagedPath = $directory . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $repositoryPath);
+            self::makeDirectory(dirname($stagedPath));
+            if (file_put_contents($stagedPath, $contents) === false) {
+                throw new RuntimeException('Unable to write staged DigitalOcean document: ' . $repositoryPath);
+            }
+            $parsed = (new DocumentParser())->parse($stagedPath);
+            self::stageReferencedDocuments($parsed, $repositoryPath, $directory, $visited);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     *
+     * @return list<string>
+     */
+    private static function documentReferences(array $document): array
+    {
+        $references = [];
+        $walk = static function (array $node) use (&$walk, &$references): void {
+            foreach ($node as $key => $value) {
+                if ($key === '$ref' && is_string($value)) {
+                    $references[] = $value;
+                } elseif ($key === 'mapping' && is_array($value)) {
+                    foreach ($value as $reference) {
+                        if (is_string($reference)) {
+                            $references[] = $reference;
+                        }
+                    }
+                } elseif (is_array($value)) {
+                    $walk($value);
+                }
+            }
+        };
+        $walk($document);
+
+        return array_values(array_unique($references));
+    }
+
+    private static function resolveRepositoryPath(string $sourcePath, string $reference): string
+    {
+        if (str_contains($reference, '\\') || str_contains($reference, "\0") || str_starts_with($reference, '/')) {
+            throw new RuntimeException('Unsupported DigitalOcean reference path: ' . $reference);
+        }
+        $segments = dirname($sourcePath) === '.' ? [] : explode('/', dirname($sourcePath));
+        foreach (explode('/', rawurldecode($reference)) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                if ($segments === []) {
+                    throw new RuntimeException('DigitalOcean reference escapes the pinned repository: ' . $reference);
+                }
+                array_pop($segments);
+                continue;
+            }
+            if (preg_match('/^[A-Za-z0-9._-]+$/D', $segment) !== 1) {
+                throw new RuntimeException('Unsupported DigitalOcean reference path: ' . $reference);
+            }
+            $segments[] = $segment;
+        }
+
+        return implode('/', $segments);
+    }
+
+    private static function fetchDigitalOceanDocument(string $repositoryPath): string
+    {
+        $urlPath = implode('/', array_map('rawurlencode', explode('/', $repositoryPath)));
+        $url = 'https://raw.githubusercontent.com/digitalocean/openapi/' . self::DIGITALOCEAN_SOURCE_REVISION . '/' . $urlPath;
+        $temporaryFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'corpus-digitalocean-content-' . bin2hex(random_bytes(6)) . '.yml';
+        try {
+            self::fetch($url, $temporaryFile, 5 * 1024 * 1024);
+            $contents = self::readFile($temporaryFile);
+            if ($contents === '') {
+                throw new RuntimeException('Unable to decode DigitalOcean source file: ' . $repositoryPath);
+            }
+
+            return $contents;
+        } finally {
+            if (is_file($temporaryFile) && !unlink($temporaryFile)) {
+                throw new RuntimeException('Unable to remove temporary GitHub response: ' . $temporaryFile);
+            }
+        }
+    }
+
+    private static function removeStagedDirectoryContents(string $directory): void
+    {
+        foreach (new FilesystemIterator($directory, FilesystemIterator::SKIP_DOTS) as $entry) {
+            $path = $entry->getPathname();
+            if ($entry->isDir() && !$entry->isLink()) {
+                self::removeStagedDirectoryContents($path);
+                if (!rmdir($path)) {
+                    throw new RuntimeException('Unable to remove staged directory: ' . $path);
+                }
+            } elseif (!unlink($path)) {
+                throw new RuntimeException('Unable to remove staged file: ' . $path);
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 {% if not schema.structure.isUnionWrapper and needsArrayItemSerializer %}
+
     private static function serializeArrayItem(mixed $item): mixed
     {
         return is_object($item) && method_exists($item, 'toArray') ? $item->toArray() : $item;
     }
-
 {% endif %}

@@ -1,6 +1,8 @@
 {% include 'server/psr15/query-parameter-parsing.php.twig' %}
 {% if hasObjectParams %}
+
 {% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\InvalidArgumentException'} %}
+
 {% endif %}
 {% if hasScalarParams %}
     /**

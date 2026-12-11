@@ -18,6 +18,44 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 final class OrdersApiClient implements OrdersApiClientInterface
 {
+    public function __construct(
+        private readonly HttpClientInterface $httpClient,
+        private readonly string $baseUrl,
+    ) {}
+
+    /**
+     * Create an order
+     */
+    public function createOrder(CreateOrderRequest $body): Order
+    {
+        $url = rtrim($this->baseUrl, '/') . '/orders';
+        $headers = [];
+        $headers['Accept'] = 'application/json';
+        $response = $this->httpClient->request(
+            'POST',
+            $url,
+            [
+                'headers' => $headers,
+                'json' => $body->toRequestJsonValue(),
+            ],
+        );
+        $statusCode = $response->getStatusCode();
+        $this->assertSuccessfulStatus($statusCode, 'createOrder');
+        $defaultEncoding = match (true) {
+            $statusCode === 201 => 'json',
+            default => null,
+        };
+        $responseBody = $response->getContent(false);
+        $data = $this->decodeResponseBody($response->getHeaders(false)['content-type'][0] ?? '', $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
+            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
+        }
+        $result = Order::fromResponseArray($data, $jsonShape);
+
+        return $result;
+    }
+
     private function assertSuccessfulStatus(int $statusCode, string $operationId): void
     {
         if ($statusCode < 200 || $statusCode >= 300) {
@@ -112,43 +150,5 @@ final class OrdersApiClient implements OrdersApiClientInterface
                 $exception->getMessage(),
             ), 0, $exception);
         }
-    }
-
-    public function __construct(
-        private readonly HttpClientInterface $httpClient,
-        private readonly string $baseUrl,
-    ) {}
-
-    /**
-     * Create an order
-     */
-    public function createOrder(CreateOrderRequest $body): Order
-    {
-        $url = rtrim($this->baseUrl, '/') . '/orders';
-        $headers = [];
-        $headers['Accept'] = 'application/json';
-        $response = $this->httpClient->request(
-            'POST',
-            $url,
-            [
-                'headers' => $headers,
-                'json' => $body->toRequestJsonValue(),
-            ],
-        );
-        $statusCode = $response->getStatusCode();
-        $this->assertSuccessfulStatus($statusCode, 'createOrder');
-        $defaultEncoding = match (true) {
-            $statusCode === 201 => 'json',
-            default => null,
-        };
-        $responseBody = $response->getContent(false);
-        $data = $this->decodeResponseBody($response->getHeaders(false)['content-type'][0] ?? '', $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
-        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
-            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
-        }
-        $result = Order::fromResponseArray($data, $jsonShape);
-
-        return $result;
     }
 }

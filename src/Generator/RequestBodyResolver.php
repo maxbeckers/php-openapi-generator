@@ -686,5 +686,4 @@ readonly class RequestBodyResolver
 
         return $hasBinary && $hasObject;
     }
-
 }

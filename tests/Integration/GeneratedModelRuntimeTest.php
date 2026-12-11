@@ -50,6 +50,30 @@ final class GeneratedModelRuntimeTest extends TestCase
         $this->removeGeneratedCodeOutput();
     }
 
+    public static function openScalarObjectConfigurations(): iterable
+    {
+        foreach (ValidationStrategy::cases() as $validation) {
+            foreach ([PropertyPresenceMode::Null, PropertyPresenceMode::Sentinel] as $presence) {
+                if ($validation === ValidationStrategy::SymfonyConstraints && $presence === PropertyPresenceMode::Sentinel) {
+                    continue;
+                }
+                yield $validation->value . '-' . $presence->value => [$validation, $presence];
+            }
+        }
+    }
+
+    /** @return iterable<string, array{PropertyPresenceMode}> */
+    public static function unionPresenceModes(): iterable
+    {
+        yield 'null presence' => [PropertyPresenceMode::Null];
+        yield 'sentinel presence' => [PropertyPresenceMode::Sentinel];
+    }
+
+    public static function nullableMapPresenceModes(): array
+    {
+        return [[PropertyPresenceMode::Null], [PropertyPresenceMode::Sentinel]];
+    }
+
     public function testRoundTripPreservesDatesArraysNestedObjectsAndAdditionalProperties(): void
     {
         $namespace = $this->generateModels('runtime-models.yaml', static function (GeneratorConfig $config): void {
@@ -569,18 +593,6 @@ final class GeneratedModelRuntimeTest extends TestCase
         }
     }
 
-    public static function openScalarObjectConfigurations(): iterable
-    {
-        foreach (ValidationStrategy::cases() as $validation) {
-            foreach ([PropertyPresenceMode::Null, PropertyPresenceMode::Sentinel] as $presence) {
-                if ($validation === ValidationStrategy::SymfonyConstraints && $presence === PropertyPresenceMode::Sentinel) {
-                    continue;
-                }
-                yield $validation->value . '-' . $presence->value => [$validation, $presence];
-            }
-        }
-    }
-
     #[DataProvider('openScalarObjectConfigurations')]
     public function testOpenScalarObjectPreservesAdditionalPropertiesAndAvoidsNameCollisions(
         ValidationStrategy $validation,
@@ -775,13 +787,6 @@ final class GeneratedModelRuntimeTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         $left::fromArray(['kind' => 'unknown']);
-    }
-
-    /** @return iterable<string, array{PropertyPresenceMode}> */
-    public static function unionPresenceModes(): iterable
-    {
-        yield 'null presence' => [PropertyPresenceMode::Null];
-        yield 'sentinel presence' => [PropertyPresenceMode::Sentinel];
     }
 
     #[DataProvider('unionPresenceModes')]
@@ -1056,11 +1061,6 @@ final class GeneratedModelRuntimeTest extends TestCase
                 self::assertTrue(true);
             }
         }
-    }
-
-    public static function nullableMapPresenceModes(): array
-    {
-        return [[PropertyPresenceMode::Null], [PropertyPresenceMode::Sentinel]];
     }
 
     public function testScalarEnumAndObjectUnionBranchesRoundTrip(): void

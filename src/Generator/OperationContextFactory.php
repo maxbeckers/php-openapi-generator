@@ -40,6 +40,7 @@ readonly class OperationContextFactory
         $this->requestBodyResolver = new RequestBodyResolver($config, $resolver, $this->responseRepresentation, $this->typeMapper);
         $this->responseResolver = new ResponseResolver($config, $this->responseRepresentation, $this->typeMapper);
     }
+
     /**
      * @param list<list<string>>|null $security
      */
@@ -284,5 +285,4 @@ readonly class OperationContextFactory
             security: new SecurityRequirements($security),
         );
     }
-
 }

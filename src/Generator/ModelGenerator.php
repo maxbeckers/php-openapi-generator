@@ -189,5 +189,4 @@ class ModelGenerator implements GeneratorInterface
 
         return [$file => $content];
     }
-
 }

@@ -227,67 +227,6 @@ class NamingStrategy
         return rtrim($this->config->naming->modelNamespace, '\\');
     }
 
-    // -------------------------------------------------------------------------
-    // Private helpers
-    // -------------------------------------------------------------------------
-
-    private function toPascalCase(string $input): string
-    {
-        // Split on non-alphanumeric characters and capitalise each word
-        $words = preg_split('/[^a-zA-Z0-9]+/', $input) ?: [$input];
-
-        return implode('', array_map('ucfirst', $words));
-    }
-
-    private function toCamelCase(string $input): string
-    {
-        $pascal = $this->toPascalCase($input);
-
-        return lcfirst($pascal);
-    }
-
-    private function toSnakeCase(string $input): string
-    {
-        // Insert underscore before uppercase sequences, then lowercase
-        $snake = preg_replace('/([a-z\d])([A-Z])/', '$1_$2', $input) ?? $input;
-        $snake = preg_replace('/([A-Z]+)([A-Z][a-z])/', '$1_$2', $snake) ?? $snake;
-        $snake = strtolower($snake);
-        // Replace non-word chars with underscores
-        $snake = preg_replace('/[^a-z0-9_]/', '_', $snake) ?? $snake;
-
-        return ltrim($snake, '_');
-    }
-
-    private function escapeReservedWord(string $name): string
-    {
-        if (in_array(strtolower($name), self::RESERVED_WORDS, true)) {
-            return $name . $this->config->naming->reservedWordSuffix;
-        }
-
-        return $name;
-    }
-
-    private function escapeClassName(string $name): string
-    {
-        return in_array(strtolower($name), self::RESERVED_CLASS_NAMES, true)
-            ? $name . $this->config->naming->reservedWordSuffix
-            : $this->escapeReservedWord($name);
-    }
-
-    private function ensureIdentifier(string $name, string $prefix): string
-    {
-        $name = preg_replace('/[^a-zA-Z0-9_]/', '_', $name) ?? '';
-        if ($name === '') {
-            return $prefix;
-        }
-
-        if (preg_match('/^[a-zA-Z_]/', $name) !== 1) {
-            return $prefix . ucfirst($name);
-        }
-
-        return $name;
-    }
-
     /**
      * @param array<string, string> $candidates
      * @param array<string, list<string>> $alternatives Contextual names that yield to ordinary names
@@ -421,5 +360,66 @@ class NamingStrategy
         }
 
         return $alternatives;
+    }
+
+    // -------------------------------------------------------------------------
+    // Private helpers
+    // -------------------------------------------------------------------------
+
+    private function toPascalCase(string $input): string
+    {
+        // Split on non-alphanumeric characters and capitalise each word
+        $words = preg_split('/[^a-zA-Z0-9]+/', $input) ?: [$input];
+
+        return implode('', array_map('ucfirst', $words));
+    }
+
+    private function toCamelCase(string $input): string
+    {
+        $pascal = $this->toPascalCase($input);
+
+        return lcfirst($pascal);
+    }
+
+    private function toSnakeCase(string $input): string
+    {
+        // Insert underscore before uppercase sequences, then lowercase
+        $snake = preg_replace('/([a-z\d])([A-Z])/', '$1_$2', $input) ?? $input;
+        $snake = preg_replace('/([A-Z]+)([A-Z][a-z])/', '$1_$2', $snake) ?? $snake;
+        $snake = strtolower($snake);
+        // Replace non-word chars with underscores
+        $snake = preg_replace('/[^a-z0-9_]/', '_', $snake) ?? $snake;
+
+        return ltrim($snake, '_');
+    }
+
+    private function escapeReservedWord(string $name): string
+    {
+        if (in_array(strtolower($name), self::RESERVED_WORDS, true)) {
+            return $name . $this->config->naming->reservedWordSuffix;
+        }
+
+        return $name;
+    }
+
+    private function escapeClassName(string $name): string
+    {
+        return in_array(strtolower($name), self::RESERVED_CLASS_NAMES, true)
+            ? $name . $this->config->naming->reservedWordSuffix
+            : $this->escapeReservedWord($name);
+    }
+
+    private function ensureIdentifier(string $name, string $prefix): string
+    {
+        $name = preg_replace('/[^a-zA-Z0-9_]/', '_', $name) ?? '';
+        if ($name === '') {
+            return $prefix;
+        }
+
+        if (preg_match('/^[a-zA-Z_]/', $name) !== 1) {
+            return $prefix . ucfirst($name);
+        }
+
+        return $name;
     }
 }

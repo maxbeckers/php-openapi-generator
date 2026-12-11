@@ -20,26 +20,27 @@ use Symfony\Component\Routing\Attribute\Route;
 
 abstract class OrdersApiController implements OrdersApiInterface
 {
-    /**
-     * @param array<int, string> $contentTypes
-     */
-    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    #[Route('/orders', methods: ['POST'])]
+    public function createOrderAction(Request $request): JsonResponse
     {
-        return $contentTypes[$statusCode] ?? null;
+        if (str_starts_with(ltrim($request->getContent()), '[')) {
+            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
+        }
+        $body = $this->parseJsonRequestBody($request, static fn(array $data): CreateOrderRequest => CreateOrderRequest::fromRequestArray($data));
+        $result = $this->createOrder(
+            body: $body,
+        );
+        $jsonContentTypes = [201 => 'application/json'];
+
+        return new JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));
     }
 
     /**
-     * @param array<int, string> $contentTypes
-     *
-     * @return array<string, string>
+     * Create an order
      */
-    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    public function createOrder(CreateOrderRequest $body): Order
     {
-        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
-
-        return $contentType !== null
-            ? ['Content-Type' => $contentType]
-            : [];
+        throw new \BadMethodCallException('Override createOrder() or createOrderAction() to implement this operation.');
     }
 
     /**
@@ -83,26 +84,25 @@ abstract class OrdersApiController implements OrdersApiInterface
         }
     }
 
-    #[Route('/orders', methods: ['POST'])]
-    public function createOrderAction(Request $request): JsonResponse
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
     {
-        if (str_starts_with(ltrim($request->getContent()), '[')) {
-            throw new \Symfony\Component\HttpKernel\Exception\BadRequestHttpException('Request body must be a JSON object.');
-        }
-        $body = $this->parseJsonRequestBody($request, static fn(array $data): CreateOrderRequest => CreateOrderRequest::fromRequestArray($data));
-        $result = $this->createOrder(
-            body: $body,
-        );
-        $jsonContentTypes = [201 => 'application/json'];
-
-        return new JsonResponse($result->toResponseJsonValue(), 201, self::jsonContentTypeHeaders($jsonContentTypes, 201));
+        return $contentTypes[$statusCode] ?? null;
     }
 
     /**
-     * Create an order
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
      */
-    public function createOrder(CreateOrderRequest $body): Order
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
     {
-        throw new \BadMethodCallException('Override createOrder() or createOrderAction() to implement this operation.');
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
     }
 }

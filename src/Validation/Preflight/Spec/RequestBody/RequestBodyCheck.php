@@ -17,6 +17,13 @@ use MaxBeckers\OpenApiGenerator\Validation\Preflight\Spec\SpecValidationContext;
  */
 final class RequestBodyCheck implements OperationCheck
 {
+    public static function bodyPointer(OperationScope $scope): string
+    {
+        $rawBody = $scope->raw[OpenApi::REQUEST_BODY] ?? [];
+
+        return RawNode::referencePointer(is_array($rawBody) ? $rawBody : [], $scope->pointer . '/requestBody');
+    }
+
     public function check(OperationScope $scope, SpecValidationContext $context): void
     {
         $content = $scope->operation->requestBody->content ?? [];
@@ -52,13 +59,6 @@ final class RequestBodyCheck implements OperationCheck
                 true,
             );
         }
-    }
-
-    public static function bodyPointer(OperationScope $scope): string
-    {
-        $rawBody = $scope->raw[OpenApi::REQUEST_BODY] ?? [];
-
-        return RawNode::referencePointer(is_array($rawBody) ? $rawBody : [], $scope->pointer . '/requestBody');
     }
 
     /** @param array<string, mixed>|null $jsonSchema */
