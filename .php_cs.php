@@ -13,7 +13,7 @@ $finder = PhpCsFixer\Finder::create()
 
 $config = new PhpCsFixer\Config();
 $config->setUsingCache(true);
-$config->setRules([
+$config->setRules(array_merge([
     'binary_operator_spaces' => [
         'default' => 'single_space',
     ],
@@ -74,25 +74,6 @@ $config->setRules([
     'not_operator_with_space' => false,
     'not_operator_with_successor_space' => false,
     'object_operator_without_whitespace' => true,
-    'ordered_class_elements' => [
-        'order' => [
-            'use_trait',
-            'case',
-            'constant_public',
-            'constant_protected',
-            'constant_private',
-            'property_public',
-            'property_protected',
-            'property_private',
-            'construct',
-            'destruct',
-            'magic',
-            'phpunit',
-            'method_public',
-            'method_protected',
-            'method_private',
-        ],
-    ],
     'global_namespace_import' => [
         'import_classes' => true,
         'import_constants' => false,
@@ -151,7 +132,7 @@ $config->setRules([
     'modernize_types_casting' => true,
     'get_class_to_class_keyword' => true,
     '@PSR12' => true,
-]);
+], require __DIR__ . '/.php-cs-fixer.class-style.php'));
 
 $config->setFinder($finder);
 

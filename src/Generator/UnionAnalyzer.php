@@ -40,6 +40,7 @@ readonly class UnionAnalyzer
 
         return $this->addConflictingObjectUnionWrappers($components, $wrappers);
     }
+
     public function isObjectReferenceUnion(Schema $schema, Components $components): bool
     {
         if ($schema->discriminator !== null || $schema->allOf !== [] || $schema->properties !== []

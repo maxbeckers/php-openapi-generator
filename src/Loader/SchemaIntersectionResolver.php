@@ -115,5 +115,4 @@ final class SchemaIntersectionResolver
         $this->objectIntersections->mergePropertyIntersections($schema, $components, $openapi);
         $this->scalarIntersections->mergeAllOf($schema, $components, $openapi);
     }
-
 }

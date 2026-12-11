@@ -65,7 +65,6 @@ readonly class ResponseContext
         return $classes;
     }
 
-
     /**
      * PHP match-arm conditions (on $statusCode) mapped to the short model name of the documented JSON error payload,
      * ordered from the most to the least specific status key.
@@ -92,7 +91,6 @@ readonly class ResponseContext
 
         return [...$exact, ...$ranges, ...$default];
     }
-
 
     /**
      * PHP return type for method signatures, using short class names.
@@ -123,7 +121,6 @@ readonly class ResponseContext
         return implode('|', $types) . ($this->returnsNullable ? '|null' : '');
     }
 
-
     /**
      * Status codes whose success response has no content.
      *
@@ -141,14 +138,12 @@ readonly class ResponseContext
         return $codes;
     }
 
-
     public function hasEmptyNotModifiedResponse(): bool
     {
         $response = $this->operation->responses['304'] ?? null;
 
         return $response !== null && $response->content === [];
     }
-
 
     /** @return list<int> */
     public function serverBodylessErrorCodes(): array
@@ -163,7 +158,6 @@ readonly class ResponseContext
         return $codes;
     }
 
-
     public function hasErrorAlternatives(): bool
     {
         foreach ($this->operation->responses as $status => $response) {
@@ -177,7 +171,6 @@ readonly class ResponseContext
 
         return false;
     }
-
 
     /** @return array<int, string> */
     public function serverRawErrorContentTypes(): array
@@ -198,7 +191,6 @@ readonly class ResponseContext
 
         return $types;
     }
-
 
     /** @return array<int, array{json: string, raw: string, model: string}> */
     public function serverErrorMediaAlternatives(): array
@@ -231,7 +223,6 @@ readonly class ResponseContext
         return $result;
     }
 
-
     /**
      * The unique representations advertised to the server for this operation.
      *
@@ -252,12 +243,10 @@ readonly class ResponseContext
         return $contentTypes;
     }
 
-
     public function responseAcceptHeader(): string
     {
         return implode(', ', $this->responseContentTypes());
     }
-
 
     /** @return array<string, list<string>> */
     public function responseContentTypesByStatus(): array
@@ -272,7 +261,6 @@ readonly class ResponseContext
 
         return $result;
     }
-
 
     /**
      * @return list<int>
@@ -295,12 +283,10 @@ readonly class ResponseContext
         return $statuses;
     }
 
-
     public function hasClientServerSentEventSuccessResponse(): bool
     {
         return $this->clientServerSentEventSuccessStatuses() !== [];
     }
-
 
     /** @return list<int> */
     public function clientExclusiveServerSentEventStatuses(): array
@@ -311,7 +297,6 @@ readonly class ResponseContext
         ));
     }
 
-
     /**
      * @return list<int>
      */
@@ -320,12 +305,10 @@ readonly class ResponseContext
         return $this->clientServerSentEventSuccessStatuses();
     }
 
-
     public function hasServerSentEventSuccessResponse(): bool
     {
         return $this->serverSentEventSuccessStatuses() !== [];
     }
-
 
     /** @return list<int> */
     public function serverSentEventMediaSelectionStatuses(): array
@@ -340,7 +323,6 @@ readonly class ResponseContext
         return $statuses;
     }
 
-
     public function hasStatusSpecificResponseContentTypes(): bool
     {
         $allTypes = $this->responseContentTypes();
@@ -353,12 +335,10 @@ readonly class ResponseContext
         return false;
     }
 
-
     public function serverRawSuccessContentType(bool $typedResponses): ?string
     {
         return $this->representation->serverRawSuccessContentType($this->operation, $typedResponses);
     }
-
 
     public function serverSingleNonDefaultJsonSuccessContentType(): ?string
     {
@@ -382,7 +362,6 @@ readonly class ResponseContext
             && $mediaType !== 'application/json' ? $mediaType : null;
     }
 
-
     /** @return array<int, string> */
     public function serverJsonSuccessContentTypes(): array
     {
@@ -403,7 +382,6 @@ readonly class ResponseContext
         return $types;
     }
 
-
     /** @return array<int, string> */
     public function clientRawWildcardSuccessTypes(): array
     {
@@ -421,13 +399,11 @@ readonly class ResponseContext
         return $result;
     }
 
-
     /** @return array<int, array<string, string>> */
     public function serverMediaAlternatives(): array
     {
         return $this->serverMediaAlternatives;
     }
-
 
     /** @return array<int, string> */
     public function serverSingleSuccessMediaTypes(): array
@@ -441,7 +417,6 @@ readonly class ResponseContext
 
         return $types;
     }
-
 
     /**
      * @return list<array{string, string|null}>
@@ -477,7 +452,6 @@ readonly class ResponseContext
 
         return [...$exact, ...$ranges, ...$default];
     }
-
 
     /**
      * Normalized media types mapped to the generated model or raw-string return type.
@@ -525,7 +499,6 @@ readonly class ResponseContext
         return $representations;
     }
 
-
     public function isClientArrayObjectUnionResponseMediaType(string $mediaType): bool
     {
         foreach ($this->clientArrayObjectUnionMedia as $mediaTypes) {
@@ -536,7 +509,6 @@ readonly class ResponseContext
 
         return false;
     }
-
 
     /** @return array<string, list<string>> */
     public function clientStringSuccessMediaTypes(): array
@@ -554,7 +526,6 @@ readonly class ResponseContext
 
         return $result;
     }
-
 
     public function responseArrayDocType(): string
     {
@@ -575,7 +546,6 @@ readonly class ResponseContext
         return 'list<' . (str_contains($item, '\\') ? '\\' : '') . $item . '>';
     }
 
-
     /**
      * Success status codes mapped to short model names, for status-based hydration of union returns.
      *
@@ -593,7 +563,6 @@ readonly class ResponseContext
         return $codes;
     }
 
-
     /**
      * Short model names mapped to the first success status code returning them.
      *
@@ -608,7 +577,6 @@ readonly class ResponseContext
 
         return $codes;
     }
-
 
     /**
      * Status code used by server controllers for a non-null (single-type) result.
@@ -630,7 +598,6 @@ readonly class ResponseContext
         return 200;
     }
 
-
     /**
      * Exact documented successful response codes with numeric status codes.
      *
@@ -648,12 +615,10 @@ readonly class ResponseContext
         return $codes;
     }
 
-
     public function hasDefaultSuccessResponse(): bool
     {
         return array_key_exists(OpenApi::DEFAULT, $this->successResponses);
     }
-
 
     /**
      * Whether the (single) return type is a generated model rather than a scalar/builtin type.
@@ -663,7 +628,6 @@ readonly class ResponseContext
         return str_contains($this->returnType, '\\');
     }
 
-
     /**
      * Short item/return type name without namespace and without "[]".
      */
@@ -671,5 +635,4 @@ readonly class ResponseContext
     {
         return TypeName::short(str_ends_with($this->returnType, '[]') ? substr($this->returnType, 0, -2) : $this->returnType);
     }
-
 }

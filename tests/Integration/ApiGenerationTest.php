@@ -29,11 +29,10 @@ use RecursiveIteratorIterator;
  */
 class ApiGenerationTest extends TestCase
 {
+    private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
     private string $outputDir;
     private OpenApiService $service;
     private static OpenApiService $sharedService;
-
-    private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
     public static function setUpBeforeClass(): void
     {

@@ -41,6 +41,21 @@ final class GeneratedValidationRuntimeTest extends TestCase
         $this->removeGeneratedCodeOutput();
     }
 
+    /**
+     * @return iterable<string, array{ValidationStrategy, string, string}>
+     */
+    public static function invalidDateValues(): iterable
+    {
+        foreach (ValidationStrategy::cases() as $strategy) {
+            if ($strategy === ValidationStrategy::None) {
+                continue;
+            }
+
+            yield $strategy->value . '-date' => [$strategy, 'birthDate', 'not-a-date'];
+            yield $strategy->value . '-date-time' => [$strategy, 'occurredAt', 'not-a-date-time'];
+        }
+    }
+
     public function testNativeValidationChecksConstraintBoundariesFormatsAndNestedModels(): void
     {
         $this->generateValidationModels(ValidationStrategy::NativeMethod);
@@ -202,21 +217,6 @@ final class GeneratedValidationRuntimeTest extends TestCase
         );
     }
 
-    /**
-     * @return iterable<string, array{ValidationStrategy, string, string}>
-     */
-    public static function invalidDateValues(): iterable
-    {
-        foreach (ValidationStrategy::cases() as $strategy) {
-            if ($strategy === ValidationStrategy::None) {
-                continue;
-            }
-
-            yield $strategy->value . '-date' => [$strategy, 'birthDate', 'not-a-date'];
-            yield $strategy->value . '-date-time' => [$strategy, 'occurredAt', 'not-a-date-time'];
-        }
-    }
-
     public function testSymfonyAttributeValidationEnforcesBoundariesFormatsAndNestedModels(): void
     {
         $this->generateValidationModels(ValidationStrategy::SymfonyConstraints);
@@ -262,6 +262,16 @@ final class GeneratedValidationRuntimeTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Missing required property code.');
         $payloadClass::fromArray(self::validPayload(['__remove' => ['code']]));
+    }
+
+    public function testSymfonyHydrationRejectsNullForRequiredNonNullableProperty(): void
+    {
+        $this->generateValidationModels(ValidationStrategy::SymfonyConstraints);
+        $payloadClass = $this->namespace . '\\ValidationPayload';
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Null is not allowed for code.');
+        $payloadClass::fromArray(self::validPayload(['code' => null]));
     }
 
     public function testLaravelRulesValidateBoundaryValuesFormatsEnumsAndNestedModels(): void

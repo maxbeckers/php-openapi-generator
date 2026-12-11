@@ -40,6 +40,8 @@ class GeneratorFeaturesTest extends TestCase
 {
     use GeneratedCodeTestSupport;
 
+    private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
+
     private string $outputDir;
     private OpenApiService $service;
     private static OpenApiService $sharedService;
@@ -615,8 +617,6 @@ class GeneratorFeaturesTest extends TestCase
 
         return $config;
     }
-
-    private const FIXTURES_DIR = __DIR__ . '/../Fixtures';
 
     private function removeDir(string $dir): void
     {

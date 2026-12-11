@@ -21,6 +21,7 @@ readonly class ResponseResolver
         private PhpTypeMapper $typeMapper,
     ) {
     }
+
     /**
      * @return array{string, bool, list<string>, list<string>, array<string, string|null>, array<string, array<string, string>>, list<string>, bool, array<string, string|null>}
      */
@@ -119,35 +120,6 @@ readonly class ResponseResolver
     }
 
     /**
-     * @param array<string, string|null> $successResponses
-     * @param array<string, array<string, string>> $successMediaResponses
-     */
-    private function supportsDiscriminatedModelArraySuccess(
-        Operation $operation,
-        array $successResponses,
-        array $successMediaResponses,
-        Components $components,
-    ): bool {
-        if ($this->config->generationTarget !== GenerationTarget::Client || !$this->config->generateFromArray
-            || count($successResponses) !== 1
-        ) {
-            return false;
-        }
-
-        $status = (string) array_key_first($successResponses);
-        $response = $operation->responses[$status] ?? null;
-        $representations = $successMediaResponses[$status] ?? [];
-        if ($response === null || count($representations) < 2
-            || count(array_unique(array_values($representations))) < 2
-            || array_filter($representations, static fn (string $type): bool => !str_ends_with($type, '[]')) !== []
-        ) {
-            return false;
-        }
-
-        return $this->responseRepresentation->supportsClientSuccessModelAlternatives($response, $components);
-    }
-
-    /**
      * @return array<string, string>
      */
     public function resolveResponseMediaTypes(Response $response, Components $components): array
@@ -175,29 +147,6 @@ readonly class ResponseResolver
         }
 
         return $representations;
-    }
-
-    private function resolveResponseType(Response $response, Components $components): ?string
-    {
-        foreach ($response->content as $contentType => $mediaType) {
-            $schema = $mediaType->schema;
-            if ($this->responseRepresentation->kind($contentType) === 'stream') {
-                return 'stream';
-            }
-            if ($this->responseRepresentation->kind($contentType) !== 'json') {
-                return 'string';
-            }
-            if ($schema !== null) {
-                $type = $this->typeMapper->schemaToPhpType($schema, $components);
-
-                return $type === 'mixed'
-                    && !$this->isUnmodeledJsonObjectSchema($schema, $contentType, $components)
-                    ? null
-                    : $type;
-            }
-        }
-
-        return null;
     }
 
     public function hasUnmodeledJsonObjectSuccess(Operation $operation, Components $components): bool
@@ -235,6 +184,58 @@ readonly class ResponseResolver
         return false;
     }
 
+    /**
+     * @param array<string, string|null> $successResponses
+     * @param array<string, array<string, string>> $successMediaResponses
+     */
+    private function supportsDiscriminatedModelArraySuccess(
+        Operation $operation,
+        array $successResponses,
+        array $successMediaResponses,
+        Components $components,
+    ): bool {
+        if ($this->config->generationTarget !== GenerationTarget::Client || !$this->config->generateFromArray
+            || count($successResponses) !== 1
+        ) {
+            return false;
+        }
+
+        $status = (string) array_key_first($successResponses);
+        $response = $operation->responses[$status] ?? null;
+        $representations = $successMediaResponses[$status] ?? [];
+        if ($response === null || count($representations) < 2
+            || count(array_unique(array_values($representations))) < 2
+            || array_filter($representations, static fn (string $type): bool => !str_ends_with($type, '[]')) !== []
+        ) {
+            return false;
+        }
+
+        return $this->responseRepresentation->supportsClientSuccessModelAlternatives($response, $components);
+    }
+
+    private function resolveResponseType(Response $response, Components $components): ?string
+    {
+        foreach ($response->content as $contentType => $mediaType) {
+            $schema = $mediaType->schema;
+            if ($this->responseRepresentation->kind($contentType) === 'stream') {
+                return 'stream';
+            }
+            if ($this->responseRepresentation->kind($contentType) !== 'json') {
+                return 'string';
+            }
+            if ($schema !== null) {
+                $type = $this->typeMapper->schemaToPhpType($schema, $components);
+
+                return $type === 'mixed'
+                    && !$this->isUnmodeledJsonObjectSchema($schema, $contentType, $components)
+                    ? null
+                    : $type;
+            }
+        }
+
+        return null;
+    }
+
     private function supportsUnmodeledJsonObjectResponses(): bool
     {
         if (!$this->config->typedResponses) {
@@ -269,5 +270,4 @@ readonly class ResponseResolver
 
         return null;
     }
-
 }

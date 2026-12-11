@@ -43,6 +43,21 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         $this->removeGeneratedCodeOutput();
     }
 
+    /**
+     * @return iterable<string, array{string, GenerationTarget}>
+     */
+    public static function unsupportedRequestContentTypes(): iterable
+    {
+        foreach ([
+            'xml' => '/upload/form',
+            'nested form object' => '/upload/form-nested',
+        ] as $contentType => $path) {
+            foreach ([GenerationTarget::Server, GenerationTarget::Client] as $target) {
+                yield $contentType . ' ' . $target->value => [$path, $target];
+            }
+        }
+    }
+
     public function testOpenApi31ModelsAliasesOperationsAndResponsesGenerateAndRun(): void
     {
         $config = $this->makeConfig();
@@ -482,21 +497,6 @@ final class SpecEdgeCaseCoverageTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('both normalize to PHP method "getRecord"');
         $this->generateCode($config, self::FIXTURES_DIR, false);
-    }
-
-    /**
-     * @return iterable<string, array{string, GenerationTarget}>
-     */
-    public static function unsupportedRequestContentTypes(): iterable
-    {
-        foreach ([
-            'xml' => '/upload/form',
-            'nested form object' => '/upload/form-nested',
-        ] as $contentType => $path) {
-            foreach ([GenerationTarget::Server, GenerationTarget::Client] as $target) {
-                yield $contentType . ' ' . $target->value => [$path, $target];
-            }
-        }
     }
 
     #[DataProvider('unsupportedRequestContentTypes')]

@@ -23,6 +23,7 @@ readonly class WebhookContextBuilder
         private Closure $buildOperationContext,
     ) {
     }
+
     /**
      * Build the shared provider/handler contract context for top-level webhooks.
      */
@@ -93,5 +94,4 @@ readonly class WebhookContextBuilder
             imports: $imports,
         );
     }
-
 }

@@ -46,6 +46,14 @@ final class CorpusRunDirectoryTest extends TestCase
         yield 'fatal error retains' => [true, -1, 255];
     }
 
+    /** @return iterable<string, array{list<string>}> */
+    public static function invalidOptions(): iterable
+    {
+        yield 'duplicate retention flag' => [['check', '--retain-output', '--retain-output']];
+        yield 'retention for download' => [['download', '--retain-output']];
+        yield 'too many arguments' => [['check', 'openai', 'extra']];
+    }
+
     #[DataProvider('retentionCases')]
     public function testOnlyCurrentInvocationIsCleanedOnExit(bool $retain, int $exitCode, int $expectedStatus): void
     {
@@ -131,14 +139,6 @@ final class CorpusRunDirectoryTest extends TestCase
             self::assertStringContainsString('Refusing to clean', $exception->getMessage());
         }
         self::assertSame('replacement', file_get_contents($directory . DIRECTORY_SEPARATOR . 'keep.txt'));
-    }
-
-    /** @return iterable<string, array{list<string>}> */
-    public static function invalidOptions(): iterable
-    {
-        yield 'duplicate retention flag' => [['check', '--retain-output', '--retain-output']];
-        yield 'retention for download' => [['download', '--retain-output']];
-        yield 'too many arguments' => [['check', 'openai', 'extra']];
     }
 
     /** @param list<string> $arguments */

@@ -45,5 +45,4 @@ class ConfigFileLoader
 
         return file_exists($path) ? $path : null;
     }
-
 }

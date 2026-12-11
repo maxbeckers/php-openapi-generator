@@ -6,6 +6,7 @@
 {% set hasFormEncodedRequestBodies = group.operations|filter(op => op.request.encoding == 'form')|length > 0 %}
 {% set hasMultipleRequestMediaTypes = group.operations|filter(op => op.request.contentTypes|length > 1)|length > 0 %}
 {% set hasResponsePayloads = group.operations|filter(op => op.response.returnType != 'void')|length > 0 %}
+{% set hasResponseStreamHelper = config.typedResponses and config.httpClient.value in ['guzzle', 'psr18'] and group.operations|filter(op => op.response.hasClientServerSentEventSuccessResponse())|length > 0 %}
 {% set hasValidatableResponsePayloads = group.operations|filter(op => (op.response.returnType != 'mixed' and (op.response.returnsArray or op.response.returnsModel())) or op.response.clientSuccessMediaArms()|filter(type => '\\' in type)|length > 0 or op.response.clientStatusMediaResponses is not empty)|length > 0 %}
 {% set needsClientPayloadValidation = (config.validateClientRequest and hasParameterValues) or (config.validateClientResponse and hasValidatableResponsePayloads) %}
 {% set needsClientRequestValidation = config.validateClientRequest and hasRequestBodies %}
@@ -39,11 +40,15 @@ namespace {{ group.namespace }};
 
 final class {{ group.className }}Client implements {{ group.className }}ClientInterface
 {
+{% set clientBody %}
 {% set securityKinds = group.securityKinds() %}
+{% set hasQueryParameters = group.operations|filter(op => op.parameters.query is not empty)|length > 0 or 'apiKey:query' in securityKinds %}
+{% include 'client/partials/constructor.php.twig' %}
+{% include 'client/partials/operations.php.twig' %}
+
 {% include 'client/partials/multi-segment-path.php.twig' %}
 {% include 'client/partials/multipart-encoder.php.twig' %}
 {% include 'client/partials/form-encoder.php.twig' %}
-{% set hasQueryParameters = group.operations|filter(op => op.parameters.query is not empty)|length > 0 or 'apiKey:query' in securityKinds %}
 {% include 'client/partials/request-media-type.php.twig' %}
 {% include 'client/partials/form-parameter-serialization.php.twig' %}
 {% include 'client/partials/query-serialization.php.twig' %}
@@ -56,7 +61,7 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
 {% include 'client/partials/security-resolution.php.twig' %}
 
 {% include 'client/partials/response-decoding.php.twig' %}
-{% if config.typedResponses and config.httpClient.value in ['guzzle', 'psr18'] and group.operations|filter(op => op.response.hasClientServerSentEventSuccessResponse())|length > 0 %}
+{% if hasResponseStreamHelper %}
     /** @phpstan-impure */
     private static function responseStreamIsAtEof(\Psr\Http\Message\StreamInterface $stream): bool
     {
@@ -64,7 +69,10 @@ final class {{ group.className }}Client implements {{ group.className }}ClientIn
     }
 
 {% endif %}
-{% include 'client/partials/constructor.php.twig' %}
+{% if hasResponsePayloads and not hasResponseStreamHelper %}
+
+{% endif %}
 {% include 'client/partials/payload-validation-methods.php.twig' %}
-{% include 'client/partials/operations.php.twig' %}
+{% endset %}
+{{ clientBody|trim("\n") }}
 }

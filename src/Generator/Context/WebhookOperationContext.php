@@ -41,5 +41,4 @@ readonly class WebhookOperationContext
 
         return $mapping === [] ? '' : implode(', ', $mapping);
     }
-
 }

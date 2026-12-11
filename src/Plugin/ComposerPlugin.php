@@ -22,6 +22,14 @@ class ComposerPlugin implements PluginInterface, EventSubscriberInterface
     private Composer $composer;
     private IOInterface $io;
 
+    /** @return array<string, string> */
+    public static function getSubscribedEvents(): array
+    {
+        return [
+            ScriptEvents::POST_AUTOLOAD_DUMP => 'onPostAutoloadDump',
+        ];
+    }
+
     public function activate(Composer $composer, IOInterface $io): void
     {
         $this->composer = $composer;
@@ -34,14 +42,6 @@ class ComposerPlugin implements PluginInterface, EventSubscriberInterface
 
     public function uninstall(Composer $composer, IOInterface $io): void
     {
-    }
-
-    /** @return array<string, string> */
-    public static function getSubscribedEvents(): array
-    {
-        return [
-            ScriptEvents::POST_AUTOLOAD_DUMP => 'onPostAutoloadDump',
-        ];
     }
 
     public function onPostAutoloadDump(Event $event): void

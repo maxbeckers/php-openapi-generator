@@ -20,6 +20,53 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 final class OrdersApiClient implements OrdersApiClientInterface
 {
+    private readonly ValidatorInterface $validator;
+
+    public function __construct(
+        private readonly HttpClientInterface $httpClient,
+        private readonly string $baseUrl,
+        ?ValidatorInterface $validator = null,
+    ) {
+        $this->validator = $validator ?? Validation::createValidatorBuilder()
+            ->enableAttributeMapping()
+            ->getValidator();
+    }
+
+    /**
+     * Create an order
+     */
+    public function createOrder(CreateOrderRequest $body): Order
+    {
+        $this->validateSymfonyRequestPayload($body);
+        $url = rtrim($this->baseUrl, '/') . '/orders';
+        $headers = [];
+        $headers['Accept'] = 'application/json';
+        $response = $this->httpClient->request(
+            'POST',
+            $url,
+            [
+                'headers' => $headers,
+                'json' => $body->toRequestJsonValue(),
+            ],
+        );
+        $statusCode = $response->getStatusCode();
+        $this->assertSuccessfulStatus($statusCode, 'createOrder');
+        $defaultEncoding = match (true) {
+            $statusCode === 201 => 'json',
+            default => null,
+        };
+        $responseBody = $response->getContent(false);
+        $data = $this->decodeResponseBody($response->getHeaders(false)['content-type'][0] ?? '', $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
+        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
+            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
+        }
+        $result = Order::fromResponseArray($data, $jsonShape);
+        $this->validateSymfonyResponsePayload($result);
+
+        return $result;
+    }
+
     private function assertSuccessfulStatus(int $statusCode, string $operationId): void
     {
         if ($statusCode < 200 || $statusCode >= 300) {
@@ -116,18 +163,6 @@ final class OrdersApiClient implements OrdersApiClientInterface
         }
     }
 
-    private readonly ValidatorInterface $validator;
-
-    public function __construct(
-        private readonly HttpClientInterface $httpClient,
-        private readonly string $baseUrl,
-        ?ValidatorInterface $validator = null,
-    ) {
-        $this->validator = $validator ?? Validation::createValidatorBuilder()
-            ->enableAttributeMapping()
-            ->getValidator();
-    }
-
     /**
      * @param \SplObjectStorage<object, mixed>|null $visited
      */
@@ -194,40 +229,5 @@ final class OrdersApiClient implements OrdersApiClientInterface
         foreach ($value as $item) {
             $this->validateSymfonyResponsePayload($item, $visited);
         }
-    }
-
-    /**
-     * Create an order
-     */
-    public function createOrder(CreateOrderRequest $body): Order
-    {
-        $this->validateSymfonyRequestPayload($body);
-        $url = rtrim($this->baseUrl, '/') . '/orders';
-        $headers = [];
-        $headers['Accept'] = 'application/json';
-        $response = $this->httpClient->request(
-            'POST',
-            $url,
-            [
-                'headers' => $headers,
-                'json' => $body->toRequestJsonValue(),
-            ],
-        );
-        $statusCode = $response->getStatusCode();
-        $this->assertSuccessfulStatus($statusCode, 'createOrder');
-        $defaultEncoding = match (true) {
-            $statusCode === 201 => 'json',
-            default => null,
-        };
-        $responseBody = $response->getContent(false);
-        $data = $this->decodeResponseBody($response->getHeaders(false)['content-type'][0] ?? '', $responseBody, 'createOrder', $defaultEncoding, ['application/json']);
-        $jsonShape = json_decode($responseBody, false, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($data) || !$jsonShape instanceof \stdClass) {
-            throw new \UnexpectedValueException('Expected a JSON object response for createOrder.');
-        }
-        $result = Order::fromResponseArray($data, $jsonShape);
-        $this->validateSymfonyResponsePayload($result);
-
-        return $result;
     }
 }

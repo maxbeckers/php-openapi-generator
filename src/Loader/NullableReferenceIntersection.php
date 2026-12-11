@@ -36,36 +36,6 @@ final class NullableReferenceIntersection
             && !array_key_exists(OpenApi::ENUM, $target) && !array_key_exists(OpenApi::CONST, $target);
     }
 
-    /** @param array<string, mixed> $schema */
-    private static function rawPart(array $schema, bool $allowUnion = true): ?string
-    {
-        foreach (array_keys($schema) as $key) {
-            if (in_array($key, Schema::REFERENCE_ANNOTATIONS, true) || str_starts_with((string) $key, 'x-')) {
-                unset($schema[$key]);
-            }
-        }
-        if (array_keys($schema) === [OpenApi::REF] && is_string($schema[OpenApi::REF])) {
-            return $schema[OpenApi::REF];
-        }
-        if (array_keys($schema) === [OpenApi::ALL_OF] && is_array($schema[OpenApi::ALL_OF])
-            && count($schema[OpenApi::ALL_OF]) === 1 && is_array($schema[OpenApi::ALL_OF][0])
-        ) {
-            return self::rawPart($schema[OpenApi::ALL_OF][0], $allowUnion);
-        }
-        if (!$allowUnion || array_keys($schema) !== [OpenApi::ANY_OF] || !is_array($schema[OpenApi::ANY_OF])
-            || count($schema[OpenApi::ANY_OF]) !== 2 || !array_is_list($schema[OpenApi::ANY_OF])
-        ) {
-            return null;
-        }
-        foreach ([0, 1] as $i) {
-            if ($schema[OpenApi::ANY_OF][$i] === [OpenApi::TYPE => 'null'] && is_array($schema[OpenApi::ANY_OF][1 - $i])) {
-                return self::rawPart($schema[OpenApi::ANY_OF][1 - $i], false);
-            }
-        }
-
-        return null;
-    }
-
     /** @param list<Schema> $schemas */
     public static function materialize(array $schemas, Components $components): ?Schema
     {
@@ -95,6 +65,36 @@ final class NullableReferenceIntersection
         $result->nullable = $nullable;
 
         return $result;
+    }
+
+    /** @param array<string, mixed> $schema */
+    private static function rawPart(array $schema, bool $allowUnion = true): ?string
+    {
+        foreach (array_keys($schema) as $key) {
+            if (in_array($key, Schema::REFERENCE_ANNOTATIONS, true) || str_starts_with((string) $key, 'x-')) {
+                unset($schema[$key]);
+            }
+        }
+        if (array_keys($schema) === [OpenApi::REF] && is_string($schema[OpenApi::REF])) {
+            return $schema[OpenApi::REF];
+        }
+        if (array_keys($schema) === [OpenApi::ALL_OF] && is_array($schema[OpenApi::ALL_OF])
+            && count($schema[OpenApi::ALL_OF]) === 1 && is_array($schema[OpenApi::ALL_OF][0])
+        ) {
+            return self::rawPart($schema[OpenApi::ALL_OF][0], $allowUnion);
+        }
+        if (!$allowUnion || array_keys($schema) !== [OpenApi::ANY_OF] || !is_array($schema[OpenApi::ANY_OF])
+            || count($schema[OpenApi::ANY_OF]) !== 2 || !array_is_list($schema[OpenApi::ANY_OF])
+        ) {
+            return null;
+        }
+        foreach ([0, 1] as $i) {
+            if ($schema[OpenApi::ANY_OF][$i] === [OpenApi::TYPE => 'null'] && is_array($schema[OpenApi::ANY_OF][1 - $i])) {
+                return self::rawPart($schema[OpenApi::ANY_OF][1 - $i], false);
+            }
+        }
+
+        return null;
     }
 
     /** @return array{string, bool}|null */

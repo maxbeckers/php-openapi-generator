@@ -40,6 +40,16 @@ final class CorpusSupportTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{list<string>}> */
+    public static function changedSnapshots(): iterable
+    {
+        yield 'missing' => [[]];
+        yield 'added' => [['error reference.invalid /a', 'error reference.invalid /b']];
+        yield 'new pointer' => [['error reference.invalid /b']];
+        yield 'changed severity' => [['warning reference.invalid /a']];
+        yield 'changed code' => [['error structure.type /a']];
+    }
+
     public function testVerifiedCachedInputsDoNotRequireNetwork(): void
     {
         $checksum = hash('sha256', 'pinned input');
@@ -96,16 +106,6 @@ final class CorpusSupportTest extends TestCase
         $this->expectExceptionMessage('Corpus diagnostics changed');
 
         CorpusSupport::assertSnapshot(['error reference.invalid /a'], $actual);
-    }
-
-    /** @return iterable<string, array{list<string>}> */
-    public static function changedSnapshots(): iterable
-    {
-        yield 'missing' => [[]];
-        yield 'added' => [['error reference.invalid /a', 'error reference.invalid /b']];
-        yield 'new pointer' => [['error reference.invalid /b']];
-        yield 'changed severity' => [['warning reference.invalid /a']];
-        yield 'changed code' => [['error structure.type /a']];
     }
 
     public function testIdenticalSnapshotsPass(): void
@@ -377,31 +377,6 @@ final class CorpusSupportTest extends TestCase
         }
     }
 
-    /**
-     * @param list<string> $command
-     *
-     * @return array{int, string, string}
-     */
-    private function runAutoloadCheck(array $command): array
-    {
-        $stdout = tmpfile();
-        $stderr = tmpfile();
-        self::assertIsResource($stdout);
-        self::assertIsResource($stderr);
-        try {
-            $process = proc_open($command, [STDIN, $stdout, $stderr], $pipes);
-            self::assertIsResource($process);
-            $status = proc_close($process);
-            rewind($stdout);
-            rewind($stderr);
-
-            return [$status, (string) stream_get_contents($stdout), (string) stream_get_contents($stderr)];
-        } finally {
-            fclose($stdout);
-            fclose($stderr);
-        }
-    }
-
     public function testApisGuruSelectionIsBoundedAndOnlyIncludesOpenApiThree(): void
     {
         $catalog = [];
@@ -582,5 +557,30 @@ final class CorpusSupportTest extends TestCase
         self::assertSame('Composer\\Config::disableProcessTimeout', $composer['scripts']['check-corpus'][0]);
         self::assertSame('Composer\\Config::disableProcessTimeout', $composer['scripts']['corpus:download'][0]);
         self::assertArrayNotHasKey('process-timeout', $composer['config']);
+    }
+
+    /**
+     * @param list<string> $command
+     *
+     * @return array{int, string, string}
+     */
+    private function runAutoloadCheck(array $command): array
+    {
+        $stdout = tmpfile();
+        $stderr = tmpfile();
+        self::assertIsResource($stdout);
+        self::assertIsResource($stderr);
+        try {
+            $process = proc_open($command, [STDIN, $stdout, $stderr], $pipes);
+            self::assertIsResource($process);
+            $status = proc_close($process);
+            rewind($stdout);
+            rewind($stderr);
+
+            return [$status, (string) stream_get_contents($stdout), (string) stream_get_contents($stderr)];
+        } finally {
+            fclose($stdout);
+            fclose($stderr);
+        }
     }
 }

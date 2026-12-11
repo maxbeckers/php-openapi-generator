@@ -38,28 +38,6 @@ final class Psr15Router implements RequestHandlerInterface
         ],
     ];
 
-    /**
-     * @param array<int, string> $contentTypes
-     */
-    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
-    {
-        return $contentTypes[$statusCode] ?? null;
-    }
-
-    /**
-     * @param array<int, string> $contentTypes
-     *
-     * @return array<string, string>
-     */
-    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
-    {
-        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
-
-        return $contentType !== null
-            ? ['Content-Type' => $contentType]
-            : [];
-    }
-
     public function __construct(
         private readonly ResponseFactoryInterface $responseFactory,
         private readonly OrdersApiInterface $api0,
@@ -151,6 +129,28 @@ final class Psr15Router implements RequestHandlerInterface
         $jsonContentTypes = [200 => 'application/json'];
 
         return $this->jsonResponse($result, $status, self::jsonContentTypeHeaders($jsonContentTypes, $status));
+    }
+
+    /**
+     * @param array<int, string> $contentTypes
+     */
+    private static function contentTypeForStatus(array $contentTypes, int $statusCode): ?string
+    {
+        return $contentTypes[$statusCode] ?? null;
+    }
+
+    /**
+     * @param array<int, string> $contentTypes
+     *
+     * @return array<string, string>
+     */
+    private static function jsonContentTypeHeaders(array $contentTypes, int $statusCode): array
+    {
+        $contentType = self::contentTypeForStatus($contentTypes, $statusCode);
+
+        return $contentType !== null
+            ? ['Content-Type' => $contentType]
+            : [];
     }
 
     private function jsonBody(ServerRequestInterface $request, bool $required): mixed

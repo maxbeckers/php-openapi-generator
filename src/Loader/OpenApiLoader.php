@@ -145,6 +145,31 @@ class OpenApiLoader
     }
 
     /** @param array<string, mixed> $data */
+    public function loadSchema(array $data): Schema
+    {
+        $data = $this->schemaNormalizerPipeline->normalize($data, !$this->supportsOpenApi30Nullable);
+        $schema = new Schema();
+        $schema->requiredPropertyUnion = RequiredPropertyUnion::matches($data);
+        $schema->openScalarObject = OpenScalarObject::matches($data);
+
+        $this->loadSchemaMetadata($data, $schema);
+        $this->loadSchemaScalarKeywords($data, $schema);
+        $this->loadSchemaStringConstraints($data, $schema);
+        $this->loadSchemaNumericConstraints($data, $schema);
+        $this->loadSchemaObjectKeywords($data, $schema);
+        $this->loadSchemaArrayKeywords($data, $schema);
+        $this->loadSchemaCompositionKeywords($data, $schema);
+
+        if (isset($data[OpenApi::DISCRIMINATOR]) && is_array($data[OpenApi::DISCRIMINATOR])) {
+            $schema->discriminator = $this->loadDiscriminator($data[OpenApi::DISCRIMINATOR]);
+        }
+
+        $schema->extensions = $this->extractExtensions($data);
+
+        return $schema;
+    }
+
+    /** @param array<string, mixed> $data */
     private function loadInfo(array $data): Info
     {
         $info = new Info();
@@ -246,31 +271,6 @@ class OpenApiLoader
         }
 
         return $components;
-    }
-
-    /** @param array<string, mixed> $data */
-    public function loadSchema(array $data): Schema
-    {
-        $data = $this->schemaNormalizerPipeline->normalize($data, !$this->supportsOpenApi30Nullable);
-        $schema = new Schema();
-        $schema->requiredPropertyUnion = RequiredPropertyUnion::matches($data);
-        $schema->openScalarObject = OpenScalarObject::matches($data);
-
-        $this->loadSchemaMetadata($data, $schema);
-        $this->loadSchemaScalarKeywords($data, $schema);
-        $this->loadSchemaStringConstraints($data, $schema);
-        $this->loadSchemaNumericConstraints($data, $schema);
-        $this->loadSchemaObjectKeywords($data, $schema);
-        $this->loadSchemaArrayKeywords($data, $schema);
-        $this->loadSchemaCompositionKeywords($data, $schema);
-
-        if (isset($data[OpenApi::DISCRIMINATOR]) && is_array($data[OpenApi::DISCRIMINATOR])) {
-            $schema->discriminator = $this->loadDiscriminator($data[OpenApi::DISCRIMINATOR]);
-        }
-
-        $schema->extensions = $this->extractExtensions($data);
-
-        return $schema;
     }
 
     /**
@@ -685,7 +685,6 @@ class OpenApiLoader
         return $ss;
     }
 
-
     /**
      * @param array<string, mixed> $data
      *
@@ -697,5 +696,4 @@ class OpenApiLoader
             return str_starts_with($key, 'x-');
         }, ARRAY_FILTER_USE_KEY);
     }
-
 }

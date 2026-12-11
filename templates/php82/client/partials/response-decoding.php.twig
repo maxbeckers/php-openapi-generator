@@ -1,5 +1,6 @@
 {% if hasResponsePayloads %}
-{% include 'client/partials/response-status-content-types.php.twig' %}
-{% include 'client/partials/response-content-type-matching.php.twig' %}
-{% include 'client/partials/response-body-decoding.php.twig' %}
+{% set status %}{% include 'client/partials/response-status-content-types.php.twig' %}{% endset %}
+{% set contentType %}{% include 'client/partials/response-content-type-matching.php.twig' %}{% endset %}
+{% set body %}{% include 'client/partials/response-body-decoding.php.twig' %}{% endset %}
+{{ [status, contentType, body]|map(part => part|trim("\n"))|filter(part => part != '')|join("\n\n") }}
 {% endif %}

@@ -63,32 +63,6 @@ class LocalReferenceResolver
         );
     }
 
-    private function loadBundledDocuments(): void
-    {
-        if (!array_key_exists('x-openapi-generator-bundle', $this->rootDocument)) {
-            return;
-        }
-        $bundle = $this->rootDocument['x-openapi-generator-bundle'];
-        if (!is_array($bundle) || !isset($bundle['documents']) || !is_array($bundle['documents'])
-            || ($bundle['documents'] === [] && (!isset($bundle['rootSource']) || !is_string($bundle['rootSource']) || $bundle['rootSource'] === ''))) {
-            throw new ReferenceResolutionException('Invalid x-openapi-generator-bundle documents.');
-        }
-        $this->isBundle = true;
-        foreach ($bundle['documents'] as $name => $document) {
-            $name = (string) $name;
-            if (!is_array($document) || $name === '' || str_starts_with($name, '/')
-                || str_contains($name, '\\') || str_contains($name, "\0")
-                || in_array('..', explode('/', $name), true)) {
-                throw new ReferenceResolutionException('Invalid x-openapi-generator-bundle document entry.');
-            }
-            $virtual = $this->rootPath . DIRECTORY_SEPARATOR . '.openapi-bundle-' . hash('sha256', $name);
-            $this->bundledPaths[$name] = $virtual;
-            $this->bundledNames[$virtual] = $name;
-            $this->sourceLocations->registerBundleDocument($virtual, $name);
-            $this->documentCache[$virtual] = $document;
-        }
-    }
-
     /**
      * @return array<string, mixed>
      */
@@ -220,6 +194,32 @@ class LocalReferenceResolver
     protected function parseDocument(string $path): array
     {
         return $this->documentParser->parse($path);
+    }
+
+    private function loadBundledDocuments(): void
+    {
+        if (!array_key_exists('x-openapi-generator-bundle', $this->rootDocument)) {
+            return;
+        }
+        $bundle = $this->rootDocument['x-openapi-generator-bundle'];
+        if (!is_array($bundle) || !isset($bundle['documents']) || !is_array($bundle['documents'])
+            || ($bundle['documents'] === [] && (!isset($bundle['rootSource']) || !is_string($bundle['rootSource']) || $bundle['rootSource'] === ''))) {
+            throw new ReferenceResolutionException('Invalid x-openapi-generator-bundle documents.');
+        }
+        $this->isBundle = true;
+        foreach ($bundle['documents'] as $name => $document) {
+            $name = (string) $name;
+            if (!is_array($document) || $name === '' || str_starts_with($name, '/')
+                || str_contains($name, '\\') || str_contains($name, "\0")
+                || in_array('..', explode('/', $name), true)) {
+                throw new ReferenceResolutionException('Invalid x-openapi-generator-bundle document entry.');
+            }
+            $virtual = $this->rootPath . DIRECTORY_SEPARATOR . '.openapi-bundle-' . hash('sha256', $name);
+            $this->bundledPaths[$name] = $virtual;
+            $this->bundledNames[$virtual] = $name;
+            $this->sourceLocations->registerBundleDocument($virtual, $name);
+            $this->documentCache[$virtual] = $document;
+        }
     }
 
     /**
@@ -897,5 +897,4 @@ class LocalReferenceResolver
     {
         return '/' . implode('/', array_map(JsonPointer::encodeToken(...), $location));
     }
-
 }

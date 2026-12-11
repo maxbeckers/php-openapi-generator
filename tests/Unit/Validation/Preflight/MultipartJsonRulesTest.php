@@ -11,11 +11,6 @@ use PHPUnit\Framework\TestCase;
 
 final class MultipartJsonRulesTest extends TestCase
 {
-    private function rules(bool $openApi30 = false): MultipartJsonRules
-    {
-        return new MultipartJsonRules($openApi30, new MultipartSchemaRules());
-    }
-
     public function testRecognizesNullableMultipartScalarsWithJsonEncoding(): void
     {
         $rules = $this->rules();
@@ -147,5 +142,10 @@ final class MultipartJsonRulesTest extends TestCase
         self::assertTrue($rules->hasMultipartJsonScalarConstraints(['minimum' => 1]));
         self::assertTrue($rules->hasMultipartJsonScalarConstraints(['maxLength' => 10]));
         self::assertTrue($rules->hasMultipartJsonScalarConstraints(['enum' => ['a']]));
+    }
+
+    private function rules(bool $openApi30 = false): MultipartJsonRules
+    {
+        return new MultipartJsonRules($openApi30, new MultipartSchemaRules());
     }
 }

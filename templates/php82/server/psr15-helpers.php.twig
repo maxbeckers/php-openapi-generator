@@ -1,2 +1,5 @@
-{% include 'server/psr15/raw-response.php.twig' %}
-{% include 'server/psr15/parameter-parsing.php.twig' %}{% include 'server/psr15/request-body-parsing.php.twig' %}{% include 'server/psr15/response-helpers.php.twig' %}
+{% set rawResponse %}{% include 'server/psr15/raw-response.php.twig' %}{% endset %}
+{% set parameters %}{% include 'server/psr15/parameter-parsing.php.twig' %}{% endset %}
+{% set requestBody %}{% include 'server/psr15/request-body-parsing.php.twig' %}{% endset %}
+{% set response %}{% include 'server/psr15/response-helpers.php.twig' %}{% endset %}
+{{ [rawResponse, parameters, requestBody, response]|map(part => part|trim("\n"))|filter(part => part != '')|join("\n\n") }}

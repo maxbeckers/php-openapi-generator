@@ -59,13 +59,7 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 abstract class {{ group.className }}Controller implements {{ group.className }}Interface
 {
-{% include 'server/controller/bodyless-response-helper.php.twig' %}
-{% include 'server/controller/response-item-serialization.php.twig' %}
-{% include 'server/controller/response-alternative-helpers.php.twig' %}
-{% if config.typedResponses and group.operations|filter(op => op.response.serverSentEventSuccessStatuses()|filter(status => status not in op.response.serverSentEventMediaSelectionStatuses()) is not empty or (op.response.serverRawSuccessContentType(config.typedResponses) is not null and '*' in op.response.serverRawSuccessContentType(config.typedResponses)))|length > 0 %}
-{% include 'server/response-content-type.php.twig' %}
-{% endif %}
-{% include 'server/controller/response-status-helpers.php.twig' %}
+{% set controllerBody %}
 {% if needsSymfonyValidator %}
     private readonly ValidatorInterface $validator;
 
@@ -77,11 +71,44 @@ abstract class {{ group.className }}Controller implements {{ group.className }}I
     }
 
 {% endif %}
-{% include 'server/controller/validation-methods.php.twig' %}
+{% include 'server/controller/operations.php.twig' %}
 {% set hasFrameworkActions = config.frameworkTarget.value == 'symfony' or config.frameworkTarget.value == 'laravel' %}
 {% set hasActionParameters = hasFrameworkActions and group.operations|filter(op => op.parameters.allParams() is not empty)|length > 0 %}
 {% set hasActionQueryParameters = hasFrameworkActions and group.operations|filter(op => op.parameters.query is not empty)|length > 0 %}
-{% include 'server/controller/parameter-parsing.php.twig' %}
-{% include 'server/controller/request-body-parsing.php.twig' %}
-{% include 'server/controller/operations.php.twig' %}
+{% set parameters %}{% include 'server/controller/parameter-parsing.php.twig' %}{% endset %}
+{% set requestBody %}{% include 'server/controller/request-body-parsing.php.twig' %}{% endset %}
+{% set bodyless %}{% include 'server/controller/bodyless-response-helper.php.twig' %}{% endset %}
+{% set serialization %}{% include 'server/controller/response-item-serialization.php.twig' %}{% endset %}
+{% set alternatives %}{% include 'server/controller/response-alternative-helpers.php.twig' %}{% endset %}
+{% set contentType %}
+{% if config.typedResponses and group.operations|filter(op => op.response.serverSentEventSuccessStatuses()|filter(status => status not in op.response.serverSentEventMediaSelectionStatuses()) is not empty or (op.response.serverRawSuccessContentType(config.typedResponses) is not null and '*' in op.response.serverRawSuccessContentType(config.typedResponses)))|length > 0 %}
+{% include 'server/response-content-type.php.twig' %}
+{% endif %}
+{% endset %}
+{% set status %}{% include 'server/controller/response-status-helpers.php.twig' %}{% endset %}
+{% set validation %}{% include 'server/controller/validation-methods.php.twig' %}{% endset %}
+{% set queryMap %}
+{% if hasActionParameters %}
+{% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\Symfony\\Component\\HttpKernel\\Exception\\BadRequestHttpException'} %}
+{% endif %}
+{% endset %}
+{% set rawMultipart %}
+{% if hasFrameworkActions and hasRequestBodies %}
+{% if hasMultipartRequestBodies and hasRawMultipartFileChoice %}
+{% include 'server/raw-multipart.php.twig' %}
+{% endif %}
+{% endif %}
+{% endset %}
+{% set urlEncoded %}
+{% if hasFrameworkActions and hasRequestBodies %}
+{% include 'server/controller/request-body/url-encoded-value.php.twig' %}
+{% endif %}
+{% endset %}
+{% set helpers = [parameters, requestBody, bodyless, serialization, alternatives, contentType, status, validation, queryMap, rawMultipart, urlEncoded]|map(part => part|trim("\n"))|filter(part => part != '') %}
+{% if helpers is not empty %}
+
+{{ helpers|join("\n\n") }}
+{% endif %}
+{% endset %}
+{{ controllerBody|trim("\n") }}
 }

@@ -46,6 +46,21 @@ final class CommandPluginFileWritingTest extends TestCase
         $this->removeDirectory($this->tempDir);
     }
 
+    /** @return iterable<string, array{array<string, string>, string}> */
+    public static function invalidOverrideProvider(): iterable
+    {
+        yield 'target' => [['--target' => 'model'], 'Invalid --target'];
+        yield 'framework' => [['--framework' => 'cakephp'], 'Invalid --framework'];
+        yield 'http client' => [['--http-client' => 'curl'], 'Invalid --http-client'];
+    }
+
+    /** @return iterable<string, array{bool, bool}> */
+    public static function disabledPluginProvider(): iterable
+    {
+        yield 'auto generation disabled' => [false, true];
+        yield 'plugin disabled' => [true, false];
+    }
+
     public function testGenerateCommandDiscoversConfigAndResolvesRelativePaths(): void
     {
         $this->writeConfig();
@@ -94,14 +109,6 @@ final class CommandPluginFileWritingTest extends TestCase
         self::assertSame(Command::INVALID, $exitCode);
         self::assertStringContainsString($message, $tester->getDisplay());
         self::assertDirectoryDoesNotExist($this->tempDir . DIRECTORY_SEPARATOR . 'generated');
-    }
-
-    /** @return iterable<string, array{array<string, string>, string}> */
-    public static function invalidOverrideProvider(): iterable
-    {
-        yield 'target' => [['--target' => 'model'], 'Invalid --target'];
-        yield 'framework' => [['--framework' => 'cakephp'], 'Invalid --framework'];
-        yield 'http client' => [['--http-client' => 'curl'], 'Invalid --http-client'];
     }
 
     public function testGenerateCommandReportsMissingConfigAndSpecFiles(): void
@@ -498,13 +505,6 @@ final class CommandPluginFileWritingTest extends TestCase
         $plugin->onPostAutoloadDump($event);
 
         self::assertDirectoryDoesNotExist($this->tempDir . DIRECTORY_SEPARATOR . 'generated');
-    }
-
-    /** @return iterable<string, array{bool, bool}> */
-    public static function disabledPluginProvider(): iterable
-    {
-        yield 'auto generation disabled' => [false, true];
-        yield 'plugin disabled' => [true, false];
     }
 
     public function testComposerPluginSilentlyIgnoresMissingConfigAndWarnsForInvalidConfig(): void

@@ -13,6 +13,20 @@ use InvalidArgumentException;
 
 class NamingStrategyTest extends TestCase
 {
+    /** @return iterable<string, array{mixed, bool}> */
+    public static function invalidOverrides(): iterable
+    {
+        yield 'punctuation' => ['not-a-php-name', false];
+        yield 'empty' => ['', false];
+        yield 'wrong type' => [42, false];
+        yield 'null' => [null, true];
+        yield 'this property' => ['this', false];
+        yield 'reserved keyword' => ['class', true];
+        yield 'reserved type' => ['string', true];
+        yield 'magic constant' => ['__CLASS__', true];
+        yield 'property magic constant' => ['__PROPERTY__', true];
+        yield 'compiler halt' => ['__halt_compiler', true];
+    }
     // -------------------------------------------------------------------------
     // Property naming
     // -------------------------------------------------------------------------
@@ -181,21 +195,6 @@ class NamingStrategyTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         $this->makeNaming(PropertyNaming::CamelCase)->validateOverride($name, $className);
-    }
-
-    /** @return iterable<string, array{mixed, bool}> */
-    public static function invalidOverrides(): iterable
-    {
-        yield 'punctuation' => ['not-a-php-name', false];
-        yield 'empty' => ['', false];
-        yield 'wrong type' => [42, false];
-        yield 'null' => [null, true];
-        yield 'this property' => ['this', false];
-        yield 'reserved keyword' => ['class', true];
-        yield 'reserved type' => ['string', true];
-        yield 'magic constant' => ['__CLASS__', true];
-        yield 'property magic constant' => ['__PROPERTY__', true];
-        yield 'compiler halt' => ['__halt_compiler', true];
     }
 
     public function testCaseOnlyClassCollisionsUseReadableNames(): void

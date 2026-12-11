@@ -126,26 +126,6 @@ readonly class CatalogItem
         return $data;
     }
 
-    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
-    {
-        if (is_object($value)) {
-            if ($request && method_exists($value, 'toRequestArray')) {
-                return $value->toRequestArray();
-            }
-            if (!$request && method_exists($value, 'toResponseArray')) {
-                return $value->toResponseArray();
-            }
-        }
-        if (is_array($value) && is_array($serialized)) {
-            foreach ($serialized as $key => $item) {
-                if (array_key_exists($key, $value)) {
-                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
-                }
-            }
-        }
-
-        return $serialized;
-    }
     public function toRequestJsonValue(): mixed
     {
         $data = $this->toRequestArray();
@@ -176,6 +156,27 @@ readonly class CatalogItem
         }
 
         return (object) $data;
+    }
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
     }
 
     private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed

@@ -28,6 +28,19 @@ final class Psr15ServerRuntimeTest extends TestCase
     private ?Closure $autoloader = null;
     private string $namespace;
 
+    protected function setUp(): void
+    {
+        $this->initializeGeneratedCodeTestSupport();
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->autoloader !== null) {
+            spl_autoload_unregister($this->autoloader);
+        }
+        $this->removeGeneratedCodeOutput();
+    }
+
     public static function multipartObjectValidationStrategies(): iterable
     {
         yield 'none' => [ValidationStrategy::None];
@@ -59,17 +72,11 @@ final class Psr15ServerRuntimeTest extends TestCase
         yield 'openapi-30' => ['-30'];
     }
 
-    protected function setUp(): void
+    /** @return iterable<string, array{bool}> */
+    public static function typedResponseModes(): iterable
     {
-        $this->initializeGeneratedCodeTestSupport();
-    }
-
-    protected function tearDown(): void
-    {
-        if ($this->autoloader !== null) {
-            spl_autoload_unregister($this->autoloader);
-        }
-        $this->removeGeneratedCodeOutput();
+        yield 'untyped' => [false];
+        yield 'typed' => [true];
     }
 
     public function testRoutingAndRequestAndResponseMapping(): void
@@ -1345,13 +1352,6 @@ final class Psr15ServerRuntimeTest extends TestCase
         foreach (['/empty' => '{}', '/objects' => '[{}]', '/nested' => '{"child":{},"children":[{}],"empty_array":[]}', '/state' => '"ready"', '/boolean-state' => 'false', '/boolean-states' => '[false,true]', '/union' => '{}', '/union-container' => '{"child":{},"children":[{},{"value":"ok"}]}'] as $path => $expected) {
             self::assertSame($expected, (string) $router->handle(new ServerRequest('GET', $path))->getBody());
         }
-    }
-
-    /** @return iterable<string, array{bool}> */
-    public static function typedResponseModes(): iterable
-    {
-        yield 'untyped' => [false];
-        yield 'typed' => [true];
     }
 
     public function testJsonEnumAndModelArrayRequests(): void

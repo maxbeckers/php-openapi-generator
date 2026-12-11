@@ -33,7 +33,6 @@ readonly class OperationParameters
         return $requirements;
     }
 
-
     /**
      * All parameters in declaration order: path, query, header, cookie, then optional body.
      *
@@ -43,5 +42,4 @@ readonly class OperationParameters
     {
         return array_merge($this->path, $this->query, $this->header, $this->cookie);
     }
-
 }

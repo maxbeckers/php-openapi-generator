@@ -160,6 +160,38 @@ readonly class PhpTypeMapper
         };
     }
 
+    public function isNullableSchema(Schema $schema, Components $components): bool
+    {
+        if ($schema->nullable) {
+            return true;
+        }
+        if ($schema->ref === null) {
+            return false;
+        }
+
+        $target = $components->schemas[SchemaReference::lastSegment($schema->ref)] ?? null;
+
+        return $target !== null && $target->nullable;
+    }
+
+    public function isEnumType(string $type, Components $components): bool
+    {
+        if (!str_contains($type, '\\')) {
+            return false;
+        }
+
+        $shortName = substr($type, (int) strrpos($type, '\\') + 1);
+        foreach ($components->schemas as $name => $schema) {
+            if ($this->resolver->getKind((string) $name) === SchemaKind::Enum
+                && $this->naming->generatedSchemaName((string) $name, SchemaKind::Enum) === $shortName
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function modelSinglePhpType(
         string $type,
         Schema $schema,
@@ -195,37 +227,5 @@ readonly class PhpTypeMapper
             'date' => '\\' . ltrim($this->config->model->dateClass, '\\'),
             default => 'string',
         };
-    }
-
-    public function isNullableSchema(Schema $schema, Components $components): bool
-    {
-        if ($schema->nullable) {
-            return true;
-        }
-        if ($schema->ref === null) {
-            return false;
-        }
-
-        $target = $components->schemas[SchemaReference::lastSegment($schema->ref)] ?? null;
-
-        return $target !== null && $target->nullable;
-    }
-
-    public function isEnumType(string $type, Components $components): bool
-    {
-        if (!str_contains($type, '\\')) {
-            return false;
-        }
-
-        $shortName = substr($type, (int) strrpos($type, '\\') + 1);
-        foreach ($components->schemas as $name => $schema) {
-            if ($this->resolver->getKind((string) $name) === SchemaKind::Enum
-                && $this->naming->generatedSchemaName((string) $name, SchemaKind::Enum) === $shortName
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

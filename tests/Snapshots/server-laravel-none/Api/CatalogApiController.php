@@ -14,6 +14,24 @@ namespace Generated\Api;
 
 abstract class CatalogApiController implements CatalogApiInterface
 {
+    public function listCatalogItemsAction(\Illuminate\Http\Request $request): \Illuminate\Http\JsonResponse
+    {
+        $result = $this->listCatalogItems(
+        );
+        $jsonContentTypes = [200 => 'application/json'];
+
+        return new \Illuminate\Http\JsonResponse(array_map(self::serializeResponseItem(...), $result), 200, self::jsonContentTypeHeaders($jsonContentTypes, 200));
+    }
+
+    /**
+     * List catalog items
+     * @return list<\Generated\Model\CatalogItem>
+     */
+    public function listCatalogItems(): array
+    {
+        throw new \BadMethodCallException('Override listCatalogItems() or listCatalogItemsAction() to implement this operation.');
+    }
+
     private static function serializeResponseItem(mixed $item): mixed
     {
         if (is_object($item) && method_exists($item, 'toResponseJsonValue')) {
@@ -49,23 +67,5 @@ abstract class CatalogApiController implements CatalogApiInterface
         return $contentType !== null
             ? ['Content-Type' => $contentType]
             : [];
-    }
-
-    public function listCatalogItemsAction(\Illuminate\Http\Request $request): \Illuminate\Http\JsonResponse
-    {
-        $result = $this->listCatalogItems(
-        );
-        $jsonContentTypes = [200 => 'application/json'];
-
-        return new \Illuminate\Http\JsonResponse(array_map(self::serializeResponseItem(...), $result), 200, self::jsonContentTypeHeaders($jsonContentTypes, 200));
-    }
-
-    /**
-     * List catalog items
-     * @return list<\Generated\Model\CatalogItem>
-     */
-    public function listCatalogItems(): array
-    {
-        throw new \BadMethodCallException('Override listCatalogItems() or listCatalogItemsAction() to implement this operation.');
     }
 }

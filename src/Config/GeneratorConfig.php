@@ -129,24 +129,6 @@ class GeneratorConfig
      */
     public bool $disableBuiltinPlugins;
 
-    /**
-     * User-registered property-extension plugins.
-     * They are applied after the built-in plugins (unless $disableBuiltinPlugins
-     * is true, in which case only these plugins run in the order registered).
-     *
-     * @var PropertyExtensionPluginInterface[]
-     */
-    private array $propertyPlugins = [];
-
-    /**
-     * User-registered schema-extension plugins.
-     * They are applied after the built-in plugins (unless $disableBuiltinPlugins
-     * is true, in which case only these plugins run in the order registered).
-     *
-     * @var SchemaExtensionPluginInterface[]
-     */
-    private array $schemaPlugins = [];
-
     // -------------------------------------------------------------------------
     // Validation
     // -------------------------------------------------------------------------
@@ -298,6 +280,24 @@ class GeneratorConfig
     public NamingConfig $naming;
     public ModelConfig $model;
     public ValidationConfig $validation;
+
+    /**
+     * User-registered property-extension plugins.
+     * They are applied after the built-in plugins (unless $disableBuiltinPlugins
+     * is true, in which case only these plugins run in the order registered).
+     *
+     * @var PropertyExtensionPluginInterface[]
+     */
+    private array $propertyPlugins = [];
+
+    /**
+     * User-registered schema-extension plugins.
+     * They are applied after the built-in plugins (unless $disableBuiltinPlugins
+     * is true, in which case only these plugins run in the order registered).
+     *
+     * @var SchemaExtensionPluginInterface[]
+     */
+    private array $schemaPlugins = [];
 
     public function __construct()
     {

@@ -17,6 +17,9 @@ namespace {{ group.namespace }};
 interface {{ group.className }}ClientInterface
 {
 {% for op in group.operations %}
+{% if not loop.first %}
+
+{% endif %}
 {{ operation.renderDocblock(op, '    ', true, config.typedResponses, true, op.response.hasClientServerSentEventSuccessResponse()) }}{% set signature = operation.renderSignature(op, config.typedResponses, true)|trim("\n\r") %}
     {{ signature }};
 {% endfor %}

@@ -1,6 +1,5 @@
 {% import 'shared/payload-validation-macros.php.twig' as payloadValidation %}
 {% if config.validationStrategy.name == 'NativeMethod' and (needsClientPayloadValidation or needsClientRequestValidation) %}
-
 {{ payloadValidation.renderNativePayloadMethod(
     '    ',
     config.validateClientRequest and hasParameterValues,
@@ -9,7 +8,6 @@
 )|trim("\n", 'right') }}
 {% endif %}
 {% if config.validationStrategy.name == 'SymfonyConstraints' and (needsClientPayloadValidation or needsClientRequestValidation) %}
-
 {{ payloadValidation.renderSymfonyPayloadMethod(
     '    ',
     config.validateClientRequest and hasParameterValues,

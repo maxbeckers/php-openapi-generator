@@ -17,6 +17,9 @@ namespace {{ group.namespace }};
 interface {{ group.className }}Interface
 {
 {% for op in group.operations %}
+{% if not loop.first %}
+
+{% endif %}
 {{ operation.renderDocblock(op, '    ', true, config.typedResponses, false, false, config.frameworkTarget.value in ['symfony', 'laravel', 'psr15'] and op.response.hasServerSentEventSuccessResponse()) }}{% set signature = operation.renderSignature(op, config.typedResponses)|trim("\n\r") %}
     {{ signature }};
 {% endfor %}

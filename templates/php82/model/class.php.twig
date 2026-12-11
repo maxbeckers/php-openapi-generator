@@ -40,17 +40,31 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% if hasReadonly %}readonly {% endif %}class {{ schema.identity.className }}{% if schema.structure.parentClass is not null and not schema.structure.isUnionWrapper %} extends {{ schema.structure.parentClass|split('\\')|last }}{% endif %}{% if schema.structure.implementsInterfaces is not empty %} implements {{ schema.structure.implementsInterfaces|map(i => i|split('\\')|last)|join(', ') }}{% endif %}
 
 {
+{% if schema.validation.hasAdvancedRules and (
+    config.validationStrategy.name == 'NativeMethod'
+    or schema.structure.isUnionWrapper
+    or ((schema.identity.schema.oneOf is not empty or schema.identity.schema.anyOf is not empty) and schema.identity.schema.discriminator is null)
+) %}
+    private const VALIDATION_SCHEMA = {{ schema.validation.schema|php_export_array }};
+    private const VALIDATION_SCHEMAS = {{ schema.validation.schemas|php_export_array }};
+
+{% endif %}
 {% include 'model/partials/declarations.php.twig' %}
 
 {% if config.generateFromArray %}
 {% include 'model/partials/from-array.php.twig' %}
 
+{% if config.propertyPresenceMode.value == 'sentinel' %}
+
+{% endif %}
 {% include 'model/partials/defaults-hydration.php.twig' %}
 
 {% include 'model/partials/directional-hydration.php.twig' %}
 {% else %}
     ) {}
 {% endif %}
+
+{% include 'model/partials/rules.php.twig' -%}
 
 {% if config.generateToArray %}
 {% set needsArrayItemSerializer = false %}
@@ -67,61 +81,10 @@ use Symfony\Component\Validator\Constraints as Assert;
 {% include 'model/partials/to-array.php.twig' %}
 
 
-{% include 'model/partials/array-item-serializer.php.twig' %}
 {% include 'model/partials/directional-serialization.php.twig' %}
-{% include 'model/partials/union-array-helpers.php.twig' %}
-{% if schema.structure.properties is not empty and not schema.structure.isUnionWrapper %}
-
-    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
-    {
-        if (is_object($value)) {
-            if ($request && method_exists($value, 'toRequestArray')) {
-                return $value->toRequestArray();
-            }
-            if (!$request && method_exists($value, 'toResponseArray')) {
-                return $value->toResponseArray();
-            }
-        }
-        if (is_array($value) && is_array($serialized)) {
-            foreach ($serialized as $key => $item) {
-                if (array_key_exists($key, $value)) {
-                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
-                }
-            }
-        }
-
-        return $serialized;
-    }
-{% endif %}
 {% include 'model/partials/directional-json.php.twig' %}
-{% include 'model/partials/union-json-helpers.php.twig' %}
-{% if schema.structure.properties is not empty and not schema.structure.isUnionWrapper %}
-
-    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
-    {
-        if (is_object($value)) {
-            if ($request && method_exists($value, 'toRequestJsonValue')) {
-                return $value->toRequestJsonValue();
-            }
-            if (!$request && method_exists($value, 'toResponseJsonValue')) {
-                return $value->toResponseJsonValue();
-            }
-        }
-        if (is_array($value) && is_array($serialized)) {
-            foreach ($serialized as $key => $item) {
-                if (array_key_exists($key, $value)) {
-                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
-                }
-            }
-        }
-
-        return $serialized;
-    }
-{% endif %}
 {% endif %}
 {% include 'model/partials/native-validation.php.twig' %}
-{% include 'model/partials/advanced-validation.php.twig' -%}
-
 {% if config.validationStrategy.name == 'NativeMethod' %}
     public function validateOrThrow(): void
     {
@@ -147,6 +110,57 @@ use Symfony\Component\Validator\Constraints as Assert;
         }
     }
 {% endif %}
-{% include 'model/partials/rules.php.twig' -%}
+{% if config.generateToArray %}
+{% include 'model/partials/array-item-serializer.php.twig' -%}
+{% include 'model/partials/union-array-helpers.php.twig' %}
+{% if schema.structure.properties is not empty and not schema.structure.isUnionWrapper %}
+
+    private static function directionalArrayValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestArray')) {
+                return $value->toRequestArray();
+            }
+            if (!$request && method_exists($value, 'toResponseArray')) {
+                return $value->toResponseArray();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalArrayValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+{% endif %}
+{% include 'model/partials/union-json-helpers.php.twig' %}
+{% if schema.structure.properties is not empty and not schema.structure.isUnionWrapper %}
+
+    private static function directionalJsonValue(mixed $value, mixed $serialized, bool $request): mixed
+    {
+        if (is_object($value)) {
+            if ($request && method_exists($value, 'toRequestJsonValue')) {
+                return $value->toRequestJsonValue();
+            }
+            if (!$request && method_exists($value, 'toResponseJsonValue')) {
+                return $value->toResponseJsonValue();
+            }
+        }
+        if (is_array($value) && is_array($serialized)) {
+            foreach ($serialized as $key => $item) {
+                if (array_key_exists($key, $value)) {
+                    $serialized[$key] = self::directionalJsonValue($value[$key], $item, $request);
+                }
+            }
+        }
+
+        return $serialized;
+    }
+{% endif %}
+{% endif %}
+{% include 'model/partials/advanced-validation.php.twig' -%}
 
 }

@@ -2,15 +2,16 @@
 
 declare(strict_types=1);
 
-$finder = PhpCsFixer\Finder::create()
-    ->files()
-    ->in(__DIR__ . '/../../var/generated-quality')
-    ->name('*.php');
+$finder = PhpCsFixer\Finder::create()->files()->name('*.php');
+$generatedDirectory = __DIR__ . '/../../var/generated-quality';
+if (is_dir($generatedDirectory)) {
+    $finder->in($generatedDirectory);
+}
 
 $config = new PhpCsFixer\Config();
 $config->setUsingCache(false);
 $config->setRiskyAllowed(true);
-$config->setRules([
+$config->setRules(array_merge([
     '@PER-CS2.0' => true,
     'blank_line_before_statement' => ['statements' => ['return', 'throw']],
     'declare_strict_types' => true,
@@ -24,7 +25,7 @@ $config->setRules([
     'single_quote' => true,
     'strict_comparison' => true,
     'trailing_comma_in_multiline' => ['elements' => ['arrays', 'arguments', 'parameters']],
-]);
+], require __DIR__ . '/../../.php-cs-fixer.class-style.php'));
 $config->setFinder($finder);
 
 return $config;

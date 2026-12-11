@@ -61,6 +61,7 @@
     }
 
 {% include 'shared/query-map-validation.php.twig' with {queryMapException: '\\InvalidArgumentException'} %}
+
     private function encodeQueryValue(string $value, bool $allowReserved): string
     {
         $encoded = rawurlencode($value);

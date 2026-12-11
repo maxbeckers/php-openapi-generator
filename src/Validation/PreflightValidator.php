@@ -43,21 +43,6 @@ final class PreflightValidator
         }
     }
 
-    /** @return list<ConfigCheck> */
-    private static function configChecks(): array
-    {
-        return [
-            new UnknownOptionCheck(),
-            new StringEntriesCheck(),
-            new JsonResponseMediaTypeCheck(),
-            new MultipartLimitCheck(),
-            new ConfigValueCheck(),
-            new ValidationStrategyCheck(),
-            new TargetMappingCheck(),
-            new PropertyPresenceCheck(),
-        ];
-    }
-
     /**
      * @param array<string, mixed> $raw
      * @param callable(string): array{?string, string} $source
@@ -79,6 +64,21 @@ final class PreflightValidator
         foreach (self::operationChecks() as $check) {
             $check->check($context);
         }
+    }
+
+    /** @return list<ConfigCheck> */
+    private static function configChecks(): array
+    {
+        return [
+            new UnknownOptionCheck(),
+            new StringEntriesCheck(),
+            new JsonResponseMediaTypeCheck(),
+            new MultipartLimitCheck(),
+            new ConfigValueCheck(),
+            new ValidationStrategyCheck(),
+            new TargetMappingCheck(),
+            new PropertyPresenceCheck(),
+        ];
     }
 
     /** @return list<SpecCheck> */
