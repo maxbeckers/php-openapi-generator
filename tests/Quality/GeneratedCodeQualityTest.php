@@ -45,6 +45,8 @@ final class GeneratedCodeQualityTest extends TestCase
             throw new RuntimeException('Unable to create a temporary model file.');
         }
 
+        $temporaryProject = $path . '-project';
+        $temporaryQualityDir = $temporaryProject . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'Quality';
         $methods = [
             'valid' => "    public static function create(): void\n    {\n        \$value = 1;\n    }\n\n    public function run(): void\n    {\n        \$value = 1;\n    }\n\n    private function helper(): void\n    {\n        \$value = 1;\n    }\n",
             'class_attributes_separation' => "    public function first(): void\n    {\n        \$value = 1;\n    }\n    public function second(): void\n    {\n        \$value = 1;\n    }\n",
@@ -53,13 +55,27 @@ final class GeneratedCodeQualityTest extends TestCase
         ];
 
         try {
+            if (!mkdir($temporaryQualityDir, 0777, true)) {
+                throw new RuntimeException('Unable to create the temporary quality configuration directory.');
+            }
+            if (!copy(__DIR__ . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php', $temporaryQualityDir . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php')
+                || !copy($projectRoot . DIRECTORY_SEPARATOR . '.php-cs-fixer.class-style.php', $temporaryProject . DIRECTORY_SEPARATOR . '.php-cs-fixer.class-style.php')) {
+                throw new RuntimeException('Unable to copy the quality configuration.');
+            }
+
+            $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixer)
+                . ' fix --dry-run --config='
+                . escapeshellarg($temporaryQualityDir . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php');
+            exec($command . ' 2>&1', $output, $exitCode);
+            self::assertNotSame(0, $exitCode, 'A missing generated directory must not pass a default check.');
+
             foreach ($methods as $rule => $body) {
                 if (file_put_contents($path, "<?php\n\ndeclare(strict_types=1);\n\nclass Model\n{\n" . $body . "}\n") === false) {
                     throw new RuntimeException('Unable to write the temporary model file.');
                 }
                 $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixer)
                     . ' fix --dry-run --verbose --path-mode=override --config='
-                    . escapeshellarg(__DIR__ . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php')
+                    . escapeshellarg($temporaryQualityDir . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php')
                     . ' ' . escapeshellarg($path);
                 $output = [];
                 exec($command . ' 2>&1', $output, $exitCode);
@@ -74,6 +90,19 @@ final class GeneratedCodeQualityTest extends TestCase
             }
         } finally {
             unlink($path);
+            foreach ([
+                $temporaryQualityDir . DIRECTORY_SEPARATOR . '.php-cs-fixer.generated.php',
+                $temporaryProject . DIRECTORY_SEPARATOR . '.php-cs-fixer.class-style.php',
+            ] as $file) {
+                if (is_file($file)) {
+                    unlink($file);
+                }
+            }
+            foreach ([$temporaryQualityDir, dirname($temporaryQualityDir), $temporaryProject] as $directory) {
+                if (is_dir($directory)) {
+                    rmdir($directory);
+                }
+            }
         }
     }
 }

@@ -2,10 +2,11 @@
 
 declare(strict_types=1);
 
-$finder = PhpCsFixer\Finder::create()
-    ->files()
-    ->in(__DIR__ . '/../../var/generated-quality')
-    ->name('*.php');
+$finder = PhpCsFixer\Finder::create()->files()->name('*.php');
+$generatedDirectory = __DIR__ . '/../../var/generated-quality';
+if (is_dir($generatedDirectory)) {
+    $finder->in($generatedDirectory);
+}
 
 $config = new PhpCsFixer\Config();
 $config->setUsingCache(false);
